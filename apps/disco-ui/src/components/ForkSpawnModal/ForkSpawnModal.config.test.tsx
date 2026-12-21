@@ -15,13 +15,6 @@ vi.mock('../AutocompleteTextarea', () => ({
     />
   ),
 }));
-vi.mock('../AgentSelectionGrid/AgentSelectionGrid', () => ({
-  AgentSelectionGrid: ({ onSelect }: { onSelect: (id: string) => void }) => (
-    <button type="button" data-testid="pick-codex" onClick={() => onSelect('codex')}>
-      codex
-    </button>
-  ),
-}));
 vi.mock('../CodexSettingsForm', () => ({
   CodexSettingsForm: () => <div data-testid="codex-settings" />,
 }));
@@ -63,12 +56,6 @@ vi.mock('../AgenticConfigChipRow', () => ({
   },
 }));
 
-const claudeSession = {
-  session_id: 'parent',
-  title: 'Parent',
-  agentic_tool: 'claude-code',
-} as unknown as Session;
-
 const codexSession = {
   session_id: 'parent-codex',
   title: 'Codex parent',
@@ -98,39 +85,6 @@ describe('ForkSpawnModal configuration defaults', { timeout: 10_000 }, () => {
     await waitFor(() => expect(screen.queryByTestId('codex-settings')).not.toBeInTheDocument());
   });
 
-  it("uses the target agent's default when changing agents", async () => {
-    const onConfirm = vi.fn().mockResolvedValue(undefined);
-    const currentUser = {
-      user_id: 'u2',
-      default_agentic_selection: {
-        codex: { source: 'preset', preset_id: 'codex-default' },
-      },
-    } as unknown as User;
-
-    render(
-      <ForkSpawnModal
-        open
-        action="spawn"
-        session={claudeSession}
-        currentUser={currentUser}
-        onConfirm={onConfirm}
-        onCancel={vi.fn()}
-        client={null}
-        userById={new Map()}
-      />
-    );
-
-    fireEvent.change(screen.getByTestId('prompt-textarea'), { target: { value: 'go' } });
-    fireEvent.click(screen.getByText('Custom config'));
-    fireEvent.click(screen.getByTestId('pick-codex'));
-    fireEvent.click(screen.getByRole('button', { name: /Spawn Session/i }));
-
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
-    expect(onConfirm.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ agent: 'codex', presetId: '__user_default__' })
-    );
-  });
-
   it('includes MCP servers with a preset-backed custom configuration', async () => {
     const onConfirm = vi.fn().mockResolvedValue(undefined);
     const currentUser = {
@@ -142,7 +96,7 @@ describe('ForkSpawnModal configuration defaults', { timeout: 10_000 }, () => {
       <ForkSpawnModal
         open
         action="spawn"
-        session={{ ...claudeSession, agentic_tool_preset_id: 'preset-1' } as Session}
+        session={{ ...codexSession, agentic_tool_preset_id: 'preset-1' } as Session}
         currentUser={currentUser}
         initialPrompt="spawn a child"
         onConfirm={onConfirm}

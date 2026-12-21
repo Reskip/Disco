@@ -96,7 +96,6 @@ describe('buildResolvedConfigSlice', () => {
           mode: 'observe',
           first_progress_timeout_ms: 180_000,
           abort_grace_ms: 15_000,
-          claude_idle_timeout_ms: 3_600_000,
         },
       },
     });

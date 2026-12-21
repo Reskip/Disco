@@ -7,6 +7,28 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeHostClient, KNOWLEDGE_TOOLS } from './knowledge-host-mcp.mjs';
 
+test('review-only notes remain outside the host model context', async () => {
+  const client = createKnowledgeHostClient(
+    { baseUrl: 'http://127.0.0.1:3030', token: 'local' },
+    async (url) =>
+      new Response(
+        JSON.stringify(
+          url.pathname.endsWith('/doc')
+            ? { entry: { id: 'doc', needsReview: true } }
+            : {
+                entries: [
+                  { id: 'doc', needsReview: true },
+                  { id: 'old', historical: true },
+                  { id: 'ok' },
+                ],
+              }
+        )
+      )
+  );
+  await assert.rejects(client.call('disco_knowledge_read', { id: 'doc' }), /来源变动/);
+  assert.deepEqual((await client.call('disco_knowledge_list', {})).entries, [{ id: 'ok' }]);
+});
+
 test('host bridge uses a scoped bearer token and does not accept remote services', async () => {
   for (const baseUrl of [
     'https://example.com',

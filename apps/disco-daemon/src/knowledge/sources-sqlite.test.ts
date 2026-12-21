@@ -121,6 +121,55 @@ describe('Codex paginated SQLite history', () => {
     ).not.toBe(before);
   });
 
+  it('classifies structured subagents without invalidating existing archive signatures or bytes', async () => {
+    const before = (await hostSqliteThreads(root)).find((thread) => thread.id === 'child')!;
+    const oldArchive = (await exportHostSqliteThread(root, 'child', join(root, 'before.jsonl')))!;
+    expect(before).not.toHaveProperty('subagent');
+    expect(oldArchive.source.sourceVersion).not.toHaveProperty('subagent');
+    state.exec('ALTER TABLE threads ADD COLUMN source TEXT');
+    const setSource = state.prepare('UPDATE threads SET source=? WHERE id=?');
+    for (const [i, subagent] of [
+      { thread_spawn: { parent_thread_id: 'parent', agent_path: '/root/task' } },
+      { other: 'internal' },
+    ].entries()) {
+      setSource.run(JSON.stringify({ subagent }), 'child');
+      const catalog = await hostSqliteThreads(root);
+      expect(catalog.find((thread) => thread.id === 'child')).toEqual({
+        ...before,
+        subagent: true,
+      });
+      expect(catalog.find((thread) => thread.id === 'parent')).not.toHaveProperty('subagent');
+      const archive = (await exportHostSqliteThread(
+        root,
+        'child',
+        join(root, `after-${i}.jsonl`)
+      ))!;
+      expect(archive.source.sourceVersion).toEqual({
+        ...oldArchive.source.sourceVersion,
+        subagent: true,
+      });
+      expect(archive.source.sourceVersion?.signature).toBe(before.signature);
+      expect(archive.rawArchive.sha256).toBe(oldArchive.rawArchive.sha256);
+    }
+  });
+
+  it('does not infer a subagent from a title, a source substring or malformed metadata', async () => {
+    state.exec('ALTER TABLE threads ADD COLUMN source TEXT');
+    const setSource = state.prepare('UPDATE threads SET source=? WHERE id=?');
+    for (const source of [
+      'subagent',
+      '{"subagent":',
+      '{"subagent":null}',
+      '{"origin":"subagent"}',
+      '{"subagent":{"other":""}}',
+      '{"subagent":{"thread_spawn":{}}}',
+    ]) {
+      setSource.run(source, 'child');
+      const child = (await hostSqliteThreads(root)).find((thread) => thread.id === 'child');
+      expect(child).not.toHaveProperty('subagent');
+    }
+  });
+
   it('streams complete original rows and returns readable messages plus attachment provenance without credentials', async () => {
     await writeFile(join(root, 'auth.json'), 'DO_NOT_READ');
     const path = join(root, 'archive.jsonl');

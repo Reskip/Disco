@@ -1,56 +1,20 @@
-# Architecture (cheat sheet for agents)
+# Disco 运行结构
 
-> User-facing reference: [`apps/disco-docs/pages/guide/architecture.mdx`](../../apps/disco-docs/pages/guide/architecture.mdx).
-> Source of truth = the code. This file is a fast orientation map.
+独立对话属于一个账号。智能体也属于账号，同一个智能体的会话共享它的能力和记忆。两类会话都通过 Codex 执行。创建会话无需 Git 仓库。
 
-## Mental model
+| 入口 | 职责 |
+| --- | --- |
+| `apps/disco-ui/src` | 浏览器界面、消息订阅、控件编辑和设置 |
+| `apps/disco-daemon/src/main.ts` | 启动服务，加载配置和认证，连接数据库，提供 UI 和实时接口 |
+| `apps/disco-daemon/src/register-routes.ts` | 注册请求处理、队列、上传、任务和会话操作 |
+| `apps/disco-daemon/src/register-services.ts` | 注册服务和事件 |
+| `packages/core/src/db` | 持久化、租户隔离、迁移和聊天变更记录 |
+| `packages/executor/src` | 调用 Codex，转发进度和结果，管理执行环境 |
+| `apps/disco-daemon/src/home-widgets` | 按账号保存个人控件，校验用户确认的更新方案 |
+| `apps/disco-daemon/src/knowledge` | 索引、归纳、引用和知识库检索 |
 
-```
-Clients (disco-cli | disco-ui | external SDK clients)
-      │                          via Feathers client
-      ▼
-disco-daemon (FeathersJS server, REST + WS + JSON-RPC /mcp)
-      │
-      ├── Services (apps/disco-daemon/src/services/*)
-      │     hooks: auth, validation, short-id resolution, RBAC
-      │
-      ├── Repositories (packages/core/src/db/repositories/*)
-      │     thin Drizzle wrappers, return canonical types
-      │
-      ├── Drizzle ORM (packages/core/src/db/schema.{sqlite,postgres}.ts)
-      │
-      ├── Executor (packages/executor — subprocess-isolated agent runtime)
-      │     spawns claude-code / codex / gemini SDK handlers
-      │
-      └── Storage:
-            SQLite (LibSQL) at ~/.disco/disco.db          (default)
-            PostgreSQL                                   (multi-tenant)
-            Filesystem at ~/.disco/worktrees/<repo>/<wt> (git branches)
-```
+## 任务和数据边界
 
-## Key decisions you'll bump into
+队列由数据库决定。补充指令交给当前任务，排队消息创建后续任务。实时发布使用经过认证的租户、账号和会话范围。详见[任务排队](task-queueing.md)和[执行状态](task-runtime-state.md)。
 
-- **API-first from day one.** CLI and UI both go through the daemon's Feathers API; nothing speaks to the DB directly. New features → service + repository + (maybe) CLI command.
-- **Hybrid materialization.** Columns for fields you query/index by, JSON for everything else. Cross-dialect (SQLite + Postgres) — never write dialect-specific SQL outside `db/schema.*.ts`.
-- **simple-git only.** No `execSync`/`spawn` for git. `packages/core/src/git/index.ts` is the single git wrapper.
-- **WebSocket events** (`<service>:<created|patched|removed>`) are emitted by Feathers automatically; UI subscribes via `@disco/client` reactive helpers.
-- **Executor isolation.** Agents run in `packages/executor` as a separate process tree, optionally as a different unix user (`unix_user_mode`). See `context/explorations/executor-isolation.md` for the design.
-- **MCP self-access.** Daemon exposes `POST /mcp` so agents introspect Disco (sessions, branches, boards). Token-authenticated. Routes in `apps/disco-daemon/src/mcp/routes.ts`.
-
-## Where to look first
-
-| If you're touching...  | Open this                                                                                          |
-| ---------------------- | -------------------------------------------------------------------------------------------------- |
-| Data model             | `packages/core/src/types/` + `packages/core/src/db/schema.{sqlite,postgres}.ts`                    |
-| New service / endpoint | `apps/disco-daemon/src/services/` + `context/guides/extending-feathers-services.md`                 |
-| Migrations             | `packages/core/drizzle/{sqlite,postgres}/` + `context/guides/creating-database-migrations.md`      |
-| Git operations         | `packages/core/src/git/index.ts`                                                                   |
-| Auth / RBAC            | `apps/disco-daemon/src/utils/branch-authorization.ts` + `context/guides/rbac-and-unix-isolation.md` |
-| Agent runtime          | `packages/executor/` + `context/explorations/executor-isolation.md`                                |
-| Task runtime state     | `context/concepts/task-runtime-state.md`                                                           |
-| Real-time UI           | `packages/client/` reactive helpers + `apps/disco-ui/src/hooks/`                                    |
-| MCP tools              | `apps/disco-daemon/src/mcp/routes.ts`                                                               |
-
-## Tech stack (one-liner)
-
-FeathersJS · Drizzle · LibSQL/SQLite · PostgreSQL · simple-git · React 18 + Vite · Ant Design · React Flow · oclif · pnpm/turborepo.
+用户的文件、控件、历史会话、技能和用量记录属于运行数据。构建和部署只处理源码、依赖与发布资源。工作目录约定见[开发指南](../../AGENTS.md)。文件访问检查见[目录权限](daemon-filesystem-boundary.md)。

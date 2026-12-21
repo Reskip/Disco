@@ -12,7 +12,6 @@ const baseConfig: ResolvedSdkWatchdogConfig = {
   mode: 'observe',
   first_progress_timeout_ms: 1_000,
   abort_grace_ms: 100,
-  claude_idle_timeout_ms: 2_000,
 };
 
 type Evidence = Omit<SdkHealthFailureInput, 'task_id'>;
@@ -39,13 +38,6 @@ describe('SdkWatchdog', () => {
   });
 
   afterEach(() => vi.useRealTimers());
-
-  it('includes the package-owned OpenCode SDK version in watchdog evidence', () => {
-    const { watchdog, decisions } = harness({}, 'opencode');
-    watchdog.record('sdk_started');
-    vi.advanceTimersByTime(1_000);
-    expect(decisions[0]?.sdk_version).toBe('@opencode-ai/sdk@1.14.33');
-  });
 
   it.each(['observe', 'enforce'] as const)(
     'uses the same first-progress decision in %s mode',
@@ -107,64 +99,6 @@ describe('SdkWatchdog', () => {
     expect(decisions).toEqual([]);
     vi.advanceTimersByTime(1);
     expect(decisions[0]?.reason).toBe('no_first_progress');
-  });
-
-  it('pauses Claude idle policy while a known tool is active', () => {
-    const { watchdog, decisions } = harness({}, 'claude-code');
-    watchdog.record('sdk_started');
-    watchdog.record('progress', 'assistant');
-    vi.advanceTimersByTime(1_000);
-    watchdog.record('progress', 'tool.start');
-    vi.advanceTimersByTime(10_000);
-    expect(decisions).toEqual([]);
-    watchdog.record('progress', 'tool.complete');
-    vi.advanceTimersByTime(1_999);
-    expect(decisions).toEqual([]);
-    vi.advanceTimersByTime(1);
-    expect(decisions[0]?.reason).toBe('progress_stalled');
-  });
-
-  it('pauses Claude idle policy while an SDK background task is active', () => {
-    const { watchdog, decisions } = harness({}, 'claude-code');
-    watchdog.record('sdk_started');
-    watchdog.record('progress', 'assistant');
-    watchdog.record('progress', 'background_task.start');
-    vi.advanceTimersByTime(10_000);
-    expect(decisions).toEqual([]);
-    watchdog.record('progress', 'background_task.complete');
-    vi.advanceTimersByTime(1_999);
-    expect(decisions).toEqual([]);
-    vi.advanceTimersByTime(1);
-    expect(decisions[0]?.reason).toBe('progress_stalled');
-  });
-
-  it('keeps Claude idle policy paused until every parallel tool completes', () => {
-    const { watchdog, decisions } = harness({}, 'claude-code');
-    watchdog.record('sdk_started');
-    watchdog.record('progress', 'assistant');
-    watchdog.record('progress', 'tool.start');
-    watchdog.record('progress', 'tool.start');
-    watchdog.record('progress', 'tool.complete');
-    vi.advanceTimersByTime(10_000);
-    expect(decisions).toEqual([]);
-    watchdog.record('progress', 'tool.complete');
-    vi.advanceTimersByTime(2_000);
-    expect(decisions[0]?.reason).toBe('progress_stalled');
-  });
-
-  it('does not enforce Claude idle while unknown SDK activity continues', () => {
-    const { watchdog, decisions } = harness({ mode: 'enforce' }, 'claude-code');
-    watchdog.record('sdk_started');
-    watchdog.record('progress', 'assistant');
-    vi.advanceTimersByTime(1_500);
-    watchdog.record('unknown_activity', 'future.delta');
-    vi.advanceTimersByTime(500);
-    expect(decisions).toMatchObject([
-      { reason: 'unknown_activity', watchdog_action: 'would_fire' },
-    ]);
-    watchdog.record('unknown_activity', 'future.delta');
-    vi.advanceTimersByTime(1_999);
-    expect(decisions).toHaveLength(1);
   });
 
   it('does nothing when disabled or stopped', () => {

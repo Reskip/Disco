@@ -15,7 +15,7 @@ import { UsersService } from './users';
 
 async function makeUser(service: UsersService): Promise<UserID> {
   const user = await service.create({
-    email: `git-env-${Math.random().toString(36).slice(2)}@test.local`,
+    username: `gitenv${Math.random().toString(36).slice(2)}`,
     password: 'test-password-1234',
   });
   return user.user_id;

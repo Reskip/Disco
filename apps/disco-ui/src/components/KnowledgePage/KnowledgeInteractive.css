@@ -1,0 +1,412 @@
+/* biome-ignore-all lint/plugin/noFirstPartyCss: Article figure crops, image wipes and bar geometry require pseudo-elements, clipping, and container-dependent sizing. */
+.ki-figure {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.7;
+}
+.ki-panel {
+  --ki-plot: color-mix(in srgb, var(--ki-tone) 38%, var(--ki-muted));
+  border: 1px solid var(--ki-rule);
+  padding: clamp(10px, 3cqi, 20px);
+}
+.ki-figure .ki-sequence {
+  flex-wrap: nowrap;
+  gap: 22px;
+}
+.ki-sequence button {
+  position: relative;
+}
+.ki-sequence button:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(100% + 5px);
+  top: 50%;
+  width: 14px;
+  height: 1px;
+  background: var(--ki-muted);
+  opacity: 0.5;
+  pointer-events: none;
+}
+.ki-sequence .ki-step-title {
+  white-space: normal;
+  min-width: 0;
+  text-align: start;
+}
+.ki-step-number {
+  flex: 0 0 1.55em;
+  line-height: 1.55;
+  font-size: 0.9em;
+  border-radius: 50%;
+  background: var(--ki-fill);
+}
+[aria-current='step'] .ki-step-number {
+  color: var(--ki-white);
+  background: color-mix(in srgb, var(--ki-gold), #000 34%);
+}
+.ki-cause {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding-top: 12px;
+  border-top: 1px solid var(--ki-rule);
+}
+.ki-cause > span {
+  color: var(--ki-muted);
+  font-size: 1.25em;
+  line-height: 1;
+}
+.ki-cause > div:last-child {
+  color: var(--ki-highlight);
+  font-weight: 500;
+}
+@container (max-width: 550px) {
+  .ki-figure .ki-sequence {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ki-figure .ki-sequence button {
+    flex-basis: auto;
+    justify-content: flex-start;
+    min-height: 38px;
+  }
+  .ki-sequence button:not(:last-child)::after {
+    inset-inline-start: 1.25em;
+    top: calc(100% + 1px);
+    width: 1px;
+    height: 6px;
+  }
+  .ki-cause {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 6px;
+  }
+  .ki-cause > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .ki-cause > span {
+    line-height: 1.35;
+  }
+}
+.ki-figure .ki-note {
+  font-size: 0.96em;
+  color: var(--ki-muted);
+}
+.ki-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+.ki-line strong {
+  font-size: 1.12em;
+}
+.ki-figure strong.ki-value {
+  font-size: clamp(18px, 4cqi, 23px);
+  color: var(--ki-highlight);
+  font-weight: 600;
+}
+.ki-cut {
+  border-top: 1px solid var(--ki-rule);
+  padding-top: 10px;
+}
+.ki-cut > .ki-note {
+  margin-bottom: 8px;
+}
+.ki-figure input[type='range'] {
+  width: 100%;
+  margin: 0;
+  min-height: 28px;
+  cursor: pointer;
+  accent-color: var(--ki-gold);
+}
+.ki-track {
+  height: 9px;
+  margin: 4px 0 10px;
+  border-radius: 6px;
+  background: var(--ki-fill);
+  overflow: hidden;
+}
+.ki-track > span {
+  display: block;
+  height: 100%;
+  background: var(--ki-plot);
+  border-radius: inherit;
+}
+.ki-figure .ki-comparison {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: fit-content(30%) minmax(0, 1fr) fit-content(35%);
+  gap: 6px 12px;
+}
+.ki-comparison > li {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+}
+.ki-comparison > li > span:last-child {
+  text-align: end;
+}
+.ki-comparison .ki-track {
+  margin: 0;
+}
+.ki-comparison [aria-current] {
+  color: var(--ki-highlight);
+  font-weight: 600;
+}
+.ki-comparison [aria-current] .ki-track > span {
+  background: var(--ki-gold);
+}
+@container (max-width: 420px) {
+  .ki-figure .ki-comparison {
+    grid-template-columns: minmax(0, 1fr) fit-content(45%);
+    row-gap: 10px;
+  }
+  .ki-comparison .ki-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: 4px;
+  }
+}
+.ki-track.ki-travel {
+  display: flex;
+  justify-content: center;
+  height: 13px;
+  background: var(--ki-plot);
+}
+.ki-track.ki-travel > span {
+  border-radius: 0;
+}
+.ki-pair {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: clamp(8px, 3cqi, 22px);
+  margin-bottom: 12px;
+  text-align: center;
+}
+.ki-figure button.ki-picture {
+  display: block;
+  position: relative;
+  width: 100%;
+  margin: 0 auto 8px;
+  overflow: hidden;
+  border-radius: 5px;
+  cursor: zoom-in;
+}
+.ki-picture > .anticon {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  padding: 6px;
+  border-radius: 50%;
+  color: var(--ki-white);
+  background: var(--ki-overlay);
+}
+.ki-wait {
+  display: grid;
+  place-items: center;
+  min-height: 80px;
+  height: 100%;
+  color: var(--ki-muted);
+  background: var(--ki-fill);
+}
+.ki-photo {
+  display: block;
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+.ki-photo > img {
+  display: block;
+  position: absolute;
+  max-width: none;
+  max-height: none;
+}
+.ki-frame {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ki-gold);
+  box-shadow:
+    0 0 0 100vmax var(--ki-overlay),
+    inset 0 0 0 1px var(--ki-overlay);
+}
+.ki-compare {
+  display: block;
+  position: relative;
+  width: min(100%, 460px);
+  margin: auto auto 12px;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.ki-compare > img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ki-compare > span {
+  position: absolute;
+  top: 8px;
+  padding: 4px 9px;
+  font-size: 13px;
+  border-radius: 5px;
+  color: var(--ki-white);
+  background: var(--ki-overlay);
+}
+.ki-divider {
+  position: absolute;
+  height: 100%;
+  width: 2px;
+  transform: translateX(-1px);
+  background: var(--ki-white);
+}
+.ki-divider::after {
+  content: '‹  ›';
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  background: var(--ki-white);
+  color: var(--ki-shade);
+  font-size: 20px;
+  font-weight: 650;
+  box-shadow: var(--ki-shadow);
+}
+.ki-compare input[type='range'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  appearance: none;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.ki-compare input::-webkit-slider-thumb {
+  width: 1px;
+  height: 100%;
+  appearance: none;
+}
+.ki-compare:focus-within,
+.ki-table:focus-visible,
+.ki-panel input:focus-visible {
+  outline: 2px solid var(--ki-gold);
+  outline-offset: 3px;
+}
+.ki-gaps {
+  min-width: 0;
+  border: none;
+  margin: 0;
+  display: flex;
+  gap: 3px;
+  overflow: auto;
+  padding: 3px;
+  height: 140px;
+}
+.ki-figure .ki-gaps button {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 28px;
+  flex: 1;
+  gap: 6px;
+  font-size: 13px;
+  border-radius: 5px;
+  color: var(--ki-muted);
+}
+.ki-gaps button span {
+  display: block;
+  min-height: 2px;
+  width: min(80%, 30px);
+  background: var(--ki-plot);
+  border-radius: 4px 4px 0 0;
+}
+.ki-figure .ki-gaps button[aria-pressed='true'] {
+  color: var(--ki-highlight);
+  background: var(--ki-focus);
+  font-weight: 600;
+}
+.ki-gaps button[aria-pressed='true'] span {
+  background: var(--ki-gold);
+}
+.ki-gaps button:hover {
+  background: var(--ki-fill);
+}
+.ki-path {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--ki-highlight);
+}
+.ki-path span span {
+  padding: 0 6px;
+  color: var(--ki-muted);
+}
+.ki-table {
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  max-width: 100%;
+}
+.ki-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+}
+.ki-table :is(th, td) {
+  min-width: 5em;
+  vertical-align: top;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--ki-rule);
+}
+.ki-table :is(th, td):first-child {
+  text-align: left;
+}
+.ki-table td:last-child {
+  color: var(--ki-highlight);
+}
+.ki-table th {
+  color: var(--ki-muted);
+  font-weight: 500;
+}
+@container (max-width: 460px) {
+  .ki-figure[data-interactive='roofline'] [role='group'] {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ki-line {
+    font-size: 13px;
+  }
+  .ki-pair .ki-note {
+    font-size: 12px;
+  }
+  .ki-gaps {
+    gap: 2px;
+    height: 116px;
+  }
+  .ki-figure .ki-gaps button {
+    min-width: 16px;
+    font-size: 12px;
+  }
+  .ki-table :is(th, td) {
+    min-width: 4em;
+    padding: 8px 5px;
+  }
+}

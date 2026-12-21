@@ -1,7 +1,9 @@
 import type { CodexModelCatalog, CodexModelOption, EffortLevel } from '../types';
 import { CODEX_MODEL_METADATA, DEFAULT_CODEX_MODEL } from './codex';
 
-const EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+// Persistent is a separate long-running mode, even when Codex lists it as an
+// effort. Keep its wire type for old sessions, but never offer it for selection.
+const EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 export function codexModelDisplayName(name: string): string {
   return name
@@ -66,6 +68,7 @@ export function getCodexCatalogSelectionError(
   catalog: CodexModelCatalog | undefined,
   selection: { model?: string; mode?: string; effort?: EffortLevel } | null | undefined
 ): string | undefined {
+  if (selection?.effort === 'persistent') return '持续模式已关闭，请重新选择思考深度。';
   if (catalog?.source !== 'dynamic' || !selection?.model) return undefined;
   const model = catalog.models.find((model) => model.id === selection.model);
   // Exact/pinned provider IDs may legitimately be absent from model/list.

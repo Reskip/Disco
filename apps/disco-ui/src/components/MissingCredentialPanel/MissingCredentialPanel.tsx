@@ -4,19 +4,13 @@
  * re-checks auth live for the current viewer via the `check-auth` service.
  */
 
-import { AGENTIC_TOOL_DISPLAY_NAMES, AGENTIC_TOOL_KEY_CREATION_URL } from '@disco/agentic-tools';
 import type { AgenticToolName, DiscoClient, AuthCheckResult } from '@disco-live/client';
 import { CheckCircleOutlined } from '@ant-design/icons';
 import { Button, Space, Spin, Typography, theme } from 'antd';
 import { useEffect, useState } from 'react';
 import { SystemMessage } from '../SystemMessage';
 
-const { Text, Link } = Typography;
-
-/** Tools where an existing subscription/CLI login is a real alternative to an API key. */
-const NATIVE_AUTH_HINT: Partial<Record<AgenticToolName, string>> = {
-  'claude-code': 'Already on a Claude Pro or Max plan? You can connect that instead of an API key.',
-};
+const { Text } = Typography;
 
 const pendingAuthChecks = new WeakMap<
   DiscoClient,
@@ -78,10 +72,6 @@ export const MissingCredentialPanel: React.FC<MissingCredentialPanelProps> = ({
     };
   }, [client, tool]);
 
-  const displayName = AGENTIC_TOOL_DISPLAY_NAMES[tool] ?? tool;
-  const keyCreationUrl = AGENTIC_TOOL_KEY_CREATION_URL[tool];
-  const nativeAuthHint = NATIVE_AUTH_HINT[tool];
-
   if (checking) {
     return (
       <SystemMessage
@@ -89,7 +79,7 @@ export const MissingCredentialPanel: React.FC<MissingCredentialPanelProps> = ({
           <Space size="small">
             <Spin size="small" />
             <Text type="secondary" style={{ fontSize: 13 }}>
-              Checking your {displayName} connection…
+              正在检查 Codex 连接…
             </Text>
           </Space>
         }
@@ -105,53 +95,8 @@ export const MissingCredentialPanel: React.FC<MissingCredentialPanelProps> = ({
           <Space size="small" align="start">
             <CheckCircleOutlined style={{ color: token.colorSuccess, marginTop: 2 }} />
             <Text type="secondary" style={{ fontSize: 13 }}>
-              {tool === 'codex'
-                ? '服务器共享的 Codex 登录已经可用，重新发送消息即可。'
-                : `This run needed a connected ${displayName} account. Your account is already connected — sending a new message should work.`}
+              Codex 连接已恢复，可以重新发送消息。
             </Text>
-          </Space>
-        }
-      />
-    );
-  }
-
-  if (authResult?.status !== 'unauthenticated') {
-    return (
-      <SystemMessage
-        content={
-          <Space orientation="vertical" size="small">
-            <Text type="secondary" style={{ fontSize: 13 }}>
-              Disco couldn't verify your {displayName} connection. Try sending a new message. If it
-              still fails, check the connection in Settings.
-            </Text>
-            <Button
-              size="small"
-              onClick={() => onOpenAgenticToolSettings?.(tool)}
-              disabled={!onOpenAgenticToolSettings}
-            >
-              Check {displayName} settings
-            </Button>
-          </Space>
-        }
-      />
-    );
-  }
-
-  if (tool === 'codex') {
-    return (
-      <SystemMessage
-        content={
-          <Space orientation="vertical" size="small" style={{ maxWidth: 480 }}>
-            <Text style={{ fontSize: 13 }}>
-              服务器共享的 Codex 登录当前不可用。请在“设置”中重新绑定；任意账号完成绑定后，所有账号都会立即可用。
-            </Text>
-            <Button
-              size="small"
-              onClick={() => onOpenAgenticToolSettings?.(tool)}
-              disabled={!onOpenAgenticToolSettings}
-            >
-              打开 Codex 设置
-            </Button>
           </Space>
         }
       />
@@ -161,43 +106,19 @@ export const MissingCredentialPanel: React.FC<MissingCredentialPanelProps> = ({
   return (
     <SystemMessage
       content={
-        <div style={{ maxWidth: 480 }}>
-          <Text style={{ fontSize: 13 }}>
-            Disco doesn't have its own AI model — it drives {displayName} on your behalf, so it needs
-            a way to reach your account before this session can respond.
+        <Space orientation="vertical" size="small">
+          <Text type="secondary" style={{ fontSize: 13 }}>
+            {authResult?.status === 'unauthenticated'
+              ? 'Codex 登录已失效。'
+              : '暂时无法验证 Codex 连接，请稍后重试。'}
+            {!onOpenAgenticToolSettings && '如需重新连接，请联系超级管理员。'}
           </Text>
-
-          <div style={{ marginTop: token.marginSM }}>
-            <Button
-              type="primary"
-              onClick={() => onOpenAgenticToolSettings?.(tool)}
-              disabled={!onOpenAgenticToolSettings}
-            >
-              Connect {displayName}
+          {onOpenAgenticToolSettings && (
+            <Button size="small" onClick={() => onOpenAgenticToolSettings(tool)}>
+              打开 Codex 设置
             </Button>
-          </div>
-
-          <Space orientation="vertical" size={4} style={{ marginTop: token.marginSM }}>
-            {keyCreationUrl && (
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                Don't have a key yet?{' '}
-                <Link
-                  href={keyCreationUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ fontSize: 12 }}
-                >
-                  Get one from {displayName}'s console →
-                </Link>
-              </Text>
-            )}
-            {nativeAuthHint && (
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                {nativeAuthHint}
-              </Text>
-            )}
-          </Space>
-        </div>
+          )}
+        </Space>
       }
     />
   );

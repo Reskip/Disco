@@ -8,10 +8,10 @@ import {
   createDatabase,
   createTenantScopedDatabaseProxy,
   executeRaw,
-  initializeDatabase,
   MCPOAuthPendingFlowRepository,
   MCPServerRepository,
   type RawDatabase,
+  runMigrations,
   runWithTenantDatabaseScope,
   sql,
   type TenantScopeAwareDatabase,
@@ -58,7 +58,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       process.env.DISCO_MASTER_SECRET = masterSecret;
       rawA = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
       rawB = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-      await initializeDatabase(rawA);
+      await runMigrations(rawA);
       dbA = createTenantScopedDatabaseProxy(rawA, {
         requireScope: true,
         label: 'OAuth refresh daemon A',

@@ -22,11 +22,7 @@ import {
   resolveSdkWatchdogConfig,
 } from './executor-heartbeat';
 import { assertValidMultiTenancyConfig } from './multitenancy';
-import {
-  type DiscoConfig,
-  type UnixUserMode,
-  type UnknownJson,
-} from './types';
+import type { DiscoConfig, UnixUserMode, UnknownJson } from './types';
 
 // ---------------------------------------------------------------------------
 // In-memory cache for the default-path config
@@ -262,7 +258,7 @@ function validateConfig(config: DiscoConfig): void {
   }
   if (removedProviderConfig.opencode !== undefined) {
     throw new Error(
-      "Config error: 'opencode' has been removed. Configure OpenCode availability in workspace agentic-tool settings."
+      "Config error: 'opencode' has been removed. Remove this section. Disco runs Codex only."
     );
   }
   // Stale since #1136 (per-session CODEX_HOME removal); flagged here so
@@ -436,7 +432,6 @@ function validateConfig(config: DiscoConfig): void {
     'instanceLabel',
     'instanceDescription',
     'impersonation_token_expiry_ms',
-    'cors_allow_sandpack',
     'cors_origins',
     'trust_proxy_hops',
   ]);
@@ -526,7 +521,6 @@ function validateConfig(config: DiscoConfig): void {
     'mode',
     'first_progress_timeout_ms',
     'abort_grace_ms',
-    'claude_idle_timeout_ms',
   ]);
   if (config.execution?.sdk_watchdog) {
     resolveSdkWatchdogConfig(config.execution);
@@ -594,7 +588,6 @@ function validateConfig(config: DiscoConfig): void {
     'methods',
     'allowed_headers',
     'max_age_seconds',
-    'allow_sandpack',
   ]);
   only(config.security?.git_config_parameters, 'security.git_config_parameters', [
     'extras',
@@ -658,7 +651,6 @@ function validateConfig(config: DiscoConfig): void {
   assertSupportedUnixUserMode(config.execution?.unix_user_mode);
 
   assertValidMultiTenancyConfig(config);
-
 }
 
 /** Return the deployment identity after enforcing the daemon startup invariant. */
@@ -671,21 +663,6 @@ export function requireDeploymentId(config: DiscoConfig): string {
     throw new Error("Config error: 'daemon.deployment_id' is required and must be a valid UUID");
   }
   return deploymentId;
-}
-
-function validateOptionalHttpUrl(
-  container: Record<string, unknown> | undefined,
-  key: string,
-  configPath: string
-): void {
-  if (!container || container[key] === undefined) return;
-
-  const raw = container[key];
-  if (typeof raw !== 'string') {
-    throw new Error(`Config error: ${configPath} must be an HTTP(S) URL string`);
-  }
-
-  container[key] = validateHttpUrlString(raw, configPath);
 }
 
 function validateHttpUrlString(
@@ -1430,7 +1407,7 @@ export function unixUserModeRequiresExecutionHomeKey(
 //   - Fast local storage (SSD)
 //
 // DISCO_DATA_HOME (defaults to DISCO_HOME):
-//   - Per-user Agent and Session workspaces under worktrees/
+//   - Per-user Agent and Session workspaces under users/
 //   - Can be shared storage for multi-process deployments
 //
 // Priority (highest to lowest):
@@ -1546,10 +1523,14 @@ export function getTenantDataRoot(tenantId?: string): string {
 /**
  * Get the root containing every Disco user's workspaces.
  *
- * Returns: $DISCO_DATA_HOME/worktrees
+ * Returns: $DISCO_DATA_HOME/users
  */
-export function getWorktreesRoot(tenantId?: string): string {
-  return path.join(getTenantDataRoot(tenantId), 'worktrees');
+export function getUserWorkspacesRoot(tenantId?: string): string {
+  return userWorkspacesDirectory(getTenantDataRoot(tenantId));
+}
+
+export function userWorkspacesDirectory(dataRoot: string): string {
+  return path.join(dataRoot, 'users');
 }
 
 /**
@@ -1585,4 +1566,3 @@ export async function getTenantDataRootAsync(tenantId?: string): Promise<string>
   const [config, dataHome] = await Promise.all([loadConfig(), getDataHomeAsync()]);
   return resolveTenantDataRootFromConfig(config, dataHome, getDiscoHome(), tenantId);
 }
-

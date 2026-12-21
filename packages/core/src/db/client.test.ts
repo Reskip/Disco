@@ -6,6 +6,7 @@
  */
 
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createClient } from '@libsql/client';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -171,7 +172,7 @@ describe('path expansion', () => {
 
     expect(createClient).toHaveBeenCalledWith(
       expect.objectContaining({
-        url: 'file:/home/testuser/.disco/test.db',
+        url: `file:${join('/home/testuser/.disco/test.db')}`,
       })
     );
   });
@@ -197,7 +198,7 @@ describe('path expansion', () => {
 
     expect(createClient).toHaveBeenCalledWith(
       expect.objectContaining({
-        url: 'file:.disco/test.db',
+        url: `file:${join('.disco/test.db')}`,
       })
     );
   });
@@ -317,7 +318,7 @@ describe('createLocalDatabase', () => {
 
     expect(createClient).toHaveBeenCalledWith(
       expect.objectContaining({
-        url: expect.stringContaining('.disco/disco.db'),
+        url: expect.stringContaining(join('.disco', 'disco.db')),
       })
     );
   });
@@ -333,22 +334,15 @@ describe('createLocalDatabase', () => {
   });
 
   it('should expand ~ in custom path', () => {
-    const originalHome = process.env.HOME;
-    process.env.HOME = '/home/user';
+    vi.mocked(homedir).mockReturnValueOnce('/home/user');
 
     createLocalDatabase('file:~/custom.db');
 
     expect(createClient).toHaveBeenCalledWith(
       expect.objectContaining({
-        url: 'file:/home/user/custom.db',
+        url: `file:${join('/home/user/custom.db')}`,
       })
     );
-
-    if (originalHome !== undefined) {
-      process.env.HOME = originalHome;
-    } else {
-      delete process.env.HOME;
-    }
   });
 
   it('should not include auth or sync options', () => {
@@ -392,7 +386,7 @@ describe('resolveDatabaseUrl', () => {
         homeDir: '/home/operator',
         config: { database: { dialect: 'sqlite', sqlite: { path: '~/.disco/custom.db' } } },
       })
-    ).toBe('file:/home/operator/.disco/custom.db');
+    ).toBe(`file:${join('/home/operator/.disco/custom.db')}`);
   });
 
   it('keeps environment database overrides ahead of config', () => {
@@ -402,7 +396,7 @@ describe('resolveDatabaseUrl', () => {
         homeDir: '/home/operator',
         config: { database: { dialect: 'postgresql' } },
       })
-    ).toBe('file:/home/operator/.disco/override.db');
+    ).toBe(`file:${join('/home/operator/.disco/override.db')}`);
   });
 });
 

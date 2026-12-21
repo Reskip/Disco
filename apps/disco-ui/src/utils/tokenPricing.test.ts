@@ -31,12 +31,12 @@ describe('token pricing', () => {
   it('uses current catalog order, omits hidden models, and leaves unknown prices unset', () => {
     const catalog: CodexModelCatalog = {
       source: 'dynamic',
-      default: 'gpt-6-sol',
-      models: ['gpt-6-sol', 'gpt-5.6-sol', 'hidden-model'].map((id) => ({
+      default: 'future-model',
+      models: ['future-model', 'gpt-5.6-sol', 'hidden-model'].map((id) => ({
         id,
         displayName: id,
         hidden: id === 'hidden-model',
-        isDefault: id === 'gpt-6-sol',
+        isDefault: id === 'future-model',
       })),
     };
     const manual = {
@@ -48,9 +48,18 @@ describe('token pricing', () => {
       updatedAt: '2026-10-09T00:00:00Z',
     };
     const rows = getCatalogTokenPricingRows(catalog, [manual, { model: 'retired-model' }]);
-    expect(rows).toEqual([{ model: 'gpt-6-sol' }, manual]);
+    expect(rows).toEqual([{ model: 'future-model' }, manual]);
     expect(hasCompleteTokenPricing(rows[0]!)).toBe(false);
     expect(hasCompleteTokenPricing(rows[1]!)).toBe(true);
+  });
+
+  it('uses the official rates for the latest Astra and Sol models', () => {
+    const prices = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra'].map((model) =>
+      estimateEntryCostUsd(entry({ model }))
+    );
+    expect(prices[0]).toBeCloseTo(0.0896, 8);
+    expect(prices[1]).toBeCloseTo(0.0224, 8);
+    expect(prices[2]).toBeCloseTo(0.0896, 8);
   });
 
   it('distinguishes incomplete pricing from a deliberately entered zero rate', () => {

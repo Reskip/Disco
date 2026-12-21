@@ -26,14 +26,14 @@ function parseJson<T>(raw: string | null): T | null {
 export class SkillLifecycleRepository {
   private variables: AppVariableRepository;
 
-  constructor(private db: Database) {
+  constructor(db: Database) {
     this.variables = new AppVariableRepository(db);
   }
 
   async findRecords(): Promise<DiscoSkillLifecycleRecord[]> {
     return (await this.variables.findByNamespace(DISCO_SKILL_LIFECYCLE_NAMESPACE))
-      .filter(variable => variable.key.startsWith(RECORD_PREFIX))
-      .map(variable => parseJson<DiscoSkillLifecycleRecord>(variable.value_text ?? null))
+      .filter((variable) => variable.key.startsWith(RECORD_PREFIX))
+      .map((variable) => parseJson<DiscoSkillLifecycleRecord>(variable.value_text ?? null))
       .filter((entry): entry is DiscoSkillLifecycleRecord => Boolean(entry))
       .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'));
   }
@@ -102,8 +102,8 @@ export class SkillLifecycleRepository {
 
   async findAudit(skillId?: string): Promise<DiscoSkillAuditRecord[]> {
     return (await this.variables.findByNamespace(DISCO_SKILL_LIFECYCLE_NAMESPACE))
-      .filter(variable => variable.key.startsWith(AUDIT_PREFIX))
-      .map(variable => parseJson<DiscoSkillAuditRecord>(variable.value_text ?? null))
+      .filter((variable) => variable.key.startsWith(AUDIT_PREFIX))
+      .map((variable) => parseJson<DiscoSkillAuditRecord>(variable.value_text ?? null))
       .filter(
         (entry): entry is DiscoSkillAuditRecord =>
           Boolean(entry) && (!skillId || entry?.skill_id === skillId)

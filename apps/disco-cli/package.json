@@ -7,8 +7,8 @@
     "disco": "./bin/run.js"
   },
   "scripts": {
-    "build": "tsup && tsc --emitDeclarationOnly --declaration --declarationMap --noEmit false --incremental false",
-    "dev": "NODE_NO_WARNINGS=1 NODE_OPTIONS=\"${NODE_OPTIONS:+$NODE_OPTIONS }--conditions=source\" tsx bin/dev.ts",
+    "build": "tsup && tsc -p tsconfig.build.json --emitDeclarationOnly --declaration --declarationMap --noEmit false --incremental false",
+    "dev": "node --no-warnings --conditions=source --import tsx bin/dev.ts",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -16,7 +16,6 @@
   },
   "dependencies": {
     "@disco-live/client": "workspace:*",
-    "@disco/agentic-tool-opencode": "workspace:*",
     "@disco/core": "workspace:*",
     "@disco/git": "workspace:*",
     "@disco/daemon": "workspace:*",

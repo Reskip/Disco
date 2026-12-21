@@ -13,6 +13,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from knowledge_overview import prepare_summary_sources
+import knowledge_editorial
 
 CHUNK_BYTES = 64000
 PROMPT_VERSION = "knowledge-organization-v8"
@@ -81,13 +82,37 @@ def error_code(error: BaseException) -> str:
 def _field(value, name, default=None):
     return value.get(name, default) if isinstance(value, dict) else getattr(value, name, default)
 
-def checked_events(stream):
+def record_usage(response, counters):
+    """Restrict the local ledger to provider model IDs, effort and token counts."""
+    for field, value in (
+        ("returnedModel", _field(response, "model")),
+        ("returnedEffort", _field(_field(response, "reasoning"), "effort")),
+    ):
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", value):
+            counters[field] = value
+    usage = _field(response, "usage")
+    for field, value in (
+        ("inputTokens", _field(usage, "input_tokens")),
+        ("cachedInputTokens", _field(_field(usage, "input_tokens_details"), "cached_tokens")),
+        ("outputTokens", _field(usage, "output_tokens")),
+        ("reasoningTokens", _field(_field(usage, "output_tokens_details"), "reasoning_tokens")),
+        ("totalTokens", _field(usage, "total_tokens")),
+    ):
+        if type(value) is int and value >= 0:
+            counters[field] = value
+
+
+def checked_events(stream, counters=None, on_usage=None):
     """Do not let the adapter turn failed/interrupted Responses streams into success."""
     completed = False
     try:
         for event in stream:
             kind = _field(event, "type", "")
             response = _field(event, "response")
+            if counters is not None and kind in ("response.completed", "response.incomplete", "response.failed"):
+                record_usage(response, counters)
+                if on_usage:
+                    on_usage(response)
             if kind in ("response.failed", "error"):
                 error = _field(response, "error") or _field(event, "error") or event
                 provider_code = _field(error, "code", "")
@@ -112,23 +137,60 @@ def checked_events(stream):
         if callable(close): close()
 
 @contextlib.contextmanager
-def checked_codex_responses():
+def checked_codex_responses(counters=None, *, cache_dir=None):
     # The installed OpenViking Codex shim ignores failed/incomplete SSE events.
     # Guard only this isolated helper's synchronous SDK call; never patch the
     # provider installation or another process. Auth remains in the Codex adapter.
     try:
         from openai.resources.responses import Responses
     except ImportError:
+        if counters is not None:
+            raise SummaryFailure("SUMMARY_CONFIGURATION", phase="configuration")
         yield
         return
     original = Responses.create
     def create(client, *args, **kwargs):
         import httpx
-        # Socket inactivity limits are separate from the parent process's
-        # absolute per-completion deadline, including a never-ending SSE stream.
-        kwargs['timeout'] = httpx.Timeout(120, connect=15, write=30, pool=15)
+        # The SDK's timeout for this request supersedes the adapter default.
+        # Keep connection/setup bounds; the wiki generation itself has no deadline.
+        wiki = counters is not None
+        if wiki and (kwargs.get('model') != counters['model'] or
+                     _field(kwargs.get('reasoning'), 'effort') != counters['effort'] or
+                     kwargs.get('tools') or kwargs.get('store') is not False or
+                     kwargs.get('stream') is not True):
+            raise SummaryFailure('SUMMARY_CONFIGURATION', phase='configuration')
+        kwargs['timeout'] = httpx.Timeout(None if wiki else 120, connect=15, write=30, pool=15)
         result = original(client, *args, **kwargs)
-        return checked_events(result) if kwargs.get("stream") else result
+        # A terminal SSE event may be followed by a validation error. Persist
+        # it before validation, independently of the regenerable content cache.
+        usage = counters if wiki else dict(model=kwargs.get('model'))
+        def commit(response):
+            if cache_dir is None or cache_dir.parent.parent.name != 'summary-work':
+                return
+            scope = cache_dir.parent.name
+            if not re.fullmatch(r'disco_[a-f0-9]{32}', scope):
+                return
+            row = dict(model=usage.get('model'))
+            record_usage(response, row)
+            if 'inputTokens' not in row or 'outputTokens' not in row:
+                return
+            response_id = _field(response, 'id') or os.urandom(32).hex()
+            identity = hashlib.sha256((scope + '\0' + str(response_id)).encode()).hexdigest()
+            row.update(scope=scope, attempt=identity, completedAt=datetime.now(timezone.utc).isoformat().replace('+00:00','Z'))
+            try:
+                folder = cache_dir.parents[2] / 'summary-usage' / scope
+                folder.mkdir(parents=True, exist_ok=True)
+                temporary = folder / (identity + '.' + str(os.getpid()) + '.tmp')
+                temporary.write_text(json.dumps(row, separators=(',',':')), encoding='utf-8')
+                os.replace(temporary, folder / (identity + '.json'))
+                sys.stderr.write('{"type":"summary_usage_ready"}\n')
+                sys.stderr.flush()
+            except OSError:
+                sys.stderr.write('{"type":"summary_usage_unavailable"}\n')
+        if kwargs.get("stream"):
+            return checked_events(result, usage, commit)
+        commit(result)
+        return result
     Responses.create = create
     try: yield
     finally: Responses.create = original
@@ -147,7 +209,7 @@ def split_content(content: str, max_bytes: int = CHUNK_BYTES) -> list[str]:
         chunks.append("".join(current))
     return chunks
 
-def parse_summary(result: str) -> dict:
+def parse_object(result: str) -> dict:
     if not isinstance(result, str):
         raise SummaryFailure("SUMMARY_FORMAT_INVALID", phase="parse")
     text = result.strip().lstrip("\ufeff")
@@ -167,7 +229,13 @@ def parse_summary(result: str) -> dict:
                 raise error
         except json.JSONDecodeError:
             raise SummaryFailure("SUMMARY_FORMAT_INVALID", phase="parse", responseCharacters=len(result), jsonPosition=error.pos) from error
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("abstract"), str) or not isinstance(parsed.get("overview"), str) or not parsed["overview"].strip():
+    if not isinstance(parsed, dict):
+        raise SummaryFailure("SUMMARY_FORMAT_INVALID", phase="parse")
+    return parsed
+
+def parse_summary(result: str) -> dict:
+    parsed = parse_object(result)
+    if not isinstance(parsed.get("abstract"), str) or not isinstance(parsed.get("overview"), str) or not parsed["overview"].strip():
         raise SummaryFailure("SUMMARY_FORMAT_INVALID", phase="parse", responseCharacters=len(result))
     value = {"abstract": parsed["abstract"], "overview": parsed["overview"]}
     for field in ("title", "topic"):
@@ -212,7 +280,60 @@ class SummaryYield(Exception):
     def __init__(self, progress): self.progress = progress
 
 
-def summarize(content: str, configuration: dict, *, instructions: str = "", cache_dir: Path | None = None, tombstone: Path | None = None, sources: list | None = None, force_synthesis: bool = False, batch_requests: int | None = None, batch_seconds: float | None = None, on_progress=None) -> dict:
+def wiki_stage(system, raw_html=False):
+    # Match only prompts defined by our worker, never content or model names
+    # in transcripts. Unknown prompts stay on Sol.
+    if system == getattr(knowledge_editorial, 'DECIDE', None):
+        return 'decide'
+    if system == knowledge_editorial.GROUPING:
+        return 'group'
+    if system in (knowledge_editorial.EXTRACT, getattr(knowledge_editorial, 'EXTRACT_V3', None)):
+        return 'extract'
+    if system == knowledge_editorial.NUMBERED:
+        return 'evidence'
+    wiki = sys.modules.get('knowledge_wiki')
+    if raw_html or system in (knowledge_editorial.COMPOSE, getattr(wiki, 'WRITE', None)):
+        return 'write'
+    if system in (knowledge_editorial.REVIEW, getattr(wiki, 'REVIEW', None)):
+        return 'review'
+    return 'summarize'
+
+
+def wiki_provider(provider, stage):
+    # VLMConfig normalizes nested provider/credential fields before creating
+    # the backend. Start from the approved subscription bridge alone so that
+    # stale nested model, fallback or effort keys cannot override our route.
+    return dict(provider='openai-codex', max_retries=0, max_concurrent=1,
+                model='gpt-6.3-astra' if stage in ('decide', 'group') else 'gpt-6.1-sol',
+                reasoning_effort='max',
+                **{k: provider[k] for k in ('temperature', 'max_tokens') if k in provider})
+
+
+@contextlib.contextmanager
+def metered_request(counters, cache_dir, tombstone):
+    """One row per non-cached request, even when validation rejects the response."""
+    started = time.monotonic()
+    counters['startedAt'] = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+    try:
+        yield
+        counters['status'] = 'completed'
+    except Exception as error:
+        counters['status'] = error_code(error)
+        raise
+    finally:
+        counters['elapsedMs'] = round((time.monotonic() - started) * 1000)
+        # Keep records local to this owner and entry, subject to the same
+        # erasure as the work cache. A logging failure must not cause rebilling.
+        if cache_dir is not None and not (tombstone and tombstone.exists()):
+            try:
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                with (cache_dir / 'usage.jsonl').open('a', encoding='utf-8') as log:
+                    log.write(json.dumps(counters, separators=(',', ':')) + '\n')
+            except OSError:
+                sys.stderr.write('{"type":"summary_usage_unavailable"}\n')
+
+
+def summarize(content: str, configuration: dict, *, instructions: str = "", cache_dir: Path | None = None, tombstone: Path | None = None, sources: list | None = None, force_synthesis: bool = False, batch_requests: int | None = None, batch_seconds: float | None = None, on_progress=None, section_joiner=None, editorial=None) -> dict:
     started = time.monotonic()
     segments = None
     if tombstone and tombstone.exists():
@@ -232,33 +353,69 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
         raise SummaryFailure("SUMMARY_CONFIGURATION", phase="configuration")
     if provider.get("api_base", "https://chatgpt.com/backend-api/codex").rstrip("/") != "https://chatgpt.com/backend-api/codex":
         raise SummaryFailure("SUMMARY_CONFIGURATION", phase="configuration")
-    provider["max_concurrent"] = 1
-    provider["max_retries"] = 0
-    provider["timeout"] = 120
-    try:
-        client = VLMConfig(**provider)
-    except (ValueError, TypeError) as error:
-        raise SummaryFailure("SUMMARY_CONFIGURATION", phase="configuration") from error
+    wiki = isinstance(editorial, dict) and editorial.get('pipeline') == 'wiki-v3'
+    if wiki:
+        # A long write should proceed straight to review. Rotate between
+        # owners by completed requests, independent of generation time.
+        batch_seconds = None
+    clients = {}
+    def get_client(settings):
+        key = settings.get('model'), settings.get('reasoning_effort')
+        if key not in clients:
+            try:
+                clients[key] = VLMConfig(**settings)
+            except (ValueError, TypeError) as error:
+                raise SummaryFailure("SUMMARY_CONFIGURATION", phase="configuration") from error
+        return clients[key]
+    if not wiki:
+        provider.update(max_concurrent=1, max_retries=0, timeout=120)
     completions = 0
 
-    def progress(phase, stage, completed, total, level=0, request_started=None):
+    def progress(phase, stage, completed, total, level=0, request_started=None, *, route=None):
         value = {'phase': phase, 'stage': stage, 'completed': completed, 'total': total}
+        # Report the actual request route, not a guess from map/reduce counters.
+        operation = {'evidence': 'extract', 'group': 'decide'}.get(route, route)
+        if operation in ('extract', 'decide', 'write', 'review'):
+            value['operation'] = operation
         if level: value['stageLevel'] = level
         if request_started: value['requestStartedAt'] = request_started
         if on_progress: on_progress(value)
         return value
 
-    def complete(payload: dict, stage: str, completed: int, total: int, level: int = 0) -> dict:
+    def complete(payload: dict, stage: str, completed: int, total: int, level: int = 0, *,
+                 system=SYSTEM_PROMPT, validate=None, numbered=None, raw_html=False) -> dict:
         nonlocal completions
         if tombstone and tombstone.exists():
             raise SummaryFailure("CANCELLED", phase="cancel")
-        request = json.dumps({**payload, "instructions": instructions}, ensure_ascii=False)
-        key = summary_cache_key(payload, provider, instructions)
+        if raw_html and (not wiki or not validate):
+            raise SummaryFailure('SUMMARY_CONFIGURATION', phase='configuration')
+        route = wiki_stage(system, raw_html) if wiki else None
+        settings = wiki_provider(provider, route) if wiki else provider
+        # The v3 numbered prompt contains its own extraction instructions.
+        legacy_hint = numbered is not None and system != getattr(knowledge_editorial, 'EXTRACT_V3', None)
+        prompt = system + (knowledge_editorial.LINE_HINT if legacy_hint else '')
+        original = payload
+        if numbered is not None and numbered is not True:
+            payload = dict(payload, archive=numbered)
+        if wiki:
+            # Cache the exact evidence, protocol and model route. A downstream
+            # validation failure can request a new draft without paying for a
+            # fresh extraction of the same chunks on every batch resume.
+            retry = editorial.get('retryKey') if route not in ('extract', 'evidence') else None
+            cache_payload = dict(pipeline='wiki-v3', route=route, payload=payload,
+                                 rawHtml=raw_html, retry=retry)
+        else:
+            # Legacy hints evolve as other sessions finish. Reuse validated
+            # chunks while their later chunks are queued.
+            cache_payload = (dict(original, vocabulary=[]) if system == knowledge_editorial.EXTRACT
+                             else original)
+        key = summary_cache_key(cache_payload, settings, instructions + (prompt if wiki or validate else ''))
         cache_file = cache_dir / (key + ".json") if cache_dir else None
         if cache_file and cache_file.is_file():
             try:
-                value = parse_summary(cache_file.read_text("utf-8"))
-                progress('processing', stage, completed + 1, total, level)
+                value = (parse_object if validate else parse_summary)(cache_file.read_text("utf-8"))
+                if not any(not case.get('ranges') for case in value.get('cases', [])):
+                    progress('processing', stage, completed + 1, total, level, route=route)
                 return value
             except (ValueError, OSError):
                 pass
@@ -267,16 +424,34 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
         if completions and ((batch_requests is not None and completions >= batch_requests) or
                             (batch_seconds is not None and time.monotonic() - started >= batch_seconds)):
             if not cache_dir: raise SummaryFailure('SUMMARY_CACHE_UNAVAILABLE', phase='cache')
-            raise SummaryYield(progress('queued', stage, completed, total, level))
+            raise SummaryYield(progress('queued', stage, completed, total, level, route=route))
         if completions:
             time.sleep(2)
+        client = get_client(settings)
+        request = json.dumps({**payload, "instructions": instructions}, ensure_ascii=False)
         progress('waiting_model', stage, completed, total, level,
-                 datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
-        with checked_codex_responses():
-            result = parse_summary(client.get_completion(messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
+                 datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'), route=route)
+        counters = dict(stage=route, model=settings['model'], effort=settings['reasoning_effort'],
+                        promptHash=hashlib.sha256(prompt.encode('utf-8')).hexdigest(),
+                        requestKey=key) if wiki else None
+        meter = metered_request(counters, cache_dir, tombstone) if wiki else contextlib.nullcontext()
+        with meter, checked_codex_responses(counters, cache_dir=cache_dir):
+            response = client.get_completion(messages=[
+                {"role": "system", "content": prompt},
                 {"role": "user", "content": request},
-            ]))
+            ])
+            if raw_html:
+                result = validate(response)
+            else:
+                result = validate(parse_object(response)) if validate else parse_summary(response)
+            if wiki:
+                if not isinstance(result, dict):
+                    raise SummaryFailure('SUMMARY_FIELDS_INVALID', phase='parse')
+                counters['validation'] = (
+                    'deferred' if result.get('defer') else
+                    'revision' if result.get('revision') or result.get('approved') is False else
+                    'accepted'
+                )
         completions += 1
         if tombstone and tombstone.exists():
             raise SummaryFailure("CANCELLED", phase="cancel")
@@ -288,10 +463,30 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
                 os.replace(temporary, cache_file)
             except OSError as error:
                 raise SummaryFailure("SUMMARY_CACHE_UNAVAILABLE", phase="cache") from error
-        progress('processing', stage, completed + 1, total, level)
+        if not any(not case.get('ranges') for case in result.get('cases', [])):
+            progress('processing', stage, completed + 1, total, level, route=route)
         return result
 
     try:
+        if editorial:
+            try:
+                answer = knowledge_editorial.generate(editorial, sources, prepared if sources else None,
+                    split_content, complete, progress, CHUNK_BYTES)
+                if answer is not None:
+                    return {'editorial': answer, 'summaryMode':'model'}
+            except SummaryFailure:
+                raise
+            except (ValueError, TypeError, KeyError) as error:
+                # Keep content and exception text private. Only a fixed code crosses the worker boundary.
+                code = {
+                    'missing anchor': 'SUMMARY_CITATION_INVALID',
+                    'missing case citations': 'SUMMARY_CITATION_INVALID',
+                    'source anchor not unique': 'SUMMARY_CITATION_INVALID',
+                    'unsupported evidence': 'SUMMARY_CITATION_INVALID',
+                    'unsafe markup': 'SUMMARY_TEXT_INVALID',
+                    'question heading': 'SUMMARY_TEXT_INVALID',
+                }.get(str(error), 'SUMMARY_FIELDS_INVALID')
+                raise SummaryFailure(code, phase='parse') from error
         if segments is None:
             chunks = split_content(content)
             contexts = source_contexts(content, chunks)
@@ -321,6 +516,8 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
             if group:
                 groups.append(group)
             if len(groups) >= len(summaries):
+                if section_joiner is not None:
+                    return {**section_joiner(summaries), "summaryMode":"model"}
                 raise SummaryFailure("SUMMARY_REDUCTION_FAILED", phase="reduce")
             progress('processing', 'reduce', 0, len(groups), level)
             summaries = [complete({"sections": group, "task": "整合主题、消除重复，保留来源、决定、冲突和未决问题。"}, 'reduce', index, len(groups), level) for index, group in enumerate(groups)]
@@ -328,8 +525,9 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
     except SummaryYield as pending:
         return {'pending': True, 'progress': pending.progress}
     finally:
-        with contextlib.suppress(AttributeError):
-            client.close()
+        for client in clients.values():
+            with contextlib.suppress(AttributeError):
+                client.close()
 
 def main() -> None:
     parser = argparse.ArgumentParser()
@@ -345,6 +543,12 @@ def main() -> None:
     entry_id = payload.get("entry_id")
     if not isinstance(entry_id, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}", entry_id):
         raise ValueError("Invalid entry scope")
+    # Operator hold during maintenance. Only the knowledge subprocess enters main().
+    if Path(arguments.config).resolve().with_name("wiki-summary.paused").is_file():
+        print(json.dumps({"pending": True, "progress": {
+            "phase": "queued", "stage": "map", "completed": 0, "total": 1
+        }}))
+        return
     with open(arguments.config, encoding="utf-8-sig") as handle:
         configuration = json.load(handle)
     def report_progress(value):
@@ -357,6 +561,7 @@ def main() -> None:
                            cache_dir=owner_cache / entry_id,
                            tombstone=owner_cache / ".deleted" / entry_id,
                            sources=payload.get("sources"),
+                           editorial=payload.get("editorial"),
                            force_synthesis=payload.get("forceSynthesis") is True,
                            batch_requests=BATCH_REQUESTS, batch_seconds=BATCH_SECONDS,
                            on_progress=report_progress)

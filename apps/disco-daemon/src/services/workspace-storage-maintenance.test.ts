@@ -10,7 +10,7 @@ import { WorkspaceStorageMaintenance } from './workspace-storage-maintenance';
 const state = vi.hoisted(() => ({ root: '' }));
 vi.mock('@disco/core/config', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  getWorktreesRoot: () => state.root,
+  getUserWorkspacesRoot: () => state.root,
 }));
 afterEach(async () => {
   vi.useRealTimers();

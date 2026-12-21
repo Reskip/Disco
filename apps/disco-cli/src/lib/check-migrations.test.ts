@@ -1,22 +1,23 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // Mock @disco/core/db for the unit-level branching tests. The integration
-// test at the bottom deliberately bypasses these mocks (it uses vi.doUnmock
-// and re-imports the real module).
+// test below runs the real CLI helper in a fresh process.
 vi.mock('@disco/core/db', async () => {
   const actual = await vi.importActual<typeof import('@disco/core/db')>('@disco/core/db');
   return {
     ...actual,
     checkMigrationStatus: vi.fn(),
-    createDatabase: vi.fn(() => ({ __fake: true })),
+    createDatabaseAsync: vi.fn(async () => ({ __fake: true })),
     getDatabaseUrl: vi.fn(() => 'file:/tmp/disco-test-default.db'),
   };
 });
 
-import { checkMigrationStatus, createDatabase, getDatabaseUrl } from '@disco/core/db';
+import { checkMigrationStatus, createDatabaseAsync, getDatabaseUrl } from '@disco/core/db';
 import {
   formatPendingMigrationsMessage,
   getDaemonStartMigrationBlocker,
@@ -25,7 +26,7 @@ import {
 } from './check-migrations.js';
 
 const checkMigrationStatusMock = vi.mocked(checkMigrationStatus);
-const createDatabaseMock = vi.mocked(createDatabase);
+const createDatabaseAsyncMock = vi.mocked(createDatabaseAsync);
 const getDatabaseUrlMock = vi.mocked(getDatabaseUrl);
 
 describe('getPendingMigrationsInfo', () => {
@@ -78,15 +79,31 @@ describe('getPendingMigrationsInfo', () => {
     // from a non-default config (e.g. --config) would unknowingly probe
     // the wrong database.
     expect(getDatabaseUrlMock).not.toHaveBeenCalled();
-    expect(createDatabaseMock).toHaveBeenCalledWith({ url: 'file:/tmp/disco-override.db' });
+    expect(createDatabaseAsyncMock).toHaveBeenCalledWith({ url: 'file:/tmp/disco-override.db' });
     expect(info?.dbUrl).toBe('file:/tmp/disco-override.db');
     expect(info?.dbPath).toBe('/tmp/disco-override.db');
   });
 
   it('propagates errors from the underlying migration check', async () => {
+    const close = vi.fn();
+    createDatabaseAsyncMock.mockResolvedValueOnce({ $client: { close } } as never);
     checkMigrationStatusMock.mockRejectedValueOnce(new Error('db unreachable'));
 
     await expect(getPendingMigrationsInfo()).rejects.toThrow('db unreachable');
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('ends the temporary Postgres connection even when no migrations are pending', async () => {
+    const end = vi.fn(async () => {});
+    createDatabaseAsyncMock.mockResolvedValueOnce({ $client: { end } } as never);
+    checkMigrationStatusMock.mockResolvedValueOnce({
+      hasPending: false,
+      pending: [],
+      applied: [],
+      dbAheadOfBinary: false,
+    });
+    await expect(getPendingMigrationsInfo('postgresql://localhost/example')).resolves.toBeNull();
+    expect(end).toHaveBeenCalledOnce();
   });
 });
 
@@ -153,39 +170,45 @@ describe('formatPendingMigrationsMessage', () => {
  */
 describe('getPendingMigrationsInfo (integration)', () => {
   it('reports all journal entries as pending against a fresh SQLite DB', async () => {
-    // Unmock @disco/core/db so we exercise the real checkMigrationStatus,
-    // createDatabase, and Drizzle journal-reading code paths.
-    vi.doUnmock('@disco/core/db');
-    vi.resetModules();
-
+    // The native driver can keep WAL files mapped on Windows until process
+    // exit. Exercise the same lifetime as the CLI, including cleanup.
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'disco-pending-migrations-'));
     const dbPath = path.join(tempDir, 'fresh.db');
-
     try {
-      const mod = await import('./check-migrations.js');
-      const info = await mod.getPendingMigrationsInfo(`file:${dbPath}`);
-
-      expect(info).not.toBeNull();
-      expect(info?.dbUrl).toBe(`file:${dbPath}`);
-      expect(info?.dbPath).toBe(dbPath);
-      // The repo has dozens of migrations; we assert the journal is
-      // non-empty rather than pinning a specific count (which would churn
-      // every time a new migration is added).
-      expect(info?.pending.length).toBeGreaterThan(0);
-      // First migration in the journal should always be present.
-      expect(info?.pending[0]).toMatch(/^0000_/);
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [
+          '--conditions=source',
+          '--import',
+          'tsx',
+          '--input-type=module',
+          '--eval',
+          `
+          import { getPendingMigrationsInfo } from './check-migrations.ts';
+          const info = await getPendingMigrationsInfo(process.argv[1]);
+          console.log(JSON.stringify(info));
+        `,
+          `file:${dbPath}`,
+        ],
+        {
+          cwd: new URL('.', import.meta.url),
+          env: { ...process.env, DISCO_SILENT_PRAGMA_LOGS: 'true', DISCO_DB_DIALECT: 'sqlite' },
+          timeout: 15000,
+        }
+      );
+      const info = JSON.parse(stdout.trim()) as PendingMigrationsInfo;
+      const journal = JSON.parse(
+        fs.readFileSync(
+          new URL('../../../../packages/core/drizzle/sqlite/meta/_journal.json', import.meta.url),
+          'utf8'
+        )
+      ) as { entries: { tag: string }[] };
+      expect(info.dbUrl).toBe(`file:${dbPath}`);
+      expect(info.dbPath).toBe(dbPath);
+      expect(info.pending.length).toBeGreaterThan(0);
+      expect(info.pending).toEqual(journal.entries.map((entry) => entry.tag));
     } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-      // Restore the mock for any subsequent describe blocks in watch mode.
-      vi.doMock('@disco/core/db', async () => {
-        const actual = await vi.importActual<typeof import('@disco/core/db')>('@disco/core/db');
-        return {
-          ...actual,
-          checkMigrationStatus: vi.fn(),
-          createDatabase: vi.fn(() => ({ __fake: true })),
-          getDatabaseUrl: vi.fn(() => 'file:/tmp/disco-test-default.db'),
-        };
-      });
+      await fs.promises.rm(tempDir, { recursive: true, force: true, maxRetries: 3 });
     }
-  });
+  }, 20000);
 });

@@ -1,8 +1,6 @@
 /**
  * useInViewportOnce — true once the referenced element has intersected the
- * viewport. Used to keep heavy embeds (Sandpack artifact/app nodes) from
- * booting while offscreen — e.g. during a board navigation (#1768) — without
- * unmounting them again when the user scrolls away.
+ * viewport. Defer offscreen attachments without unloading them on scroll.
  */
 import { type RefObject, useEffect, useState } from 'react';
 

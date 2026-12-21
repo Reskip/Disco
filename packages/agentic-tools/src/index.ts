@@ -1,4 +1,3 @@
-import { OPENCODE_INTEGRATION } from '@disco/agentic-tool-opencode';
 import type { AgenticToolName } from '@disco/core/types';
 import type {
   AgenticToolDisplayNames,
@@ -17,20 +16,6 @@ function defineIntegration(integration: AgenticToolIntegration): AgenticToolInte
 }
 
 export const AGENTIC_TOOL_INTEGRATIONS = Object.freeze({
-  'claude-code': defineIntegration({
-    name: 'claude-code',
-    displayName: 'Claude Code',
-    apiKeyName: 'ANTHROPIC_API_KEY',
-    authentication: 'api-key',
-    keyCreationUrl: 'https://platform.claude.com/settings/keys',
-    billingUrl: 'https://platform.claude.com/settings/billing',
-    capabilities: {
-      supportsSessionFork: true,
-      supportsChildSpawn: true,
-      reasoningEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-      defaultReasoningEffort: 'high',
-    },
-  }),
   codex: defineIntegration({
     name: 'codex',
     displayName: 'Codex',
@@ -41,40 +26,6 @@ export const AGENTIC_TOOL_INTEGRATIONS = Object.freeze({
       supportsSessionFork: true,
       supportsChildSpawn: true,
       reasoningEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-    },
-  }),
-  gemini: defineIntegration({
-    name: 'gemini',
-    displayName: 'Gemini',
-    apiKeyName: 'GEMINI_API_KEY',
-    authentication: 'api-key',
-    keyCreationUrl: 'https://aistudio.google.com/app/apikey',
-    capabilities: {
-      supportsSessionFork: false,
-      supportsChildSpawn: true,
-    },
-  }),
-  opencode: defineIntegration(OPENCODE_INTEGRATION),
-  copilot: defineIntegration({
-    name: 'copilot',
-    displayName: 'GitHub Copilot',
-    apiKeyName: 'COPILOT_GITHUB_TOKEN',
-    authentication: 'api-key',
-    keyCreationUrl: 'https://github.com/settings/tokens',
-    capabilities: {
-      supportsSessionFork: false,
-      supportsChildSpawn: true,
-    },
-  }),
-  cursor: defineIntegration({
-    name: 'cursor',
-    displayName: 'Cursor SDK',
-    apiKeyName: 'CURSOR_API_KEY',
-    authentication: 'api-key',
-    keyCreationUrl: 'https://cursor.com/dashboard/integrations',
-    capabilities: {
-      supportsSessionFork: false,
-      supportsChildSpawn: true,
     },
   }),
 }) satisfies AgenticToolIntegrationRegistry;
@@ -150,5 +101,10 @@ export const AGENTIC_TOOL_DISPLAY_NAMES = Object.freeze({
       integration.displayName,
     ])
   ),
-  'claude-code-cli': 'Claude Code CLI (removed)',
+  'claude-code-cli': 'Claude Code CLI',
+  'claude-code': 'Claude Code',
+  gemini: 'Gemini',
+  opencode: 'OpenCode',
+  copilot: 'GitHub Copilot',
+  cursor: 'Cursor',
 }) as AgenticToolDisplayNames;

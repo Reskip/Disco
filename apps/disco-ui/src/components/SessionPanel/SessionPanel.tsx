@@ -1,11 +1,11 @@
-import { CloseOutlined, EditOutlined } from '@ant-design/icons';
+import { CloseOutlined, EditOutlined, LayoutOutlined } from '@ant-design/icons';
 import { AGENTIC_TOOL_CAPABILITIES } from '@disco/agentic-tools';
 import type {
+  Agent,
   AgenticToolName,
   CodexApprovalPolicy,
   CodexSandboxMode,
   DiscoClient,
-  EffortLevel,
   PermissionMode,
   Session,
   SessionID,
@@ -33,15 +33,17 @@ import { MOBILE_COMPOSER_QUERY, useMediaQuery } from '../../hooks/useMediaQuery'
 import { useSharedReactiveSession } from '../../hooks/useSharedReactiveSession';
 import { useDiscoStore } from '../../store/discoStore';
 import { selectUserById } from '../../store/selectors';
-import type { FollowUpBehavior } from '../../utils/followUpBehavior';
 import { useThemedMessage } from '../../utils/message';
 import { deletePromptDraft, getPromptDraft, savePromptDraft } from '../../utils/promptDrafts';
 import { getPreferredReasoningEffort } from '../../utils/reasoningEffort';
 import { getSessionDisplayTitle, getSessionTitleStyles } from '../../utils/sessionTitle';
+import { visibleWidgetPlanId } from '../../utils/widgetPlan';
+import { AgentAvatar } from '../AgentAvatar';
 import { AutocompleteTextarea } from '../AutocompleteTextarea';
 import { FileUpload } from '../FileUpload';
 import { ForkSpawnModal } from '../ForkSpawnModal/ForkSpawnModal';
 import type { ModelConfig } from '../ModelSelector';
+import type { ModelSettings } from '../ModelSelector/ModelSettingsFields';
 import { ToolIcon } from '../ToolIcon';
 import {
   buildPromptWithAttachments,
@@ -71,6 +73,8 @@ export interface PromptInputHandle {
 }
 
 interface PromptInputProps {
+  starting: boolean;
+  widgetBinding?: string;
   sessionId: SessionID;
   getDraft: (id: string) => string;
   saveDraft: (id: string, value: string) => void;
@@ -95,10 +99,16 @@ interface PromptInputProps {
   skills?: string[];
 }
 
+// While an attachment or a steering hint is displayed as a pending message,
+// keep its original draft on disk until admission. A later draft takes priority.
+const submittingDrafts = new Map<string, string>();
+
 const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
   (
     {
       sessionId,
+      starting,
+      widgetBinding,
       getDraft,
       saveDraft,
       deleteDraft,
@@ -119,6 +129,7 @@ const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
     },
     ref
   ) => {
+    const mobileInput = useMediaQuery(MOBILE_COMPOSER_QUERY);
     const [value, setValue] = React.useState(() => getDraft(sessionId));
     const valueRef = React.useRef(value);
     const textareaElementRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -181,15 +192,21 @@ const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
       [sessionId, deleteDraft, inputValueRef, saveDraft]
     );
 
-    // Session switch: save old draft, load new one
-    const prevSessionId = React.useRef(sessionId);
-    React.useEffect(() => {
-      if (prevSessionId.current !== sessionId) {
-        saveDraft(prevSessionId.current, valueRef.current);
-        setValue(getDraft(sessionId));
-        prevSessionId.current = sessionId;
+    // Hand the live textarea to the server session only for this owner's
+    // freshly created widget. Preserve selection, focus and IME composition.
+    const previous = React.useRef({ sessionId, starting, widgetBinding });
+    React.useLayoutEffect(() => {
+      const prev = previous.current;
+      if (prev.sessionId !== sessionId) {
+        if (prev.starting && !starting && widgetBinding && prev.widgetBinding === widgetBinding) {
+          saveDraft(sessionId, valueRef.current);
+        } else {
+          if (!prev.starting) saveDraft(prev.sessionId, valueRef.current);
+          setValue(getDraft(sessionId));
+        }
       }
-    }, [sessionId, saveDraft, getDraft]);
+      previous.current = { sessionId, starting, widgetBinding };
+    }, [sessionId, starting, widgetBinding, saveDraft, getDraft]);
 
     // Debounced draft persistence (300ms)
     React.useEffect(() => {
@@ -215,14 +232,14 @@ const PromptInput = React.forwardRef<PromptInputHandle, PromptInputProps>(
           return;
         }
 
-        if (e.key === 'Enter' && !e.shiftKey) {
+        if (e.key === 'Enter' && !e.shiftKey && !mobileInput) {
           e.preventDefault();
-          if (valueRef.current.trim() || hasExternalInput) {
+          if (!e.repeat && (valueRef.current.trim() || hasExternalInput)) {
             onSubmit();
           }
         }
       },
-      [hasExternalInput, onSubmit]
+      [hasExternalInput, mobileInput, onSubmit]
     );
 
     return (
@@ -260,9 +277,13 @@ PromptInput.displayName = 'PromptInput';
 const EMPTY_TASKS: Task[] = [];
 
 export interface SessionPanelProps {
+  starting?: boolean;
+  previewOpen?: boolean;
+  onTogglePreview?: () => void;
+  widgetAuthorization?: { url: string; enter: (value: string) => boolean };
   client: DiscoClient | null;
   session: Session | null;
-  agentEmoji?: string | null;
+  agent?: Pick<Agent, 'avatar_url' | 'emoji'> | null;
   currentUserId?: string;
   sessionMcpServerIds?: string[];
   open: boolean;
@@ -271,9 +292,13 @@ export interface SessionPanelProps {
 }
 
 const SessionPanel: React.FC<SessionPanelProps> = ({
+  starting = false,
+  previewOpen,
+  onTogglePreview,
+  widgetAuthorization,
   client,
   session,
-  agentEmoji = null,
+  agent,
   currentUserId,
   sessionMcpServerIds = [],
   open,
@@ -283,7 +308,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const { token } = theme.useToken();
   const mobileComposer = useMediaQuery(MOBILE_COMPOSER_QUERY);
   const { showSuccess, showInfo, showError } = useThemedMessage();
-  const connectionDisabled = useConnectionDisabled();
+  const connectionDisabled = useConnectionDisabled() || starting;
 
   // Subscribe only to the entity families this panel needs via narrow store
   // selectors. Streaming session patches are supplied through the shared
@@ -317,19 +342,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     if (editingTitle) titleInputRef.current?.focus({ cursor: 'all' });
   }, [editingTitle]);
 
-  // "Switch tool" — same underlying chooseAgenticTool action the quick-start
-  // empty-state tiles use, just with `replacingSessionId` set. Only offered
-  // on a session with zero tasks (never prompted yet): tool is a per-session
-  // SDK choice baked into every task, so there's no safe way to change it
-  // once a conversation exists — hide the affordance entirely rather than
-  // let it fail or silently drop history. (See `canSwitchTool` /
-  // `handleSwitchTool` below the early-return, once `session` is narrowed.)
-
-  // App renders this panel without a session key, so a route/back-forward
-  // change swaps `session` in place instead of remounting. Reset the transient
-  // title-edit and switch-tool UI when the session id changes so a draft title
-  // or an open switch modal from the previous session can't bleed into (and
-  // then act on) the next one.
+  // The panel is reused across session navigation. Drop the previous title draft.
   const titleStateSessionId = session?.session_id;
   const prevTitleStateSessionId = React.useRef(titleStateSessionId);
   React.useEffect(() => {
@@ -357,9 +370,20 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   // Per-session draft storage (localStorage-backed to survive unmounts).
   // Aliased as stable callbacks because they're threaded through props and
   // effect deps below.
-  const getDraft = React.useCallback(getPromptDraft, []);
-  const saveDraft = React.useCallback(savePromptDraft, []);
-  const deleteDraft = React.useCallback(deletePromptDraft, []);
+  const getDraft = React.useCallback((id: string) => {
+    const stored = getPromptDraft(id);
+    return submittingDrafts.get(id) === stored ? '' : stored;
+  }, []);
+  const saveDraft = React.useCallback(
+    (id: string, value: string) => {
+      if (starting || widgetAuthorization || (!value.trim() && submittingDrafts.has(id))) return;
+      savePromptDraft(id, value);
+    },
+    [starting, widgetAuthorization]
+  );
+  const deleteDraft = React.useCallback((id: string) => {
+    if (!submittingDrafts.has(id)) deletePromptDraft(id);
+  }, []);
 
   // Input value lives entirely inside PromptInput (local state).
   // The parent reads it imperatively via promptRef / inputValueRef — no
@@ -377,7 +401,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     session?.permission_config?.mode ??
     (session?.agentic_tool && isAgenticToolName(session.agentic_tool)
       ? getDefaultPermissionMode(session.agentic_tool)
-      : getDefaultPermissionMode('claude-code'));
+      : getDefaultPermissionMode('codex'));
   const initialCodexDefaults = mapToCodexPermissionConfig(initialPermissionMode);
   const [permissionMode, setPermissionMode] = React.useState<PermissionMode>(initialPermissionMode);
   const [, setCodexSandboxMode] = React.useState<CodexSandboxMode>(
@@ -386,30 +410,14 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const [, setCodexApprovalPolicy] = React.useState<CodexApprovalPolicy>(
     session?.permission_config?.codex?.approvalPolicy ?? initialCodexDefaults.approvalPolicy
   );
-  const [effortLevel, setEffortLevel] = React.useState<EffortLevel | undefined>(
-    session?.model_config?.effort ?? preferredEffort
-  );
+  const effortLevel = session?.model_config?.effort ?? preferredEffort;
+  const [savingOptionsFor, setSavingOptionsFor] = React.useState<string | null>(null);
   const [scrollToBottom, setScrollToBottom] = React.useState<(() => void) | null>(null);
   const [scrollToTop, setScrollToTop] = React.useState<(() => void) | null>(null);
   const [queuedTasks, setQueuedTasks] = React.useState<Task[]>([]);
   const [forkModalOpen, setForkModalOpen] = React.useState(false);
   const [spawnModalOpen, setSpawnModalOpen] = React.useState(false);
 
-  const editQueuedTask = React.useCallback(
-    async (task: Task) => {
-      if (!client) throw new Error('Disco 尚未连接');
-
-      // Delete on the server first. The repository only removes tasks that are
-      // still queued, so a worker winning the dispatch race cannot turn an
-      // already-running prompt back into an editable draft.
-      await client.service('tasks').remove(task.task_id);
-      setQueuedTasks((previous) =>
-        previous.filter((candidate) => candidate.task_id !== task.task_id)
-      );
-      promptRef.current?.replaceValue(task.full_prompt);
-    },
-    [client]
-  );
   const [uploadModalOpen, setUploadModalOpen] = React.useState(false);
   const [advancedUploadInitialFiles, setAdvancedUploadInitialFiles] = React.useState<File[]>([]);
   const [composerDropActive, setComposerDropActive] = React.useState(false);
@@ -434,7 +442,11 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const reactiveSessionId = session?.session_id ?? null;
   const { state: reactiveSessionState } = useSharedReactiveSession(client, reactiveSessionId, {
     enabled: open,
-    reactiveOptions: { taskHydration: 'none' },
+    // Reuse the transcript subscription for a studio. A tasks-only handle
+    // has no historical messages when a user reopens a plan to answer it.
+    reactiveOptions: session?.custom_context?.homeWidgetId
+      ? { taskHydration: 'eager', messageView: 'conversation' }
+      : { taskHydration: 'none' },
   });
 
   const tasks = reactiveSessionState?.tasks || EMPTY_TASKS;
@@ -484,12 +496,53 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     validationError: composerAttachmentValidationError,
     setValidationError: setComposerAttachmentValidationError,
   } = useComposerAttachments({
-    sessionId: session?.session_id ?? null,
+    sessionId: starting ? null : (session?.session_id ?? null),
     userId: currentUserId,
     showError,
     uploadPolicy,
   });
   const composerMountedRef = React.useRef(true);
+  const editQueuedTask = React.useCallback(
+    async (task: Task) => {
+      if (!client || connectionDisabled) throw new Error('Disco 尚未连接');
+      if (
+        promptRef.current?.getValue().trim() ||
+        composerAttachmentsRef.current.length ||
+        composerSendInFlightRef.current
+      ) {
+        throw new Error('请先发送或清空当前草稿，再编辑排队消息。');
+      }
+
+      // Delete on the server first. The repository only removes tasks that are
+      // still queued, so a worker winning the dispatch race cannot turn an
+      // already-running prompt back into an editable draft.
+      await client.service('tasks').remove(task.task_id);
+      setQueuedTasks((previous) =>
+        previous.filter((candidate) => candidate.task_id !== task.task_id)
+      );
+      if (
+        composerMountedRef.current &&
+        composerSessionIdentityRef.current.sessionId === task.session_id
+      ) {
+        const current = promptRef.current?.getValue();
+        promptRef.current?.replaceValue(
+          current ? task.full_prompt + '\n\n' + current : task.full_prompt
+        );
+      } else {
+        const saved = getDraft(task.session_id);
+        saveDraft(task.session_id, saved ? task.full_prompt + '\n\n' + saved : task.full_prompt);
+      }
+    },
+    [
+      client,
+      connectionDisabled,
+      getDraft,
+      saveDraft,
+      composerAttachmentsRef,
+      composerSendInFlightRef,
+    ]
+  );
+
   React.useEffect(() => {
     composerMountedRef.current = true;
     return () => {
@@ -562,13 +615,30 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   React.useEffect(() => {
     if (!client || !session) return;
 
+    let disposed = false;
+    const changes = new Map<string, Task | null>();
+    let loadingQueue = true;
     const fetchQueue = async () => {
       try {
         const response = await client.service(`/sessions/${session.session_id}/tasks/queue`).find();
         const data = (response as { data: Task[] }).data || [];
-        setQueuedTasks(data);
+        if (disposed) return;
+        // Reconcile events received while the snapshot was in flight.
+        const snapshot = new Map(data.map((task) => [String(task.task_id), task]));
+        for (const [id, task] of changes) {
+          if (task) snapshot.set(id, task);
+          else snapshot.delete(id);
+        }
+        setQueuedTasks(
+          Array.from(snapshot.values()).sort(
+            (a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0)
+          )
+        );
       } catch (error) {
-        console.error('[SessionPanel] Failed to fetch queue:', error);
+        if (!disposed) console.error('[SessionPanel] Failed to fetch queue:', error);
+      } finally {
+        loadingQueue = false;
+        changes.clear();
       }
     };
 
@@ -578,6 +648,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
 
     const handleQueued = (task: Task) => {
       if (task.session_id === session.session_id) {
+        if (loadingQueue) changes.set(task.task_id, task);
         setQueuedTasks((prev) => {
           // Deduplicate: optimistic update from enqueue may have already added this task
           if (prev.some((t) => t.task_id === task.task_id)) return prev;
@@ -591,12 +662,14 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     const handleTaskPatched = (task: Task) => {
       if (task.session_id !== session.session_id) return;
       if (task.status !== TaskStatus.QUEUED) {
+        if (loadingQueue) changes.set(task.task_id, null);
         setQueuedTasks((prev) => prev.filter((t) => t.task_id !== task.task_id));
       }
     };
 
     const handleTaskRemoved = (task: Task) => {
       if (task.session_id === session.session_id) {
+        if (loadingQueue) changes.set(task.task_id, null);
         setQueuedTasks((prev) => prev.filter((t) => t.task_id !== task.task_id));
       }
     };
@@ -607,6 +680,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     tasksService.on('removed', handleTaskRemoved);
 
     return () => {
+      disposed = true;
       tasksService.off('queued', handleQueued);
       tasksService.off('patched', handleTaskPatched);
       tasksService.off('updated', handleTaskPatched);
@@ -653,11 +727,6 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     }
   }, [session?.permission_config?.mode, session?.permission_config?.codex, session?.agentic_tool]);
 
-  // Keep explicit overrides distinct from runtime-owned defaults (for example Codex config.toml).
-  React.useEffect(() => {
-    setEffortLevel(session?.model_config?.effort ?? preferredEffort);
-  }, [session?.model_config?.effort, preferredEffort]);
-
   const stampedEffortSessionsRef = React.useRef(new Set<string>());
   React.useEffect(() => {
     if (
@@ -683,41 +752,34 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   const isRunning =
     session?.status === SessionStatus.RUNNING || session?.status === SessionStatus.STOPPING;
   const isStopping = session?.status === SessionStatus.STOPPING;
-
   // SessionFooter is memoized, but its handlers close over per-render state
   // and are defined below the null-session early return, so they can't be
   // useCallback'd directly. Freeze the identities the footer sees with
   // lifetime-stable wrappers that delegate to the latest implementations via
   // a ref (re-pointed each render, right where the impls are defined).
   const footerHandlersRef = React.useRef<{
-    onModelConfigChange: (config: ModelConfig) => void;
-    onSendPrompt: (behavior?: FollowUpBehavior) => void;
+    onModelConfigChange: (config: ModelSettings) => void | Promise<void>;
+    onSendPrompt: () => void;
     onStop: () => void;
     onFork: () => void;
     onBtwSend: () => void;
     onSpawnOpen: () => void;
     onAttachFiles: () => void;
     onUploadOpen: () => void;
-    onEffortChange: (v: EffortLevel | undefined) => void;
-    onServiceTierChange: (v: 'default' | 'fast') => void;
     onPermissionModeChange: (v: PermissionMode) => void;
     onCodexPermissionChange: (sandbox: CodexSandboxMode, approval: CodexApprovalPolicy) => void;
   } | null>(null);
   const stableFooterHandlers = React.useMemo(
     () => ({
-      onModelConfigChange: (config: ModelConfig) =>
+      onModelConfigChange: (config: ModelSettings) =>
         footerHandlersRef.current?.onModelConfigChange(config),
-      onSendPrompt: (behavior?: FollowUpBehavior) =>
-        footerHandlersRef.current?.onSendPrompt(behavior),
+      onSendPrompt: () => footerHandlersRef.current?.onSendPrompt(),
       onStop: () => footerHandlersRef.current?.onStop(),
       onFork: () => footerHandlersRef.current?.onFork(),
       onBtwSend: () => footerHandlersRef.current?.onBtwSend(),
       onSpawnOpen: () => footerHandlersRef.current?.onSpawnOpen(),
       onAttachFiles: () => footerHandlersRef.current?.onAttachFiles(),
       onUploadOpen: () => footerHandlersRef.current?.onUploadOpen(),
-      onEffortChange: (v: EffortLevel | undefined) => footerHandlersRef.current?.onEffortChange(v),
-      onServiceTierChange: (v: 'default' | 'fast') =>
-        footerHandlersRef.current?.onServiceTierChange(v),
       onPermissionModeChange: (v: PermissionMode) =>
         footerHandlersRef.current?.onPermissionModeChange(v),
       onCodexPermissionChange: (sandbox: CodexSandboxMode, approval: CodexApprovalPolicy) =>
@@ -755,7 +817,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     return (
       <SessionComposerDropZone
         className="disco-composer-input-stack"
-        disabled={composerAttachmentUploading}
+        disabled={starting || composerAttachmentUploading}
         onDragActiveChange={setComposerDropActive}
         onFilesDrop={addComposerAttachments}
       >
@@ -769,11 +831,17 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         )}
         <SessionAttachmentTray
           attachments={pendingComposerSend ? [] : composerAttachments}
-          disabled={composerAttachmentUploading}
+          disabled={starting || composerAttachmentUploading}
           onRemove={removeComposerAttachment}
         />
         <PromptInput
           ref={promptRef}
+          starting={starting}
+          widgetBinding={
+            typeof sessionCustomContext?.homeWidgetId === 'string'
+              ? session.created_by + '/' + sessionCustomContext.homeWidgetId
+              : undefined
+          }
           sessionId={session.session_id}
           getDraft={getDraft}
           saveDraft={saveDraft}
@@ -782,12 +850,12 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           inputValueRef={inputValueRef}
           onSubmit={stableFooterHandlers.onSendPrompt}
           hasExternalInput={hasComposerAttachments && !pendingComposerSend}
-          placeholder={isRunning ? '输入下一条消息，当前任务完成后自动开始' : '随心输入'}
+          placeholder={widgetAuthorization ? '发送密钥或回复“取消”' : '随心输入'}
           autoSize={{ minRows: mobileComposer ? 2 : 3, maxRows: mobileComposer ? 5 : 10 }}
           client={client}
           userById={userById}
           onFilesDrop={addComposerAttachments}
-          filesDropDisabled={composerAttachmentUploading}
+          filesDropDisabled={starting || composerAttachmentUploading}
           showFilesDropOverlay={false}
           suppressEmptyHighlight={composerDropActive}
           slashCommands={
@@ -804,7 +872,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           type="file"
           accept={getComposerUploadAccept()}
           multiple
-          disabled={composerAttachmentUploading}
+          disabled={starting || composerAttachmentUploading}
           style={{ display: 'none' }}
           onChange={(event) => {
             addComposerAttachments(Array.from(event.target.files ?? []));
@@ -816,6 +884,8 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   }, [
     session,
     sessionCustomContext,
+    starting,
+    widgetAuthorization,
     composerAttachmentUploading,
     composerAttachmentValidationError,
     composerAttachments,
@@ -823,7 +893,6 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     composerDropActive,
     hasComposerAttachments,
     mobileComposer,
-    isRunning,
     client,
     userById,
     addComposerAttachments,
@@ -852,13 +921,23 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     setUploadModalOpen(true);
   };
 
-  const handleSendPrompt = async (requestedFollowUpBehavior?: FollowUpBehavior) => {
-    if (composerSendInFlightRef.current || connectionDisabled) {
+  const handleSendPrompt = async () => {
+    if (
+      composerSendInFlightRef.current ||
+      savingOptionsFor === session.session_id ||
+      connectionDisabled ||
+      isStopping ||
+      stopRequestInFlight ||
+      pendingComposerSend
+    ) {
       return;
     }
 
+    const shouldSteer = session.agentic_tool === 'codex' && isRunning;
+    // A busy provider without mid-turn input keeps the text as a local draft.
+    if (isRunning && !shouldSteer) return;
     const modelError =
-      session.agentic_tool === 'codex' && requestedFollowUpBehavior !== 'steer'
+      session.agentic_tool === 'codex' && !shouldSteer
         ? getCodexCatalogSelectionError(codex.catalog, session.model_config)
         : undefined;
     if (modelError) {
@@ -867,6 +946,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     }
     composerSendInFlightRef.current = true;
     const sendStartSessionId = session.session_id;
+    const widgetPlanId = session.custom_context?.homeWidgetId
+      ? visibleWidgetPlanId(sendStartSessionId, reactiveSessionState?.messagesByTask.values())
+      : undefined;
     const sendStartComposerIdentity = composerSessionIdentityRef.current;
     const clearPendingSend = () =>
       setPendingComposerSend((pending) =>
@@ -879,15 +961,25 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     let sendSessionForRecovery: SessionID | null = null;
     try {
       const value = promptRef.current?.getValue() ?? '';
+      if (widgetAuthorization) {
+        if (widgetAuthorization.enter(value.trim())) promptRef.current?.clear();
+        else showError('请只发密钥，或回复“取消”');
+        return;
+      }
+      if (
+        session.custom_context?.homeWidgetId &&
+        /^(?:bearer\s+|sk-|gh[pousr]_|eyJ)|(?:密钥|密码|api[ _-]?key|authorization)\s*[：:=]\s*\S+/iu.test(
+          value.trim()
+        )
+      ) {
+        deletePromptDraft(session.session_id);
+        showError('请先告诉我需要授权的服务，等预览中出现对应地址再发密钥。');
+        return;
+      }
       sendValueForRecovery = value;
       sendSessionForRecovery = sendStartSessionId;
       const attachmentsAtSendStart = composerAttachmentsRef.current;
       const hasAttachments = attachmentsAtSendStart.length > 0;
-      const shouldSteer =
-        session.agentic_tool === 'codex' &&
-        session.status === SessionStatus.RUNNING &&
-        !stopRequestInFlight &&
-        requestedFollowUpBehavior === 'steer';
       if (!value.trim() && !hasAttachments) return;
 
       const blockingAttachment = attachmentsAtSendStart.find(isBlockingComposerAttachment);
@@ -901,7 +993,9 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         return;
       }
 
+      saveDraft(sendStartSessionId, value);
       if (hasAttachments || shouldSteer) {
+        submittingDrafts.set(sendStartSessionId, value);
         setPendingComposerSend({
           sessionId: sendStartSessionId,
           generation: sendStartComposerIdentity.generation,
@@ -928,14 +1022,18 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       // mixed into the attachment-backed prompt that is waiting in the local
       // upload cache.
       const promptToSend = buildPromptWithAttachments(value, promptAttachments);
-      if (!promptToSend.trim()) return;
+      if (!promptToSend.trim()) throw new Error('消息为空，请检查附件。');
 
-      // Single entry point: /prompt. The daemon decides run-vs-queue based on
-      // session state and reports it back via `task.status`. The 'queued'
-      // WebSocket event populates the queue panel for queued prompts.
-      const sendResult = shouldSteer
-        ? await onSendPrompt?.(sendStartSessionId, promptToSend, permissionMode, { steer: true })
-        : await onSendPrompt?.(sendStartSessionId, promptToSend, permissionMode);
+      // The daemon attaches the message to the running turn under the session
+      // lock. If that turn has just ended, it admits the message as a new turn.
+      const sendResult =
+        shouldSteer || widgetPlanId
+          ? await onSendPrompt(sendStartSessionId, promptToSend, permissionMode, {
+              ...(shouldSteer ? { steer: true } : {}),
+              ...(widgetPlanId ? { widgetPlanId } : {}),
+            })
+          : await onSendPrompt(sendStartSessionId, promptToSend, permissionMode);
+      submittingDrafts.delete(sendStartSessionId);
       if (sendResult === false) {
         clearPendingSend();
         if (composerStillOwnsSend() && value.trim() && !promptRef.current?.getValue().trim()) {
@@ -951,14 +1049,10 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       clearComposerAttachments(attachmentsAtSendStart.map((attachment) => attachment.id));
       setComposerAttachmentValidationError(null);
       if (composerStillOwnsSend()) {
-        if (!hasAttachments) promptRef.current?.clear();
-      } else if (!hasAttachments && getDraft(sendStartSessionId) === value) {
-        // The old composer is no longer live; clear only its saved draft so the
-        // successfully sent snapshot does not reappear when the user returns.
-        // Never call promptRef.current?.clear() here because it now belongs to
-        // a different active session.
-        deleteDraft(sendStartSessionId);
+        if (!hasAttachments && !shouldSteer && promptRef.current?.getValue() === value)
+          promptRef.current.clear();
       }
+      if (getDraft(sendStartSessionId) === value) deleteDraft(sendStartSessionId);
 
       // Re-engage the bottom lock so a scrolled-up user follows their just-sent
       // message and the streaming reply (behavior 3). `scrollToBottom` is the
@@ -986,6 +1080,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
         clearPendingSend();
       }
     } catch (error) {
+      submittingDrafts.delete(sendStartSessionId);
       console.error('Composer send failed — keeping prompt and files in composer:', error);
       clearPendingSend();
       const pendingBelongsToCurrentComposer =
@@ -1204,52 +1299,21 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     }
   };
 
-  const handleEffortChange = (newEffort: EffortLevel | undefined) => {
-    setEffortLevel(newEffort);
-
-    if (session?.model_config && onUpdateSession) {
-      const nextModelConfig = {
-        ...session.model_config,
-        updated_at: new Date().toISOString(),
-      };
-      if (newEffort) nextModelConfig.effort = newEffort;
-      else delete nextModelConfig.effort;
-      onUpdateSession(session.session_id, { model_config: nextModelConfig });
-    }
-  };
-
-  const handleServiceTierChange = (serviceTier: 'default' | 'fast') => {
-    if (session?.model_config && onUpdateSession) {
-      onUpdateSession(session.session_id, {
-        model_config: {
-          ...session.model_config,
-          serviceTier,
-          updated_at: new Date().toISOString(),
-        },
-      });
-    }
-  };
-
-  const handleModelConfigChange = (newConfig: ModelConfig) => {
-    if (session && onUpdateSession) {
-      const nextConfig: NonNullable<Session['model_config']> = {
-        ...session.model_config,
-        mode: newConfig.mode,
-        model: newConfig.model,
-        ...(newConfig.effort ? { effort: newConfig.effort } : {}),
-        ...(newConfig.provider ? { provider: newConfig.provider } : {}),
-        updated_at: new Date().toISOString(),
-      };
-      // Honor the advisor selector's clear action. `model_config` is
-      // column-replaced on patch, so we must DELETE the key when the user clears
-      // it (allowClear → undefined) — the spread above would otherwise silently
-      // carry the previous value forward (root cause of "no way to turn it off").
-      if (newConfig.advisorModel) {
-        nextConfig.advisorModel = newConfig.advisorModel;
-      } else {
-        delete nextConfig.advisorModel;
-      }
-      onUpdateSession(session.session_id, { model_config: nextConfig });
+  const handleModelConfigChange = async (newConfig: ModelSettings) => {
+    if (!onUpdateSession || connectionDisabled || session.agentic_tool_preset_id)
+      throw new Error('当前无法修改会话设置。');
+    const nextConfig: NonNullable<Session['model_config']> = {
+      ...session.model_config,
+      ...newConfig,
+      updated_at: new Date().toISOString(),
+    };
+    // Session model_config is replaced as a whole. Clearing an advisor must remove its key.
+    if (!newConfig.advisorModel) delete nextConfig.advisorModel;
+    setSavingOptionsFor(session.session_id);
+    try {
+      await onUpdateSession(session.session_id, { model_config: nextConfig });
+    } finally {
+      setSavingOptionsFor((id) => (id === session.session_id ? null : id));
     }
   };
 
@@ -1265,8 +1329,6 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
     onSpawnOpen: handleSpawnOpen,
     onAttachFiles: () => attachmentInputRef.current?.click(),
     onUploadOpen: () => openAdvancedUpload(),
-    onEffortChange: handleEffortChange,
-    onServiceTierChange: handleServiceTierChange,
     onPermissionModeChange: handlePermissionModeChange,
     onCodexPermissionChange: handleCodexPermissionChange,
   };
@@ -1279,7 +1341,11 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       isRunning={isRunning}
       isStopping={isStopping}
       stopRequestInFlight={stopRequestInFlight}
-      hasInput={(hasInput || hasComposerAttachments) && !pendingComposerSend}
+      hasInput={
+        (hasInput || hasComposerAttachments) &&
+        !pendingComposerSend &&
+        savingOptionsFor !== session.session_id
+      }
       composerAttachmentUploading={composerAttachmentUploading}
       composerAttachmentUploadProgress={composerAttachmentUploadProgress}
       connectionDisabled={connectionDisabled}
@@ -1292,8 +1358,6 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       onSendPrompt={stableFooterHandlers.onSendPrompt}
       onStop={stableFooterHandlers.onStop}
       onAttachFiles={stableFooterHandlers.onAttachFiles}
-      onEffortChange={stableFooterHandlers.onEffortChange}
-      onServiceTierChange={stableFooterHandlers.onServiceTierChange}
       promptInputSlot={promptInputSlot}
     />
   ) : null;
@@ -1312,7 +1376,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
   return (
     <SessionComposerDropZone
       className="disco-session-panel"
-      disabled={composerAttachmentUploading}
+      disabled={starting || composerAttachmentUploading}
       onDragActiveChange={setComposerDropActive}
       onFilesDrop={addComposerAttachments}
       ariaLabel="当前对话文件拖放区域"
@@ -1344,20 +1408,8 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             style={{ display: 'flex', gap: 8, alignItems: 'center', flex: 1, minWidth: 0 }}
           >
             <div className="disco-session-header-icon" style={{ flexShrink: 0 }}>
-              {agentEmoji ? (
-                <div
-                  style={{
-                    width: 26,
-                    height: 26,
-                    display: 'grid',
-                    placeItems: 'center',
-                    borderRadius: 8,
-                    background: token.colorFillSecondary,
-                    fontSize: 16,
-                  }}
-                >
-                  {agentEmoji}
-                </div>
+              {session.agent_id ? (
+                <AgentAvatar agent={agent} size={26} />
               ) : (
                 <ToolIcon tool={session.agentic_tool} size={26} />
               )}
@@ -1386,9 +1438,10 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                   style={{ fontSize: 14, fontWeight: 600, padding: '0 6px' }}
                 />
               ) : (
-                <Tooltip title="点击重命名">
+                <Tooltip title={starting ? null : '点击重命名'}>
                   <button
                     type="button"
+                    disabled={starting}
                     onClick={startEditingTitle}
                     onMouseEnter={() => setTitleHovered(true)}
                     onMouseLeave={() => setTitleHovered(false)}
@@ -1412,7 +1465,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
                     <Typography.Text
                       className="disco-session-title-text"
                       strong
-                      style={{ fontSize: 14, ...getSessionTitleStyles(2) }}
+                      style={{ fontSize: 14, ...getSessionTitleStyles(onTogglePreview ? 1 : 2) }}
                     >
                       {session.title || session.description
                         ? getSessionDisplayTitle(session, { includeAgentFallback: false })
@@ -1433,6 +1486,18 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
             </div>
           </div>
           <Space size={4}>
+            {onTogglePreview && (
+              <Button
+                type="text"
+                aria-label={previewOpen ? '收起预览' : '打开预览'}
+                aria-expanded={!!previewOpen}
+                aria-controls="widget-preview"
+                icon={<LayoutOutlined />}
+                onClick={onTogglePreview}
+              >
+                {mobileComposer ? null : <span className="widget-preview-label">预览</span>}
+              </Button>
+            )}
             <Tooltip title="返回首页">
               <Button
                 type="text"
@@ -1461,6 +1526,7 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
       >
         <div
           style={{
+            position: 'relative',
             flex: 1,
             minHeight: 0,
             display: 'flex',
@@ -1480,14 +1546,14 @@ const SessionPanel: React.FC<SessionPanelProps> = ({
           <SessionPanelContent
             client={client}
             session={session}
-            teammateEmoji={agentEmoji}
+            teammateEmoji={agent?.emoji}
             currentUserId={currentUserId}
             sessionMcpServerIds={sessionMcpServerIds}
             scrollToBottom={scrollToBottom}
             scrollToTop={scrollToTop}
             setScrollToBottom={setScrollToBottom}
             setScrollToTop={setScrollToTop}
-            queuedTasks={queuedTasks}
+            queuedTasks={queuedTasks.filter((task) => task.session_id === session.session_id)}
             setQueuedTasks={setQueuedTasks}
             onEditQueuedTask={editQueuedTask}
             spawnModalOpen={spawnModalOpen}

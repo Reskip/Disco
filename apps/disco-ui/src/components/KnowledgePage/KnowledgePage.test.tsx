@@ -2,9 +2,12 @@ import type { KnowledgeEntryDetail, KnowledgeLibraryStatus } from '@disco/core/t
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ButtonProps } from 'antd';
 import { App as AntApp, ConfigProvider, theme } from 'antd';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { KnowledgePage } from './KnowledgePage';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearViewOwner, peekView, setViewOwner, writeView } from '../../utils/viewCache';
+import { KnowledgeMaterials, KnowledgePage } from './KnowledgePage';
 import { knowledgeApi } from './knowledgeApi';
+import { articleKey, caseTitleKey, directoryKey, readProgress } from './wikiCache';
 
 // jsdom's cssstyle cannot parse AntD 6 button border variables. Preserve native
 // button/link semantics here; browser QA covers the actual themed components.
@@ -47,6 +50,7 @@ vi.mock('./knowledgeApi', () => ({
     catalog: vi.fn(),
     organize: vi.fn(),
     detail: vi.fn(),
+    passage: vi.fn(),
     create: vi.fn(),
     save: vi.fn(),
     remove: vi.fn(),
@@ -100,15 +104,255 @@ const CATALOG = {
   },
 };
 
-function renderPage(entryId?: string) {
+function renderPage(entryId?: string, mobile = true) {
   return render(
     <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
       <AntApp>
-        <KnowledgePage mobile entryId={entryId} onGoHome={vi.fn()} />
+        <KnowledgePage mobile={mobile} entryId={entryId} onGoHome={vi.fn()} />
       </AntApp>
     </ConfigProvider>
   );
 }
+
+function RoutedPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <AntApp>
+      <button type="button" onClick={() => navigate(-1)}>
+        后退
+      </button>
+      <button type="button" onClick={() => navigate(1)}>
+        前进
+      </button>
+      <KnowledgePage
+        mobile={false}
+        entryId={new URLSearchParams(location.search).get('entry')}
+        route={{
+          key: location.state?.wikiVisit ?? location.key,
+          hash: location.hash,
+          push: (wikiVisit, id, hash) =>
+            navigate(
+              { pathname: '/knowledge', search: id ? `?entry=${id}` : '', hash },
+              { state: { wikiVisit } }
+            ),
+          back: () => navigate(-1),
+        }}
+        onGoHome={vi.fn()}
+      />
+    </AntApp>
+  );
+}
+
+function renderMaterials(entryId?: string) {
+  return render(
+    <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
+      <AntApp>
+        <KnowledgeMaterials mobile entryId={entryId} onGoHome={vi.fn()} />
+      </AntApp>
+    </ConfigProvider>
+  );
+}
+
+function toggleFilters() {
+  fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+}
+
+describe('encyclopedia cache', () => {
+  const article: KnowledgeEntryDetail = {
+    ...DETAIL,
+    markdown: '缓存正文',
+    entry: {
+      ...DETAIL.entry,
+      id: 'saved',
+      title: '存储层次',
+      kind: 'note',
+      edition: {
+        kind: 'article',
+        domain: '计算机科学',
+        section: '系统',
+        concept: '存储层次',
+        aliases: [],
+        paragraphs: [{ start: 0, end: 4, citations: [] }],
+        caseIds: ['example'],
+      },
+    },
+  };
+  const catalog = {
+    ...CATALOG,
+    entries: [article.entry],
+    overview: {
+      ...CATALOG.overview,
+      directory: [
+        {
+          domain: '计算机科学',
+          section: '系统',
+          articles: 1,
+          cases: 0,
+          links: [{ id: article.entry.id, title: article.entry.title, kind: 'article' as const }],
+        },
+      ],
+    },
+  };
+  const never = () => new Promise<never>(() => {});
+  beforeEach(() => {
+    setViewOwner('server', 'tenant', 'reader');
+    vi.clearAllMocks();
+    vi.mocked(knowledgeApi.catalog).mockImplementation(never);
+    vi.mocked(knowledgeApi.detail).mockImplementation(never);
+  });
+  afterEach(() => clearViewOwner());
+
+  it('restores the batch badge before catalog data, without persisting task names or showing another account', async () => {
+    const running: KnowledgeLibraryStatus = {
+      ...STATUS,
+      processing: {
+        index: { pending: 0, indexed: 1, failed: 0, unsupported: 0 },
+        summary: {
+          state: 'running',
+          completed: 3,
+          pending: 7,
+          failed: 0,
+          active: '私有会话',
+          queue: [{ title: '私有标题', action: 'write' }],
+          batch: {
+            state: 'running',
+            total: 10,
+            completed: 3,
+            processing: 1,
+            pending: 6,
+            current: '私有会话',
+            next: '私有标题',
+            checkedAt: '2026-12-18T09:59:00Z',
+            added: 0,
+            updated: 0,
+          },
+        },
+      },
+    };
+    let respond!: (response: typeof catalog) => void;
+    vi.mocked(knowledgeApi.catalog)
+      .mockResolvedValueOnce({ ...catalog, status: running })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          respond = resolve;
+        })
+      );
+    const a = renderPage(undefined, false);
+    await screen.findByText('3 / 10');
+    expect(JSON.stringify(readProgress())).not.toContain('私有');
+    expect(JSON.stringify(window.localStorage)).not.toContain('私有');
+    a.unmount();
+    const b = renderPage(undefined, true);
+    const badge = screen.getByRole('button', { name: '整理详情' });
+    expect(badge).toHaveTextContent('3 / 10');
+    fireEvent.click(badge);
+    expect(screen.getByRole('progressbar', { name: '本批已处理会话' })).toHaveAttribute(
+      'aria-valuenow',
+      '3'
+    );
+    const fresh = structuredClone(running);
+    Object.assign(fresh.processing!.summary.batch!, { completed: 4, pending: 5 });
+    await act(async () => respond({ ...catalog, status: fresh }));
+    expect(screen.getByRole('button', { name: '整理详情' })).toBe(badge);
+    expect(badge).toHaveTextContent('4 / 10');
+    expect(screen.getByText('私有会话')).toBeInTheDocument();
+    b.unmount();
+    setViewOwner('server', 'tenant', 'other');
+    renderPage(undefined, false);
+    expect(screen.queryByText('4 / 10')).toBeNull();
+    expect(screen.getByText('整理进度')).toBeInTheDocument();
+  });
+
+  it('renders the directory and last complete article while both requests are pending, then refreshes in place', async () => {
+    vi.mocked(knowledgeApi.catalog).mockResolvedValueOnce(catalog);
+    vi.mocked(knowledgeApi.detail).mockResolvedValueOnce(article);
+    const first = renderPage('saved', false);
+    await screen.findByRole('article', { name: '存储层次' });
+    first.unmount();
+    const home = renderPage(undefined, false);
+    const region = within(screen.getByRole('region', { name: '百科内容' }));
+    expect(region.getByRole('button', { name: '存储层次' })).toBeInTheDocument();
+    home.unmount();
+    let refresh!: (value: KnowledgeEntryDetail) => void;
+    vi.mocked(knowledgeApi.detail).mockReturnValueOnce(
+      new Promise((resolve) => {
+        refresh = resolve;
+      })
+    );
+    renderPage('saved', false);
+    const rendered = screen.getByRole('article', { name: '存储层次' });
+    expect(rendered).toHaveTextContent('缓存正文');
+    expect(knowledgeApi.catalog).toHaveBeenCalledTimes(3);
+    expect(knowledgeApi.detail).toHaveBeenCalledTimes(2);
+    await act(async () => refresh(structuredClone(article)));
+    expect(screen.getByRole('article', { name: '存储层次' })).toBe(rendered);
+  });
+
+  it('updates a changed edition and drops it when the directory withdraws it', async () => {
+    await writeView(directoryKey, catalog.overview);
+    await writeView(articleKey('saved'), article);
+    vi.mocked(knowledgeApi.catalog).mockResolvedValueOnce(catalog).mockResolvedValueOnce(CATALOG);
+    vi.mocked(knowledgeApi.detail).mockResolvedValueOnce({
+      ...article,
+      contentHash: 'v2',
+      markdown: '最新正文',
+    });
+    renderPage('saved', false);
+    expect(screen.getByText('缓存正文')).toBeInTheDocument();
+    await screen.findByText('最新正文');
+    expect(peekView(articleKey('saved'))).toMatchObject({ contentHash: 'v2' });
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole('article')).toBeNull());
+    expect(peekView(articleKey('saved'))).toBeUndefined();
+  });
+
+  it('opens a saved case only from the article and evicts the case when access is denied', async () => {
+    const example: KnowledgeEntryDetail = {
+      ...article,
+      entry: {
+        ...article.entry,
+        id: 'example',
+        title: '实例',
+        edition: { ...article.entry.edition!, kind: 'case', caseIds: [] },
+      },
+    };
+    await writeView(directoryKey, catalog.overview);
+    await writeView(articleKey('saved'), article);
+    await writeView(articleKey('example'), example);
+    await writeView(caseTitleKey('example'), '实例');
+    const direct = renderPage('example', false);
+    expect(screen.queryByRole('article')).toBeNull();
+    expect(knowledgeApi.detail).not.toHaveBeenCalled();
+    direct.unmount();
+    renderPage('saved', false);
+    fireEvent.click(screen.getByText('相关案例（1）'));
+    const link = await screen.findByRole('button', { name: '实例' });
+    vi.mocked(knowledgeApi.detail).mockRejectedValueOnce(
+      Object.assign(new Error('已撤下'), { status: 404 })
+    );
+    fireEvent.click(link);
+    expect(screen.getByRole('article', { name: '实例' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('article')).toBeNull());
+    expect(peekView(articleKey('example'))).toBeUndefined();
+    expect(peekView(caseTitleKey('example'))).toBeUndefined();
+  });
+
+  it('ignores a late response after the authenticated owner changes', async () => {
+    let refresh!: (value: KnowledgeEntryDetail) => void;
+    await writeView(directoryKey, catalog.overview);
+    vi.mocked(knowledgeApi.detail).mockReturnValueOnce(
+      new Promise((resolve) => {
+        refresh = resolve;
+      })
+    );
+    renderPage('saved', false);
+    setViewOwner('server', 'tenant', 'other');
+    await act(async () => refresh(article));
+    expect(peekView(articleKey('saved'))).toBeUndefined();
+    expect(screen.queryByRole('article')).toBeNull();
+  });
+});
 
 describe('knowledge library management', () => {
   beforeEach(() => {
@@ -118,8 +362,445 @@ describe('knowledge library management', () => {
     vi.mocked(knowledgeApi.remove).mockResolvedValue(undefined);
   });
 
-  it('loads only metadata until a record is opened and keeps imported HTML and images inert', async () => {
+  it('keeps desktop subfields under a single domain and reaches titles beyond the first page', async () => {
+    const links = Array.from({ length: 21 }, (_, index) => ({
+      kind: 'article' as const,
+      id: `article-${index}`,
+      title: `三维渲染方法 ${index + 1}`,
+    }));
+    vi.mocked(knowledgeApi.catalog).mockResolvedValue({
+      ...CATALOG,
+      total: 22,
+      entries: links
+        .slice(0, 20)
+        .map(({ id, title }) => ({ ...DETAIL.entry, kind: 'note', id, title })),
+      overview: {
+        ...CATALOG.overview,
+        directory: [
+          { domain: '计算机科学', section: '计算机图形学', articles: 21, cases: 0, links },
+          {
+            domain: '计算机科学',
+            section: '计算机网络',
+            articles: 2,
+            cases: 0,
+            links: [
+              {
+                kind: 'article',
+                id: 'network',
+                title: '网络时延',
+                description: '一次传输需要的时间。',
+              },
+              { kind: 'article', id: 'rate', title: '吞吐量' },
+            ],
+          },
+          {
+            domain: '摄影',
+            section: '构图',
+            articles: 1,
+            cases: 0,
+            links: [{ kind: 'article', id: 'photo', title: '画幅' }],
+          },
+        ],
+      },
+    });
+    const goHome = vi.fn();
+    render(
+      <AntApp>
+        <KnowledgePage onGoHome={goHome} />
+      </AntApp>
+    );
+    const nav = within(screen.getByRole('navigation', { name: '百科导航' }));
+    const main = within(screen.getByRole('region', { name: '百科内容' }));
+    const computer = await nav.findByRole('button', { name: '计算机科学' });
+    expect(computer).toHaveAttribute('aria-expanded', 'true');
+    const brand = nav.getByRole('button', { name: '返回 Disco 首页' });
+    const mark = brand.querySelector('img[data-brand-mark]');
+    const arrow = brand.querySelector('svg[aria-hidden="true"]');
+    expect(mark).toBeVisible();
+    expect(mark).toHaveStyle({ width: '60px', height: '60px' });
+    expect(arrow).toBeVisible();
+    expect(brand).toHaveTextContent(/^Disco$/);
+    fireEvent.click(mark!);
+    fireEvent.click(arrow!);
+    expect(goHome).toHaveBeenCalledTimes(2);
+    expect(
+      screen.queryByRole('button', { name: /返回主页|收起侧栏|资料管理|资料与笔记/ })
+    ).toBeNull();
+    expect(nav.getByRole('button', { name: '知识百科' })).toHaveAttribute('aria-current', 'page');
+    expect(main.queryByText(/个领域|22 篇词条/)).not.toBeInTheDocument();
+    expect(main.getByRole('button', { name: '三维渲染方法 21' })).toBeInTheDocument();
+    expect(main.getByRole('button', { name: '网络时延' })).toBeInTheDocument();
+    expect(screen.queryByText('全部笔记')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(nav.queryByText('摄影')).toBeNull();
+    expect(nav.getByRole('button', { name: '画幅' })).not.toHaveAttribute('aria-expanded');
+    fireEvent.click(computer);
+    expect(computer).toHaveAttribute('aria-expanded', 'false');
+    expect(nav.queryByText('计算机网络')).toBeNull();
+    fireEvent.click(computer);
+    const network = nav.getByRole('button', { name: '计算机网络' });
+    fireEvent.click(network);
+    expect(nav.getByRole('button', { name: '网络时延' })).toBeVisible();
+    expect(main.getByRole('heading', { name: '知识目录' })).toBeInTheDocument();
+    expect(main.queryByRole('button', { name: '计算机网络' })).toBeNull();
+    expect(main.getByRole('button', { name: '三维渲染方法 21' })).toBeInTheDocument();
+    fireEvent.click(network);
+    expect(nav.queryByRole('button', { name: '网络时延' })).toBeNull();
+    fireEvent.focus(window);
+    await waitFor(() => expect(knowledgeApi.catalog).toHaveBeenCalledTimes(2));
+    expect(network).toHaveAttribute('aria-expanded', 'false');
+    expect(knowledgeApi.detail).not.toHaveBeenCalled();
+  });
+
+  it('preserves distinct deep paths while compressing only unbranched nodes', async () => {
+    vi.mocked(knowledgeApi.catalog).mockResolvedValue({
+      ...CATALOG,
+      overview: {
+        ...CATALOG.overview,
+        directory: ['统计学', '数理逻辑'].flatMap((name, i) => [
+          {
+            domain: '数学',
+            section: '假设检验',
+            path: ['数学', name, '假设检验'],
+            cases: 0,
+            articles: 2,
+            links: [1, 2].map((j) => ({
+              kind: 'article' as const,
+              id: 'doc' + i + j,
+              title: name + '词条' + j,
+            })),
+          },
+          {
+            domain: '数学',
+            section: '其他',
+            path: ['数学', name, '其他'],
+            cases: 0,
+            articles: 1,
+            links: [{ kind: 'article' as const, id: 'extra' + i, title: '补充' + i }],
+          },
+        ]),
+      },
+    });
+    renderPage(undefined, false);
+    const nav = within(screen.getByRole('navigation', { name: '百科导航' }));
+    const main = within(screen.getByRole('region', { name: '百科内容' }));
+    fireEvent.click(await nav.findByRole('button', { name: '数学' }));
+    expect(nav.queryByText('假设检验')).toBeNull();
+    fireEvent.click(nav.getByRole('button', { name: '统计学' }));
+    fireEvent.click(nav.getByRole('button', { name: '数理逻辑' }));
+    const [first, second] = nav.getAllByRole('button', { name: '假设检验' });
+    fireEvent.click(first);
+    expect(nav.getByRole('button', { name: '统计学词条1' })).toBeVisible();
+    expect(nav.queryByText('数理逻辑词条1')).toBeNull();
+    fireEvent.click(second);
+    fireEvent.click(first);
+    expect(nav.queryByText('统计学词条1')).toBeNull();
+    expect(nav.getByRole('button', { name: '数理逻辑词条1' })).toBeVisible();
+    expect(main.getByRole('heading', { name: '知识目录' })).toBeVisible();
+    expect(main.getByRole('button', { name: '统计学词条1' })).toBeVisible();
+    expect(main.getByRole('button', { name: '数理逻辑词条1' })).toBeVisible();
+    expect(knowledgeApi.detail).not.toHaveBeenCalled();
+  });
+
+  it('searches only articles and restores the results after cancelling an edit', async () => {
+    const markdown = '网络时延是一次传输所需的时间。';
+    const article: KnowledgeEntryDetail = {
+      ...DETAIL,
+      markdown,
+      entry: {
+        ...DETAIL.entry,
+        kind: 'note',
+        title: '网络时延',
+        source: 'manual',
+        attachments: [],
+        sourceUrl: undefined,
+        edition: {
+          kind: 'article',
+          domain: '计算机科学',
+          section: '计算机网络',
+          concept: '网络时延',
+          aliases: ['延迟'],
+          paragraphs: [
+            { start: 0, end: markdown.length, citations: [{ id: 'source', start: 0, end: 8 }] },
+          ],
+        },
+      },
+    };
+    const example = {
+      ...article.entry,
+      id: 'case',
+      title: '跨区域延迟测量',
+      edition: { ...article.entry.edition!, kind: 'case' as const },
+    };
+    vi.mocked(knowledgeApi.catalog).mockImplementation(async (query) => ({
+      ...CATALOG,
+      overview: {
+        ...CATALOG.overview,
+        directory: [
+          {
+            domain: '计算机科学',
+            section: '计算机网络',
+            articles: 1,
+            cases: 1,
+            links: [
+              { kind: 'article', id: article.entry.id, title: article.entry.title },
+              { kind: 'case', id: example.id, title: example.title },
+            ],
+          },
+        ],
+      },
+      entries: query ? [article.entry, example] : [],
+      total: query ? 2 : 0,
+    }));
+    vi.mocked(knowledgeApi.detail).mockResolvedValue(article);
+    render(
+      <MemoryRouter initialEntries={['/knowledge']}>
+        <RoutedPage />
+      </MemoryRouter>
+    );
+    const search = screen.getByRole('textbox', { name: '搜索知识库' });
+    fireEvent.change(search, { target: { value: '延迟' } });
+    await screen.findByRole('heading', { name: '搜索结果' });
+    const hit = await within(screen.getByRole('region', { name: '百科内容' })).findByRole(
+      'button',
+      { name: '网络时延' }
+    );
+    expect(knowledgeApi.catalog).toHaveBeenLastCalledWith(
+      '延迟',
+      'all',
+      0,
+      expect.any(AbortSignal),
+      expect.objectContaining({ edition: 'wiki' })
+    );
+    expect(screen.queryByText('跨区域延迟测量')).not.toBeInTheDocument();
+    expect(knowledgeApi.detail).not.toHaveBeenCalled();
+    const viewport = screen.getByRole('region', { name: '百科内容' });
+    viewport.scrollTop = 420;
+    fireEvent.scroll(viewport);
+    fireEvent.click(hit);
+    expect(await screen.findByRole('article', { name: '网络时延' })).toBeInTheDocument();
+    const tree = within(screen.getByRole('navigation', { name: '百科导航' }));
+    expect(tree.getByRole('button', { name: '网络时延' })).toHaveAttribute('aria-current', 'page');
+    expect(viewport.scrollTop).toBe(0);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '编辑' }));
+    expect(await screen.findByRole('textbox', { name: 'Markdown 正文' })).toHaveValue(markdown);
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('article', { name: '网络时延' })).toBeInTheDocument();
+    viewport.scrollTop = 169;
+    fireEvent.scroll(viewport);
+    fireEvent.click(screen.getByRole('button', { name: '搜索结果' }));
+    expect(
+      await within(screen.getByRole('region', { name: '百科内容' })).findByRole('button', {
+        name: '网络时延',
+      })
+    ).toBeInTheDocument();
+    expect(screen.queryByText('跨区域延迟测量')).not.toBeInTheDocument();
+    expect(search).toHaveValue('延迟');
+    expect(viewport.scrollTop).toBe(420);
+    expect(knowledgeApi.save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '前进' }));
+    expect(await screen.findByRole('article', { name: '网络时延' })).toBeInTheDocument();
+    expect(viewport.scrollTop).toBe(169);
+    fireEvent.click(screen.getByRole('button', { name: '后退' }));
+    expect(
+      await within(screen.getByRole('region', { name: '百科内容' })).findByRole('button', {
+        name: '网络时延',
+      })
+    ).toBeInTheDocument();
+    expect(viewport.scrollTop).toBe(420);
+    fireEvent.click(tree.getByRole('button', { name: '网络时延' }));
+    await screen.findByRole('article', { name: '网络时延' });
+    expect(search).toHaveValue('');
+    fireEvent.click(within(viewport).getByRole('button', { name: '知识目录' }));
+    await within(viewport).findByRole('heading', { name: '知识目录' });
+    expect(viewport.scrollTop).toBe(0);
+    fireEvent.change(search, { target: { value: '延迟' } });
+    await within(viewport).findByRole('heading', { name: '搜索结果' });
+    fireEvent.click(tree.getByRole('button', { name: '知识百科' }));
+    await within(viewport).findByRole('heading', { name: '知识目录' });
+    expect(search).toHaveValue('');
+    fireEvent.change(search, { target: { value: '延迟' } });
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(search).toHaveValue('');
+    expect(await screen.findByRole('heading', { name: '知识目录' })).toBeInTheDocument();
+  });
+
+  it('browses domain sections and resolves a paragraph only when its reference is opened', async () => {
+    vi.mocked(knowledgeApi.passage).mockResolvedValue({
+      title: '向量加法',
+      mode: 'codex',
+      messages: [
+        { role: 'user', text: '如何计算？', at: '' },
+        { role: 'assistant', text: '原文中的依据', at: '', highlight: [0, 6] },
+      ],
+    });
+    const intro = '计算强度衡量每字节的运算量。';
+    const extra = '单精度数据宽度为四个字节。';
+    const markdown = `# 计算强度\n\n${intro}\n\n## 补充资料\n\n${extra}`;
+    const citations = [{ id: 'src', start: 4, end: 10 }];
+    const article: KnowledgeEntryDetail = {
+      entry: {
+        ...DETAIL.entry,
+        id: 'article',
+        kind: 'note',
+        source: 'manual',
+        title: '计算强度',
+        attachments: [],
+        sourceUrl: undefined,
+        sourceReferences: [{ id: 'src', title: '向量加法', contentHash: 'version' }],
+        edition: {
+          kind: 'article',
+          domain: '计算机科学',
+          section: '性能分析',
+          concept: '计算强度',
+          aliases: [],
+          paragraphs: [
+            {
+              start: markdown.indexOf(intro),
+              end: markdown.indexOf(intro) + intro.length,
+              citations,
+            },
+            { start: markdown.indexOf(extra), end: markdown.length, citations, supplement: true },
+          ],
+        },
+      },
+      markdown,
+      contentHash: 'new',
+    };
+    vi.mocked(knowledgeApi.catalog).mockResolvedValue({
+      ...CATALOG,
+      entries: [article.entry],
+      status: {
+        ...STATUS,
+        processing: {
+          index: { pending: 0, indexed: 1, failed: 0, unsupported: 0 },
+          summary: {
+            pending: 17,
+            completed: 3,
+            failed: 1,
+            state: 'queued',
+            sources: { completed: 2, total: 10, waitingForIndex: 0 },
+            pendingArticles: 10,
+            batch: {
+              state: 'running',
+              total: 10,
+              completed: 2,
+              processing: 1,
+              pending: 7,
+              added: 1,
+              updated: 0,
+              checkedAt: '2026-12-18T06:00:00Z',
+              current: '并行计算',
+            },
+          },
+        },
+      },
+      overview: {
+        ...CATALOG.overview,
+        directory: [
+          {
+            domain: '计算机科学',
+            section: '性能分析',
+            articles: 1,
+            cases: 2,
+            links: [
+              { kind: 'article', id: 'article', title: '计算强度' },
+              { kind: 'case', id: 'example', title: '实例一' },
+              { kind: 'case', id: 'example2', title: '实例二' },
+            ],
+          },
+        ],
+        latest: {
+          article: { id: 'article', title: '计算强度', updatedAt: article.entry.updatedAt },
+        },
+      },
+    });
+    vi.mocked(knowledgeApi.detail).mockImplementation(async (id) =>
+      id === 'article'
+        ? article
+        : {
+            ...DETAIL,
+            entry: { ...DETAIL.entry, id: 'src' },
+            contentHash: 'version',
+            markdown: '原文中的依据',
+            page: { offset: 4, totalChars: 10, nextOffset: null, hasMore: false },
+          }
+    );
     renderPage();
+    expect(await screen.findByRole('button', { name: '计算强度' })).toBeInTheDocument();
+    expect(knowledgeApi.catalog).toHaveBeenCalledTimes(1);
+    expect(knowledgeApi.catalog).toHaveBeenLastCalledWith('', 'all', 0, expect.any(AbortSignal), {
+      kind: 'note',
+      sort: 'curated',
+      edition: 'wiki',
+    });
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /资料管理|资料与笔记/ })).toBeNull();
+    expect(screen.getByRole('region', { name: '百科内容' })).not.toContainElement(
+      screen.getByLabelText('全库整理')
+    );
+    expect(screen.queryByText('全部笔记')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '整理详情' }));
+    expect((await screen.findAllByText('待处理')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /打开最新词条/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '整理详情' }));
+    fireEvent.click(screen.getByRole('button', { name: '打开目录' }));
+    const drawer = within(await screen.findByRole('navigation', { name: '百科导航' }));
+    expect(drawer.queryByText('计算机科学')).toBeNull();
+    expect(drawer.queryByText('性能分析')).toBeNull();
+    fireEvent.click(drawer.getByRole('button', { name: '计算强度' }));
+    expect(await screen.findByRole('article', { name: '计算强度' })).toBeInTheDocument();
+    expect(screen.getByLabelText('全库整理')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '打开目录' }));
+    expect(screen.queryByText('案例索引')).not.toBeInTheDocument();
+    fireEvent.click(
+      within(await screen.findByRole('navigation', { name: '百科导航' })).getByRole('button', {
+        name: '知识百科',
+      })
+    );
+    expect(screen.queryByText('实例二')).not.toBeInTheDocument();
+    expect(knowledgeApi.detail).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      within(screen.getByRole('region', { name: '百科内容' })).getByRole('button', {
+        name: '计算强度',
+      })
+    );
+    expect(await screen.findByRole('article', { name: '计算强度' })).toBeInTheDocument();
+    expect(await screen.findByText(intro)).toBeInTheDocument();
+    expect(screen.queryByText(extra)).not.toBeInTheDocument();
+    expect(knowledgeApi.detail).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: '查看第 1 段原文' }));
+    const pane = (await screen.findByText('原文中的依据')).closest('section')!;
+    expect(within(pane).getByText('原文中的依据').tagName).toBe('MARK');
+    expect(within(pane).getByText('如何计算？')).toBeInTheDocument();
+    expect(knowledgeApi.passage).toHaveBeenCalledWith(
+      'src',
+      'version',
+      4,
+      10,
+      expect.any(AbortSignal),
+      undefined
+    );
+    expect(screen.getByRole('article', { name: '计算强度' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '关闭引用来源' }));
+    expect(screen.queryByLabelText('原文上下文')).toBeNull();
+    expect(knowledgeApi.detail).toHaveBeenCalledWith('src', expect.any(AbortSignal), {
+      offset: 4,
+      limit: 6,
+      contentHash: 'version',
+    });
+    fireEvent.click(screen.getByText('补充资料'));
+    expect(await screen.findByText(extra)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '查看出处' })).toBeNull();
+    expect(knowledgeApi.detail).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole('article', { name: '计算强度' })).toBeInTheDocument();
+  }, 20000);
+
+  it('loads only metadata until a record is opened and keeps imported HTML and images inert', async () => {
+    renderMaterials();
     const entry = await screen.findByRole('button', { name: '产品讨论' });
     expect(knowledgeApi.detail).not.toHaveBeenCalled();
     expect(knowledgeApi.downloadAttachment).not.toHaveBeenCalled();
@@ -152,9 +833,86 @@ describe('knowledge library management', () => {
     );
   });
 
+  it('opens article bookmarks and allows cases only inside the article, with no source links', async () => {
+    const article: KnowledgeEntryDetail = {
+      ...DETAIL,
+      entry: {
+        ...DETAIL.entry,
+        id: 'topic',
+        kind: 'note',
+        title: '参考点',
+        edition: {
+          kind: 'article',
+          domain: '地理',
+          section: '测绘',
+          concept: '参考点',
+          aliases: [],
+          paragraphs: [{ start: 0, end: 4, citations: [] }],
+          caseIds: ['case-id'],
+        },
+      },
+      sources: [{ id: 'entry-a', available: true, title: '产品讨论', revisionStatus: 'current' }],
+      markdown: '定位依据',
+    };
+    const example: KnowledgeEntryDetail = {
+      ...article,
+      entry: {
+        ...article.entry,
+        id: 'case-id',
+        title: '控制点复核',
+        edition: { ...article.entry.edition!, kind: 'case', caseIds: [] },
+      },
+    };
+    vi.mocked(knowledgeApi.catalog).mockResolvedValue({
+      ...CATALOG,
+      overview: {
+        ...CATALOG.overview,
+        directory: [
+          {
+            domain: '地理',
+            section: '测绘',
+            articles: 1,
+            cases: 0,
+            links: [{ id: 'topic', title: '参考点', kind: 'article' }],
+          },
+        ],
+      },
+    });
+    vi.mocked(knowledgeApi.detail).mockImplementation(async (id) =>
+      id === 'topic' ? article : example
+    );
+    renderPage('topic', false);
+    expect(await screen.findByRole('article', { name: '参考点' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '编辑' }));
+    await screen.findByRole('textbox', { name: 'Markdown 正文' });
+    expect(screen.queryByText('整理来源')).toBeNull();
+    expect(screen.queryByRole('link', { name: '产品讨论' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByText('相关案例（1）'));
+    fireEvent.click(await screen.findByRole('button', { name: '控制点复核' }));
+    expect(await screen.findByRole('article', { name: '控制点复核' })).toBeInTheDocument();
+    expect(screen.queryByText('查看原始出处')).toBeNull();
+    fireEvent.click(
+      within(screen.getByRole('region', { name: '百科内容' })).getByRole('button', {
+        name: '参考点',
+      })
+    );
+    expect(await screen.findByRole('article', { name: '参考点' })).toBeInTheDocument();
+  });
+
+  it('does not fetch a raw record from an old encyclopedia bookmark', async () => {
+    renderPage('entry-a', false);
+    await screen.findByRole('heading', { name: '知识目录' });
+    expect(knowledgeApi.detail).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(/原始记录/)).toBeNull();
+  });
+
   it('opens a linked entry even when that record is not in the current list page', async () => {
     vi.mocked(knowledgeApi.catalog).mockResolvedValue({ ...CATALOG, entries: [], total: 0 });
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     expect(await screen.findByText(/原始记录/)).toBeInTheDocument();
     expect(knowledgeApi.detail).toHaveBeenCalledWith('entry-a', expect.any(AbortSignal), {
       offset: 0,
@@ -167,7 +925,9 @@ describe('knowledge library management', () => {
     vi.mocked(knowledgeApi.uploadDocument)
       .mockResolvedValueOnce({ ...DETAIL, parsing: { status: 'unsupported' } })
       .mockResolvedValueOnce({ ...DETAIL, parsing: { status: 'error' } });
-    const { container } = renderPage();
+    const { container } = renderMaterials();
+    fireEvent.click(screen.getByText('导入与导出'));
+    await screen.findByRole('button', { name: '增加本地资料' });
     const chooser = container.querySelector('input[type="file"]');
     if (!chooser) throw new Error('Expected file chooser');
     fireEvent.change(chooser, {
@@ -201,7 +961,7 @@ describe('knowledge library management', () => {
       total: 1,
     });
     vi.mocked(knowledgeApi.detail).mockResolvedValue(detail);
-    renderPage();
+    renderMaterials();
     expect(await screen.findByText('正文解析失败 · 原件已保留')).toBeInTheDocument();
     expect(screen.getByText('仅文件信息可检索')).toBeInTheDocument();
     expect(screen.queryByText('已索引')).not.toBeInTheDocument();
@@ -216,7 +976,8 @@ describe('knowledge library management', () => {
       ...DETAIL,
       parsing: { status: 'parsed' },
     });
-    const { container } = renderPage();
+    const { container } = renderMaterials();
+    fireEvent.click(screen.getByText('导入与导出'));
     fireEvent.click(await screen.findByRole('checkbox', { name: '选择 产品讨论' }));
     fireEvent.change(screen.getByRole('textbox', { name: '搜索知识库' }), {
       target: { value: '产品' },
@@ -243,7 +1004,9 @@ describe('knowledge library management', () => {
       ...DETAIL,
       parsing: { status: 'unsupported' },
     });
-    const { container } = renderPage();
+    const { container } = renderMaterials();
+    fireEvent.click(screen.getByText('导入与导出'));
+    await screen.findByRole('button', { name: '增加本地资料' });
     const chooser = container.querySelector('input[type="file"]');
     if (!chooser) throw new Error('Expected file chooser');
     fireEvent.change(chooser, { target: { files: [new File(['binary'], '资料.custom')] } });
@@ -258,7 +1021,7 @@ describe('knowledge library management', () => {
 
   it('keeps an edited draft on conflict and sends the version that was opened', async () => {
     vi.mocked(knowledgeApi.save).mockRejectedValue(new Error('这份资料已有新修改'));
-    renderPage();
+    renderMaterials();
     fireEvent.click(await screen.findByRole('button', { name: '产品讨论' }));
     fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
     fireEvent.change(await screen.findByRole('textbox', { name: 'Markdown 正文' }), {
@@ -283,7 +1046,7 @@ describe('knowledge library management', () => {
   });
 
   it('shows deletion scope before deleting and waits for the server result', async () => {
-    renderPage();
+    renderMaterials();
     fireEvent.click(await screen.findByRole('button', { name: '删除 产品讨论' }));
     expect(await screen.findByText('后续自动同步不会重新导入这份记录。')).toBeInTheDocument();
     expect(screen.getByText(/原会话和原始资料不受影响/)).toBeInTheDocument();
@@ -309,8 +1072,8 @@ describe('knowledge library management', () => {
     vi.mocked(knowledgeApi.create).mockResolvedValue(note);
     vi.mocked(knowledgeApi.detail).mockResolvedValue(note);
     vi.mocked(knowledgeApi.save).mockResolvedValue({ ...note, markdown: '补充正文' });
-    renderPage();
-    fireEvent.click(screen.getByRole('button', { name: '新建笔记' }));
+    renderMaterials();
+    fireEvent.click(await screen.findByRole('button', { name: '新建笔记' }));
     fireEvent.change(screen.getByRole('textbox', { name: '资料标题' }), {
       target: { value: '新笔记' },
     });
@@ -335,16 +1098,18 @@ describe('knowledge library management', () => {
     expect(knowledgeApi.create).toHaveBeenCalledTimes(1);
   });
 
-  it('opens in knowledge notes and keeps original material type filters separate from note levels', async () => {
+  it('keeps personal notes separate from original material filters', async () => {
     vi.mocked(knowledgeApi.catalog).mockResolvedValue({ ...CATALOG, entries: [], total: 0 });
-    renderPage();
+    renderMaterials();
+    fireEvent.click(screen.getByRole('radio', { name: '我的笔记' }));
     await waitFor(() =>
       expect(knowledgeApi.catalog).toHaveBeenLastCalledWith('', 'all', 0, expect.any(AbortSignal), {
         kind: 'note',
         sort: 'curated',
+        noteType: 'personal',
       })
     );
-    expect(screen.getByRole('group', { name: '笔记分类' })).toBeInTheDocument();
+    expect(screen.queryByText('全部笔记')).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: '资料类型' })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: '查看原始资料' }));
     await waitFor(() =>
@@ -354,6 +1119,7 @@ describe('knowledge library management', () => {
       })
     );
     expect(screen.queryByRole('group', { name: '笔记分类' })).not.toBeInTheDocument();
+    toggleFilters();
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '资料类型' }));
     fireEvent.click(
       await screen.findByText('图片', { selector: '.ant-select-item-option-content' })
@@ -376,9 +1142,9 @@ describe('knowledge library management', () => {
     expect(knowledgeApi.detail).not.toHaveBeenCalled();
   });
 
-  it('filters note categories on the server, resets pagination and retains selected sources', async () => {
+  it('keeps the encyclopedia out of personal notes and retains selections between views', async () => {
     vi.mocked(knowledgeApi.catalog).mockResolvedValue({ ...CATALOG, total: 21 });
-    renderPage();
+    renderMaterials();
     fireEvent.click(await screen.findByRole('checkbox', { name: '选择 产品讨论' }));
     fireEvent.click(screen.getByTitle('2'));
     await waitFor(() =>
@@ -387,37 +1153,24 @@ describe('knowledge library management', () => {
         'all',
         20,
         expect.any(AbortSignal),
-        { kind: 'note', sort: 'curated' }
+        { level: 'source', includeHistory: false }
       )
     );
-    for (const [label, noteType] of [
-      ['专题知识', 'knowledge'],
-      ['摘要', 'summary'],
-      ['资料概览', 'overview'],
-    ]) {
-      fireEvent.click(screen.getByRole('button', { name: label, exact: true }));
-      await waitFor(() =>
-        expect(knowledgeApi.catalog).toHaveBeenLastCalledWith(
-          '',
-          'all',
-          0,
-          expect.any(AbortSignal),
-          { kind: 'note', sort: 'curated', noteType }
-        )
-      );
-      expect(screen.getByText('已选 1 份')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: label, exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true'
-      );
-    }
-    fireEvent.click(screen.getByRole('button', { name: '全部笔记', exact: true }));
+    fireEvent.click(screen.getByRole('radio', { name: '我的笔记' }));
     await waitFor(() =>
       expect(knowledgeApi.catalog).toHaveBeenLastCalledWith('', 'all', 0, expect.any(AbortSignal), {
         kind: 'note',
         sort: 'curated',
+        noteType: 'personal',
       })
     );
+    expect(screen.getByText('已选 1 份')).toBeInTheDocument();
+    expect(screen.queryByText('全部笔记')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: '笔记分类' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '返回百科' }));
+    expect(await screen.findByRole('heading', { name: '知识目录' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
   it('offers note topics without raw-archive-only categories in the note view', async () => {
@@ -432,8 +1185,10 @@ describe('knowledge library management', () => {
         noteTopics: [{ topic: '产品设计', count: 2 }],
       },
     });
-    renderPage();
+    renderMaterials();
     await screen.findByRole('button', { name: '产品讨论' });
+    fireEvent.click(screen.getByRole('radio', { name: '我的笔记' }));
+    toggleFilters();
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '知识主题' }));
     expect(
       await screen.findByText('产品设计 (2)', { selector: '.ant-select-item-option-content' })
@@ -452,11 +1207,12 @@ describe('knowledge library management', () => {
         },
       },
     });
-    renderPage();
+    renderMaterials();
     fireEvent.click(await screen.findByRole('checkbox', { name: '选择 产品讨论' }));
     fireEvent.change(screen.getByRole('textbox', { name: '搜索知识库' }), {
       target: { value: '临时筛选' },
     });
+    toggleFilters();
     fireEvent.click(screen.getByRole('button', { name: /后台处理/ }));
     for (const [label, processing, view] of [
       ['2 份正文解析失败', 'parse_error', 'sources'],
@@ -506,7 +1262,7 @@ describe('knowledge library management', () => {
         },
       ],
     });
-    renderPage();
+    renderMaterials();
     expect(await screen.findByText('一般性资料概述')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: '搜索知识库' }), {
       target: { value: '索引 重试' },
@@ -527,9 +1283,9 @@ describe('knowledge library management', () => {
         total: query || filters?.materialType ? 0 : 1,
       })
     );
-    renderPage();
+    renderMaterials();
     fireEvent.click(await screen.findByRole('checkbox', { name: '选择 产品讨论' }));
-    fireEvent.click(screen.getByRole('radio', { name: '原始资料 1' }));
+    toggleFilters();
     fireEvent.mouseDown(await screen.findByRole('combobox', { name: '资料类型' }));
     fireEvent.click(
       await screen.findByText('图片', { selector: '.ant-select-item-option-content' })
@@ -596,7 +1352,7 @@ describe('knowledge library management', () => {
         organization: { ...manual.entry.organization!, state: 'reviewed' },
       },
     });
-    renderPage();
+    renderMaterials();
     fireEvent.click(await screen.findByRole('checkbox', { name: '选择 产品讨论' }));
     fireEvent.click(screen.getByTitle('2'));
     fireEvent.click(await screen.findByRole('checkbox', { name: '选择 技术决策' }));
@@ -650,7 +1406,7 @@ describe('knowledge library management', () => {
       ...DETAIL,
       entry: { ...DETAIL.entry, id: 'new-note', kind: 'note' },
     });
-    renderPage();
+    renderMaterials();
     await screen.findByRole('checkbox', { name: '选择 所选资料 1' });
     for (const entry of entries) {
       fireEvent.click(screen.getByRole('checkbox', { name: `选择 ${entry.title}` }));
@@ -676,7 +1432,7 @@ describe('knowledge library management', () => {
   });
 
   it('does not submit an empty source selection after removing its last item', async () => {
-    renderPage();
+    renderMaterials();
     fireEvent.click(await screen.findByRole('checkbox', { name: '选择 产品讨论' }));
     fireEvent.click(screen.getByRole('button', { name: '人工整理' }));
     const dialog = within(
@@ -705,7 +1461,7 @@ describe('knowledge library management', () => {
     vi.mocked(knowledgeApi.detail).mockImplementation(async (id) =>
       id === 'note-a' ? primary : id === 'note-b' ? source : DETAIL
     );
-    renderPage('note-a');
+    renderMaterials('note-a');
     fireEvent.click(await screen.findByRole('button', { name: '原始摘要' }));
     expect(await screen.findByText('中间摘要正文')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '最初资料' }));
@@ -755,7 +1511,7 @@ describe('knowledge library management', () => {
       ],
     };
     vi.mocked(knowledgeApi.detail).mockResolvedValue(maintained);
-    renderPage('note-version');
+    renderMaterials('note-version');
     await screen.findByText(maintained.markdown);
     expect(screen.getByText('已更新')).toBeInTheDocument();
     expect(screen.getByText('已删除')).toBeInTheDocument();
@@ -797,7 +1553,7 @@ describe('knowledge library management', () => {
     };
     vi.mocked(knowledgeApi.catalog).mockResolvedValue({ ...CATALOG, entries: [overview.entry] });
     vi.mocked(knowledgeApi.detail).mockResolvedValue(overview);
-    renderPage();
+    renderMaterials();
     fireEvent.click(await screen.findByRole('button', { name: '产品讨论' }));
     expect(await screen.findByText(overview.markdown)).toBeInTheDocument();
     expect(within(screen.getByRole('dialog')).getByText('资料概览')).toBeInTheDocument();
@@ -816,7 +1572,7 @@ describe('knowledge library management', () => {
       markdown: '作者补充的跨资料结论。',
     };
     vi.mocked(knowledgeApi.detail).mockResolvedValue(promoted);
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     await screen.findByText(promoted.markdown);
     const drawer = within(screen.getByRole('dialog'));
     expect(drawer.getByText('专题知识')).toBeInTheDocument();
@@ -838,10 +1594,10 @@ describe('knowledge library management', () => {
         ...failed,
         entry: { ...failed.entry, summaryDisposition: 'summarized' },
       });
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     expect(await screen.findByText('自动整理尚未成功，原文已保留')).toBeInTheDocument();
     expect(screen.getByText('模型暂时不可用，稍后重试。')).toBeInTheDocument();
-    expect(screen.getByText(/下次重试/)).toBeInTheDocument();
+    expect(screen.getByText('已进入重试队列')).toBeInTheDocument();
     fireEvent(document, new Event('visibilitychange'));
     await waitFor(() =>
       expect(screen.queryByText('自动整理尚未成功，原文已保留')).not.toBeInTheDocument()
@@ -878,7 +1634,7 @@ describe('knowledge library management', () => {
         },
       })
       .mockResolvedValueOnce(DETAIL);
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     expect(await screen.findByText('等待模型响应 · 共 2 段')).toBeInTheDocument();
     fireEvent(document, new Event('visibilitychange'));
     expect(await screen.findByText('已完成 1/2 段 · 等待模型响应')).toBeInTheDocument();
@@ -903,7 +1659,7 @@ describe('knowledge library management', () => {
         hasMore: !page?.offset,
       },
     }));
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     fireEvent.click(await screen.findByRole('button', { name: '下一段' }));
     expect(await screen.findByText('第二段继续阅读')).toBeInTheDocument();
     fireEvent(document, new Event('visibilitychange'));
@@ -940,7 +1696,7 @@ describe('knowledge library management', () => {
           })
       )
       .mockResolvedValue(queued);
-    renderPage('note-auto');
+    renderMaterials('note-auto');
     expect(await screen.findByText('等待整理')).toBeInTheDocument();
     fireEvent(document, new Event('visibilitychange'));
     await waitFor(() => expect(knowledgeApi.detail).toHaveBeenCalledTimes(2));
@@ -980,7 +1736,7 @@ describe('knowledge library management', () => {
     };
     vi.mocked(knowledgeApi.organize).mockResolvedValue(queued);
     vi.mocked(knowledgeApi.detail).mockResolvedValueOnce(queued).mockResolvedValue(completed);
-    renderPage();
+    renderMaterials();
     fireEvent.click(await screen.findByRole('checkbox', { name: '选择 产品讨论' }));
     fireEvent.click(screen.getByRole('button', { name: '自动整理所选' }));
     fireEvent.click(screen.getByRole('button', { name: '加入整理队列' }));
@@ -1053,7 +1809,9 @@ describe('knowledge library management', () => {
         },
       },
     });
-    renderPage('entry-a');
+    renderMaterials();
+    toggleFilters();
+    fireEvent.click(await screen.findByRole('button', { name: '产品讨论' }));
     expect(await screen.findByText('嵌入服务暂不可用')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /后台处理/ }));
     expect(screen.getByText('检索索引 · 10 / 17')).toBeInTheDocument();
@@ -1095,7 +1853,7 @@ describe('knowledge library management', () => {
       ...complete,
       markdown: `${fullText}\n人工补充`,
     });
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     const next = await screen.findByRole('button', { name: '下一段' });
     fireEvent.click(screen.getByRole('button', { name: '下载 Markdown 归档' }));
     await waitFor(() =>
@@ -1161,8 +1919,8 @@ describe('knowledge library management', () => {
         },
       };
     });
-    renderPage();
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索知识库' }), {
+    renderMaterials();
+    fireEvent.change(await screen.findByRole('textbox', { name: '搜索知识库' }), {
       target: { value: '命中尾部' },
     });
     await waitFor(() =>
@@ -1222,8 +1980,8 @@ describe('knowledge library management', () => {
         page: { offset, totalChars: 150_000, nextOffset: offset + 39_999, hasMore: true },
       };
     });
-    renderPage();
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索知识库' }), {
+    renderMaterials();
+    fireEvent.change(await screen.findByRole('textbox', { name: '搜索知识库' }), {
       target: { value: '位置' },
     });
     await waitFor(() =>
@@ -1271,7 +2029,7 @@ describe('knowledge library management', () => {
       .mockResolvedValueOnce(firstPage)
       .mockImplementationOnce(() => delayedPoll)
       .mockImplementationOnce(() => delayedNext);
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     await screen.findByText('第一段正文');
     fireEvent(document, new Event('visibilitychange'));
     expect(knowledgeApi.detail).toHaveBeenCalledTimes(2);
@@ -1304,8 +2062,8 @@ describe('knowledge library management', () => {
       vi.mocked(knowledgeApi.detail)
         .mockRejectedValueOnce(Object.assign(new Error('定点读取失败'), { status }))
         .mockResolvedValue({ ...DETAIL, contentHash: 'new-version', markdown: '最新版本开头' });
-      renderPage();
-      fireEvent.change(screen.getByRole('textbox', { name: '搜索知识库' }), {
+      renderMaterials();
+      fireEvent.change(await screen.findByRole('textbox', { name: '搜索知识库' }), {
         target: { value: '定位' },
       });
       await waitFor(() =>
@@ -1337,8 +2095,8 @@ describe('knowledge library management', () => {
         ...(bodyMatch ? { searchMatch: { offset: 0, contentHash: DETAIL.contentHash } } : {}),
       };
       vi.mocked(knowledgeApi.catalog).mockResolvedValue({ ...CATALOG, entries: [entry] });
-      renderPage();
-      fireEvent.change(screen.getByRole('textbox', { name: '搜索知识库' }), {
+      renderMaterials();
+      fireEvent.change(await screen.findByRole('textbox', { name: '搜索知识库' }), {
         target: { value: '产品' },
       });
       await waitFor(() =>
@@ -1363,7 +2121,7 @@ describe('knowledge library management', () => {
         page: { offset: 0, totalChars: 100_000, nextOffset: 40_000, hasMore: true },
       })
       .mockRejectedValueOnce(new Error('完整原文暂时不可用'));
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
     expect(await screen.findByText('完整原文暂时不可用')).toBeInTheDocument();
     expect(screen.getByText('可阅读的第一段')).toBeInTheDocument();
@@ -1380,7 +2138,7 @@ describe('knowledge library management', () => {
         page: { offset: 0, totalChars: 100_000, nextOffset: 40_000, hasMore: true },
       })
       .mockRejectedValueOnce(new Error('这份资料已有新修改，请重新打开。'));
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     fireEvent.click(await screen.findByRole('button', { name: '下一段' }));
     expect(await screen.findByText('这份资料已有新修改，请重新打开。')).toBeInTheDocument();
     expect(screen.getByText('阅读中的原文')).toBeInTheDocument();
@@ -1405,7 +2163,7 @@ describe('knowledge library management', () => {
         },
       };
     });
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     fireEvent.click(await screen.findByRole('button', { name: '下一段' }));
     expect(await screen.findByText('第二段🙂')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '下一段' }));
@@ -1449,7 +2207,7 @@ describe('knowledge library management', () => {
         organization: { ...complete.entry.organization!, state: 'reviewed' },
       },
     });
-    renderPage('entry-a');
+    renderMaterials('entry-a');
     fireEvent.click(await screen.findByRole('button', { name: '确认并人工维护' }));
     expect(
       await screen.findByText('这份资料已有新修改，请重新打开并阅读最新内容后再确认。')

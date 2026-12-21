@@ -1,6 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import path from 'node:path';
-import type { Response } from 'express';
+import { UI_MOUNT_PATH } from '@disco/core/utils/url';
+import type { RequestHandler, Response } from 'express';
 
 const ONE_YEAR_SECONDS = 31_536_000;
 const HASHED_ASSET_RE = /[-.][a-zA-Z0-9_-]{8,}\./;
@@ -18,6 +19,13 @@ function isHashedAsset(filePath: string): boolean {
 }
 
 export function setBundledUiStaticHeaders(res: ServerResponse, filePath: string): void {
+  // Only the fixed, bundled scene interpreter runs WASM, never the app document.
+  if (/^widget-scene-[\w-]+\.js$/u.test(path.basename(stripPrecompressedSuffix(filePath)))) {
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'"
+    );
+  }
   if (isHashedAsset(filePath)) {
     res.setHeader('Cache-Control', `public, max-age=${ONE_YEAR_SECONDS}, immutable`);
     return;
@@ -31,6 +39,22 @@ export function setBundledUiStaticHeaders(res: ServerResponse, filePath: string)
 export function setBundledUiFallbackHeaders(res: Response): void {
   res.setHeader('Cache-Control', 'no-cache');
 }
+
+/** Keep shared voice links on the bundled UI without intercepting its API. */
+export const redirectBundledVoiceUi: RequestHandler = (req, res, next) => {
+  if (
+    !['GET', 'HEAD'].includes(req.method) ||
+    !/^\/voice(?:\/|$)/i.test(req.path) ||
+    /^\/voice\/api(?:\/|$)/i.test(req.path)
+  ) {
+    next();
+    return;
+  }
+  const queryAt = req.originalUrl.indexOf('?');
+  const query = queryAt < 0 ? '' : req.originalUrl.slice(queryAt);
+  setBundledUiFallbackHeaders(res);
+  res.redirect(302, `${UI_MOUNT_PATH}/voice${query}`);
+};
 
 const ROOT_MOUNTED_UI_PREFIXES = new Set([
   'a',

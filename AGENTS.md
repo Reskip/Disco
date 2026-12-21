@@ -34,8 +34,8 @@ Do not reintroduce a runtime dependency on Git repositories or Git worktrees.
 ```text
 data/disco/
 ├── uploads/                         # retained uploaded assets
-└── worktrees/
-    └── <user-id>/
+└── users/
+    └── user-<user-id>/
         ├── standalone/              # no persona or skill files
         │   └── <session-id>/         # one resource directory per conversation
         └── agents/
@@ -87,8 +87,8 @@ Important starting points:
    executor, and realtime boundaries.
 3. The filesystem access boundary is the account, not an agent or a session.
    Sessions owned by one user may read and write any other session, agent,
-   memory, or skill under that same user's `worktrees/user-*` root. They must
-   never inspect a sibling user's `worktrees/user-*` root; ordinary paths
+   memory, or skill under that same user's `users/user-*` root. They must
+   never inspect a sibling user's `users/user-*` root; ordinary paths
    outside other users' roots remain available to the runtime.
 4. A standalone session starts without `AGENTS.md`, personality, memory, or
    agent-skill injection. An agent session starts with that agent's persistent

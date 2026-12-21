@@ -5,13 +5,11 @@
  */
 
 import {
-  BranchRepository,
   createDatabase,
   createTenantScopedDatabaseProxy,
   type Database,
   generateId,
-  initializeDatabase,
-  RepoRepository,
+  runMigrations,
   runWithTenantDatabaseScope,
   SessionRepository,
   sql,
@@ -27,7 +25,6 @@ import { TasksService } from './tasks.js';
 
 const postgresUrl = process.env.DISCO_TEST_POSTGRES_URL;
 const usesPostgresSchema = process.env.DISCO_DB_DIALECT === 'postgresql';
-let branchUnique = (Date.now() % 1_000_000) + 5_000_000;
 
 describe.skipIf(!postgresUrl || !usesPostgresSchema)(
   'SessionQueueWorker two-daemon PostgreSQL integration',
@@ -38,7 +35,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
     beforeAll(async () => {
       dbA = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
       dbB = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-      await initializeDatabase(dbA);
+      await runMigrations(dbA);
     });
 
     afterAll(async () => {
@@ -72,30 +69,12 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
 
       const seeded = await runWithTenantDatabaseScope(dbA, tenantId, async (scoped) => {
         const user = await new UsersRepository(scoped).create({
-          email: `${tenantId}@example.com`,
+          username: tenantId,
           name: 'Daemon queue integration',
-        });
-        const repo = await new RepoRepository(scoped).create({
-          repo_id: generateId(),
-          slug: tenantId,
-          name: tenantId,
-          repo_type: 'remote',
-          remote_url: 'https://example.invalid/daemon-queue.git',
-          local_path: `/tmp/${generateId()}`,
-          default_branch: 'main',
-        });
-        const branch = await new BranchRepository(scoped).create({
-          branch_id: generateId(),
-          repo_id: repo.repo_id,
-          name: tenantId,
-          ref: 'main',
-          branch_unique_id: branchUnique++,
-          path: `/tmp/${generateId()}`,
-          created_by: user.user_id,
         });
         const session = await new SessionRepository(scoped).create({
           session_id: generateId() as SessionID,
-          branch_id: branch.branch_id,
+          working_directory: `/tmp/${tenantId}`,
           created_by: user.user_id,
           agentic_tool: 'codex',
           status: SessionStatus.IDLE,

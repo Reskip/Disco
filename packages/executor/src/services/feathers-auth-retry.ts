@@ -26,7 +26,7 @@
  */
 
 import type { DiscoClient } from '@disco/core/api';
-import { isDefiniteAuthFailure } from './auth-errors.js';
+import { isDefiniteAuthFailure } from '@disco/core/utils/errors';
 
 /**
  * Wrap an async function so concurrent invocations share a single in-flight

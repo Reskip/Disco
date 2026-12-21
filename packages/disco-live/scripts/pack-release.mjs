@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { BUNDLED_INTERNAL_PACKAGES } from './package-contract.js';
@@ -11,6 +12,18 @@ import { BUNDLED_INTERNAL_PACKAGES } from './package-contract.js';
 const execFileAsync = promisify(execFile);
 const scriptRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLISH_PATHS = ['bin', 'dist', 'LICENSE', 'README.md'];
+
+// npm.cmd needs a shell on Windows. Call npm's JS entry directly to keep
+// the output path a literal argument, including spaces and shell characters.
+function npmCommand() {
+  if (process.platform !== 'win32') return ['npm'];
+  for (const dir of [dirname(process.execPath), ...(process.env.PATH ?? '').split(delimiter)]) {
+    if (!isAbsolute(dir)) continue;
+    const cli = join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    if (existsSync(cli)) return [process.execPath, cli];
+  }
+  throw new Error('Release packaging requires a Node.js installation with npm on PATH.');
+}
 
 function isContainedPath(root, candidate) {
   const path = relative(root, candidate);
@@ -112,9 +125,10 @@ export async function packRelease({ packageRoot = scriptRoot, destination, inter
     }
 
     await mkdir(outputDirectory, { recursive: true });
+    const [executable, ...prefix] = npmCommand();
     const { stdout } = await execFileAsync(
-      'npm',
-      ['pack', '--json', '--ignore-scripts', '--pack-destination', outputDirectory],
+      executable,
+      [...prefix, 'pack', '--json', '--ignore-scripts', '--pack-destination', outputDirectory],
       { cwd: stage, maxBuffer: 10 * 1024 * 1024 }
     );
     const [packed] = JSON.parse(stdout);

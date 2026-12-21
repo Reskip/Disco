@@ -1,12 +1,12 @@
-import { AgenticToolPresetRepository, generateId, UsersRepository } from '@disco/core/db';
+import { AgenticToolPresetRepository, UsersRepository } from '@disco/core/db';
 import { describe, expect } from 'vitest';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
 import { AgenticToolPresetsService } from './agentic-tool-presets';
 
 describe('AgenticToolPresetsService exact model configuration', () => {
-  dbTest('rejects incomplete OpenCode presets before persistence', async ({ db }) => {
+  dbTest('rejects retired presets before persistence', async ({ db }) => {
     const owner = await new UsersRepository(db).create({
-      email: `preset-owner-${generateId()}@example.com`,
+      username: 'owner1',
       name: 'Preset owner',
     });
     const service = new AgenticToolPresetsService(db);
@@ -20,21 +20,21 @@ describe('AgenticToolPresetsService exact model configuration', () => {
         },
         { user: owner } as never
       )
-    ).rejects.toThrow(/provider and model/i);
+    ).rejects.toThrow(/unsupported agentic tool/i);
     expect(await new AgenticToolPresetRepository(db).find()).toHaveLength(0);
   });
 
-  dbTest('normalizes and persists a complete exact OpenCode pair', async ({ db }) => {
+  dbTest('normalizes and persists a complete Codex model', async ({ db }) => {
     const owner = await new UsersRepository(db).create({
-      email: `preset-owner-${generateId()}@example.com`,
+      username: 'owner2',
       name: 'Preset owner',
     });
     const created = await new AgenticToolPresetsService(db).create(
       {
-        tool: 'opencode',
+        tool: 'codex',
         name: 'Exact',
         configuration: {
-          modelConfig: { mode: 'alias', provider: 'openai', model: 'gpt-test' },
+          modelConfig: { mode: 'exact', model: 'gpt-test' },
         },
       },
       { user: owner } as never
@@ -42,7 +42,6 @@ describe('AgenticToolPresetsService exact model configuration', () => {
 
     expect(created.configuration.modelConfig).toMatchObject({
       mode: 'exact',
-      provider: 'openai',
       model: 'gpt-test',
     });
   });

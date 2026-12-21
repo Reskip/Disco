@@ -1,7 +1,9 @@
-import type { Response } from 'express';
-import { describe, expect, it } from 'vitest';
+import { createServer, type Server } from 'node:http';
+import express, { type Response } from 'express';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   isBundledUiDeepLink,
+  redirectBundledVoiceUi,
   setBundledUiFallbackHeaders,
   setBundledUiStaticHeaders,
 } from './static-assets';
@@ -73,4 +75,75 @@ describe('bundled UI root deep links', () => {
     expect(isBundledUiDeepLink('/health')).toBe(false);
     expect(isBundledUiDeepLink('/knowledge/entries')).toBe(false);
   });
+});
+
+describe('bundled voice UI entry', () => {
+  let server: Server;
+  let base: string;
+
+  beforeAll(async () => {
+    const app = express();
+    app.use(redirectBundledVoiceUi);
+    app.use('/voice/api', (_req, res) =>
+      res.status(401).json({ error: 'Authentication required' })
+    );
+    app.get('/ui/voice', (_req, res) => res.send('Voice UI shell'));
+    server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No test server address');
+    base = `http://127.0.0.1:${address.port}`;
+  });
+
+  afterAll(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve()))
+    );
+  });
+
+  it.each(['/voice', '/voice/', '/voice/recordings/rec-1'])(
+    'opens %s in the existing bundled voice page',
+    async (path) => {
+      const response = await fetch(`${base}${path}`, { redirect: 'manual' });
+      expect(response.status).toBe(302);
+      expect(response.headers.get('location')).toBe('/ui/voice');
+      expect(response.headers.get('cache-control')).toBe('no-cache');
+      const followed = await fetch(`${base}${path}`);
+      expect(followed.status).toBe(200);
+      expect(await followed.text()).toBe('Voice UI shell');
+    }
+  );
+
+  it('preserves the exact query without making the target user-controlled', async () => {
+    const query = '?date=2026-10-30&topic=%E6%AF%9B%E7%AC%94&next=https%3A%2F%2Fexample.invalid';
+    const response = await fetch(`${base}/voice/${query}`, { redirect: 'manual' });
+    expect(response.headers.get('location')).toBe(`/ui/voice${query}`);
+  });
+
+  it('supports HEAD while leaving mutation methods and unrelated paths alone', async () => {
+    const head = await fetch(`${base}/voice`, { method: 'HEAD', redirect: 'manual' });
+    expect(head.status).toBe(302);
+    expect(head.headers.get('location')).toBe('/ui/voice');
+    expect(await head.text()).toBe('');
+    for (const [path, method] of [
+      ['/voice', 'POST'],
+      ['/voice/recordings', 'DELETE'],
+      ['/voicemail', 'GET'],
+    ]) {
+      const response = await fetch(`${base}${path}`, { method, redirect: 'manual' });
+      expect(response.status).toBe(404);
+      expect(response.headers.get('location')).toBeNull();
+    }
+  });
+
+  it.each(['/voice/api', '/voice/api/', '/voice/api/status?date=2026-10-30', '/VOICE/API/status'])(
+    'preserves the authentication boundary at %s',
+    async (path) => {
+      const response = await fetch(`${base}${path}`, { redirect: 'manual' });
+      expect(response.status).toBe(401);
+      expect(response.headers.get('location')).toBeNull();
+      expect(await response.json()).toEqual({ error: 'Authentication required' });
+    }
+  );
 });

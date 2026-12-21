@@ -57,6 +57,7 @@ import {
   parseMessageAttachments,
 } from './MessageAttachments';
 import { WidgetBlock } from './WidgetBlock';
+import { WidgetPlanMessage } from './WidgetPlanMessage';
 
 interface ToolUseBlock {
   type: 'tool_use';
@@ -467,7 +468,7 @@ function CapacityRecoveryActions({
   };
 
   return (
-    <div className="disco-capacity-recovery" aria-label="模型繁忙恢复操作">
+    <fieldset className="disco-capacity-recovery" aria-label="模型繁忙恢复操作">
       {client && sessionId && taskId && (
         <button
           type="button"
@@ -484,7 +485,7 @@ function CapacityRecoveryActions({
         </button>
       )}
       {error && <span className="disco-capacity-recovery-error">{error}</span>}
-    </div>
+    </fieldset>
   );
 }
 
@@ -549,7 +550,7 @@ function MessageTextSurface({
             : ''
         }`}
       >
-        <MessageAttachments attachments={parsed.attachments} />
+        <MessageAttachments attachments={parsed.attachments} assistant={!isUser} />
         {legacyCitations.segments.map((segment, index) =>
           segment.type === 'file_citation' ? (
             <MessageFileCitations
@@ -666,7 +667,6 @@ function MessageSurfaceSequence({
 const MessageBlockInner: React.FC<MessageBlockProps> = ({
   message,
   isTaskRunning = false,
-  agentic_tool,
   sessionId,
   taskId,
   isFirstPendingPermission = false,
@@ -676,6 +676,14 @@ const MessageBlockInner: React.FC<MessageBlockProps> = ({
   onOpenAgenticToolSettings,
 }) => {
   const { token } = theme.useToken();
+
+  if (
+    message.type === 'assistant' &&
+    message.metadata?.widget_plan &&
+    typeof message.content === 'string'
+  ) {
+    return <WidgetPlanMessage content={message.content} />;
+  }
 
   // Handle permission request messages specially
   if (message.type === 'permission_request') {
@@ -691,7 +699,6 @@ const MessageBlockInner: React.FC<MessageBlockProps> = ({
           message={message}
           content={content}
           isActive={canInteract}
-          agenticTool={agentic_tool}
           onApprove={
             canInteract && onPermissionDecision && sessionId && taskId
               ? (messageId, scope) => {

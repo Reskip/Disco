@@ -23,7 +23,7 @@ import {
   prepareDiscoAgentRuntimeContext,
   writeDiscoAgentPreloadFailure,
 } from '@disco/core/agent-runtime';
-import { getWorktreesRoot, isTenantAgenticToolEnabled, PAGINATION } from '@disco/core/config';
+import { getUserWorkspacesRoot, isTenantAgenticToolEnabled, PAGINATION } from '@disco/core/config';
 import {
   AgentRepository,
   bindRepositoryToTenantUnitOfWork,
@@ -35,7 +35,6 @@ import {
   SessionRelationshipRepository,
   SessionRepository,
   type SessionWithLastMessage,
-  TaskRepository,
   type TenantScopeAwareDatabase,
 } from '@disco/core/db';
 import {
@@ -139,7 +138,7 @@ export type SessionParams = QueryParams<{
   agentic_tool?: Session['agentic_tool'];
   include_last_message?: boolean | 'true' | 'false'; // Opt-in last message enrichment
   last_message_truncation_length?: number; // Default: 500 chars, min: 50, max: 10000
-  /** Marks a `remove` as the delete half of a "switch tool" swap (see `remove`). */
+  /** Old clients may mark an automatic removal while switching tools. Reject it. */
   _swapReplace?: boolean;
 }> &
   AuthenticatedParams &
@@ -150,8 +149,6 @@ export type SessionParams = QueryParams<{
     _discoSqlSessionAccessUserId?: UUID;
     /** Disco personal-workspace boundary; unlike RBAC this never grants admin bypass. */
     _discoSqlSessionOwnerUserId?: UUID;
-    /** Internal task-start reconciliation of a live preset. */
-    _applyingAgenticToolPreset?: boolean;
     /**
      * Internal caller already resolved permission/model fallbacks and must not inherit user defaults.
      * Root-level service params are server-controlled; transport query/data cannot set this marker.
@@ -233,7 +230,6 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
   private sessionRelationshipRepo: SessionRelationshipRepository;
   private sessionEnvSelectionRepo: SessionEnvSelectionRepository;
   private agentRepo: AgentRepository;
-  private taskRepo: TaskRepository;
   private db: TenantScopeAwareDatabase;
   private deploymentAvailable: (tool: AgenticToolName) => boolean;
   private worktreesRoot: (tenantId?: string) => string;
@@ -296,7 +292,7 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
     db: TenantScopeAwareDatabase,
     app: Application,
     deploymentAvailable: (tool: AgenticToolName) => boolean = () => true,
-    worktreesRoot: (tenantId?: string) => string = getWorktreesRoot
+    worktreesRoot: (tenantId?: string) => string = getUserWorkspacesRoot
   ) {
     const sessionRepo = new SessionRepository(db);
     super(sessionRepo, {
@@ -322,40 +318,6 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
     this.sessionRelationshipRepo = new SessionRelationshipRepository(db);
     this.sessionEnvSelectionRepo = new SessionEnvSelectionRepository(db);
     this.agentRepo = new AgentRepository(db);
-    this.taskRepo = new TaskRepository(db);
-  }
-
-  /**
-   * `agentic_tool` picks the SDK a session's tasks are executed with — it
-   * can't change mid-session once a task exists (the messages/tasks already
-   * on the session were produced by a specific tool's SDK). The UI only
-   * offers "Switch tool" while `session.tasks.length === 0`, but that's a
-   * client-side convenience, not a security boundary: any other caller of
-   * `sessions.patch` (a stale tab, the MCP session-update tool, CLI) could
-   * otherwise desync `agentic_tool` from the tool that actually produced a
-   * session's existing tasks/messages. Enforce it here so the constraint
-   * holds regardless of caller.
-   */
-  private async assertAgenticToolMutable(
-    sessionId: string,
-    nextTool: AgenticToolName
-  ): Promise<void> {
-    if (nextTool === undefined) return;
-
-    const existing = await this.sessionRepo.findById(sessionId);
-    if (!existing || existing.agentic_tool === nextTool) return;
-    requireActiveAgenticTool(existing.agentic_tool);
-
-    const taskCount = await this.taskRepo.countBySession(sessionId);
-    if (taskCount > 0) {
-      // Conflict (409), not Forbidden (403): nothing about the caller's identity
-      // is at issue — the session's *state* forbids the change. Matches the
-      // sibling `_swapReplace` guard in `remove`.
-      throw new Conflict(
-        `Cannot change agentic_tool on session ${sessionId}: it already has ${taskCount} task(s). ` +
-          "The tool that produced a session's existing tasks/messages cannot be changed after the fact."
-      );
-    }
   }
 
   async create(data: CreateSessionInput, params?: SessionParams): Promise<Session>;
@@ -1182,6 +1144,8 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
     id: import('@disco/core/types').NullableId,
     params?: SessionParams
   ): Promise<Session | Session[]> {
+    // A stale client must never turn a retired tool switch into a normal delete.
+    if (params?.query?._swapReplace) throw new Conflict('切换执行引擎已停用，原对话已保留。');
     if (id === null) {
       const sessions = (await super.find(params)) as Session[];
       const results: Session[] = [];
@@ -1192,29 +1156,6 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
       }
 
       return results;
-    }
-
-    // "Switch tool" (`chooseAgenticTool` in the UI) removes the session it's
-    // replacing as an implementation detail of swapping — never a user-visible
-    // delete. It's only offered on a session with zero tasks at the moment the
-    // swap is *initiated*, but on a multiplayer canvas a task can land on that
-    // same session (another tab, a collaborator, an MCP `disco_sessions_prompt`
-    // call) before the swap *completes*. Callers performing that specific swap
-    // mark the request via `query._swapReplace`; a normal user-intentional
-    // delete of a session with history is unaffected and still allowed.
-    //
-    // The guard lives here at the top level (not in `removeOne`) so it only
-    // gates the replaced session itself. The cascade into children runs through
-    // `removeOne`, which never re-evaluates the marker — a child that has gained
-    // a task can't abort a legitimate cascade partway through.
-    if ((params?.query as { _swapReplace?: boolean } | undefined)?._swapReplace) {
-      const taskCount = await this.taskRepo.countBySession(String(id));
-      if (taskCount > 0) {
-        throw new Conflict(
-          `Cannot complete tool switch: session ${id} has gained ${taskCount} task(s) since the switch ` +
-            'was initiated. Refresh and try again — the in-flight work has not been touched.'
-        );
-      }
     }
 
     return this.removeOne(String(id), params, false);
@@ -1256,14 +1197,12 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
     data: SessionUpdate,
     params?: SessionParams
   ): Promise<Session | Session[]> {
-    let replaceAgenticConfig = false;
-    if (
-      (id === null || Array.isArray(id)) &&
-      (data.agentic_tool !== undefined ||
-        data.agentic_tool_preset_id !== undefined ||
-        data.model_config !== undefined ||
-        data.permission_config !== undefined)
-    ) {
+    const changesConfig =
+      data.agentic_tool !== undefined ||
+      data.agentic_tool_preset_id !== undefined ||
+      data.model_config !== undefined ||
+      data.permission_config !== undefined;
+    if (changesConfig && (id === null || Array.isArray(id))) {
       throw new BadRequest('Agentic configuration cannot be changed with a multi-session patch');
     }
     const patchedAgenticTool =
@@ -1272,91 +1211,43 @@ export class SessionsService extends DrizzleService<Session, SessionUpdate, Sess
       throw new BadRequest(`${patchedAgenticTool} is disabled for this workspace`);
     }
     if (patchedAgenticTool) this.assertDeploymentToolConfigured(patchedAgenticTool);
-    // `agentic_tool` is immutable once a session has tasks. Multi-session and
-    // array patches that touch it are already rejected above, so the single-id
-    // path is the only one that can reach the actual mutation — enforce the
-    // guard there, matching the exact target the patch will modify.
-    if (data.agentic_tool !== undefined && id !== null && !Array.isArray(id)) {
-      await this.assertAgenticToolMutable(String(id), patchedAgenticTool!);
-    }
-    if (id && !Array.isArray(id) && !params?._applyingAgenticToolPreset) {
-      const current = await this.get(String(id), params);
-      const mutatesAtomicConfig =
-        data.model_config !== undefined ||
-        data.permission_config !== undefined ||
-        data.agentic_tool !== undefined ||
-        data.agentic_tool_preset_id === null;
-      if (
-        current.agentic_tool_preset_id &&
-        mutatesAtomicConfig &&
-        data.agentic_tool_preset_id === undefined
-      ) {
+    if (changesConfig && id !== null && !Array.isArray(id)) {
+      // One tenant-checked read. Configuration never needs message or relationship enrichment.
+      const current = await super.get(String(id), params);
+      const tool = requireActiveAgenticTool(current.agentic_tool);
+      if (patchedAgenticTool && patchedAgenticTool !== tool) {
+        throw new Conflict('不能更改已有对话的执行引擎。');
+      }
+      if (current.agentic_tool_preset_id && data.agentic_tool_preset_id === undefined) {
         throw new BadRequest(
           'Preset-backed session configuration can only be changed by selecting a preset'
         );
       }
-      if (data.agentic_tool_preset_id) {
-        const tool = requireActiveAgenticTool(data.agentic_tool ?? current.agentic_tool);
-        const materialized = await materializeAgenticToolConfiguration(this.db, {
-          tool,
-          source: { reference: data.agentic_tool_preset_id },
-          executionOwnerId: current.created_by as import('@disco/core/types').UserID,
-        });
-        data = {
-          ...data,
-          agentic_tool_preset_id: materialized.agentic_tool_preset_id,
-          permission_config: materialized.permission_config,
-          model_config: materialized.model_config,
-        };
-        replaceAgenticConfig = true;
-      } else if (mutatesAtomicConfig) {
-        const tool = requireActiveAgenticTool(data.agentic_tool ?? current.agentic_tool);
-        const materialized = await materializeAgenticToolConfiguration(this.db, {
-          tool,
-          source: sessionConfigurationSource({
+      const source = data.agentic_tool_preset_id
+        ? { reference: data.agentic_tool_preset_id }
+        : sessionConfigurationSource({
             model_config:
               data.model_config === undefined ? current.model_config : data.model_config,
             permission_config:
               data.permission_config === undefined
                 ? current.permission_config
                 : data.permission_config,
-          }),
-          executionOwnerId: current.created_by as import('@disco/core/types').UserID,
-        });
-        data = {
-          ...data,
-          agentic_tool_preset_id: null,
-          permission_config: materialized.permission_config,
-          model_config: materialized.model_config,
-        };
-        replaceAgenticConfig = true;
+          });
+      const materialized = await materializeAgenticToolConfiguration(this.db, {
+        tool,
+        source,
+        executionOwnerId: current.created_by as import('@disco/core/types').UserID,
+      });
+      const { model_config, permission_config, agentic_tool_preset_id } = materialized;
+      const modelPolicy = getAgenticToolModelConfiguration(tool);
+      if (modelPolicy?.isResolved && !isResolvedAgenticToolModelConfiguration(tool, model_config)) {
+        throw new BadRequest(modelPolicy.missingSelectionError ?? 'model_config is not resolved');
       }
-      // Validate only a newly selected/effective model. Existing persisted
-      // sessions remain patchable when the curated registry changes.
-      if (
-        data.model_config !== undefined ||
-        data.agentic_tool !== undefined ||
-        data.agentic_tool_preset_id !== undefined
-      ) {
-        const effectiveTool = requireActiveAgenticTool(data.agentic_tool ?? current.agentic_tool);
-        const effectiveModelConfig =
-          data.model_config === undefined ? current.model_config : data.model_config;
-        const modelPolicy = getAgenticToolModelConfiguration(effectiveTool);
-        if (
-          modelPolicy?.isResolved &&
-          !isResolvedAgenticToolModelConfiguration(effectiveTool, effectiveModelConfig)
-        ) {
-          throw new BadRequest(modelPolicy.missingSelectionError ?? 'model_config is not resolved');
-        }
-        await this.assertSupportedModelConfig(
-          effectiveTool,
-          effectiveModelConfig,
-          current.created_by
-        );
-      }
+      await this.assertSupportedModelConfig(tool, model_config, current.created_by);
+      data = { ...data, agentic_tool_preset_id, permission_config, model_config };
     }
     const result = (
-      replaceAgenticConfig && id && !Array.isArray(id)
+      changesConfig && id !== null && !Array.isArray(id)
         ? await this.sessionRepo.update(String(id), data, { replaceAgenticConfig: true })
         : await super.patch(id, data, params)
     ) as Session | Session[];

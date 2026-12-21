@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resolveOwnerHomeStore, validateFilesystemHomeOverride } from './sandbox-context';
 
@@ -23,7 +23,7 @@ describe('validateFilesystemHomeOverride', () => {
   });
 
   it('accepts a clean absolute home outside the data root', () => {
-    expect(validateFilesystemHomeOverride('/home/evan', DATA)).toBe('/home/evan');
+    expect(validateFilesystemHomeOverride('/home/evan', DATA)).toBe(resolve('/home/evan'));
   });
 
   describe('with real dirs on disk', () => {
@@ -40,7 +40,7 @@ describe('validateFilesystemHomeOverride', () => {
       // An override that is a symlink pointing INTO the data root. Lexically it
       // looks unrelated, but realpath resolves it to inside the data root → reject.
       const sneaky = join(root, 'looks-innocent');
-      symlinkSync(insideData, sneaky);
+      symlinkSync(insideData, sneaky, process.platform === 'win32' ? 'junction' : 'dir');
       expect(() => validateFilesystemHomeOverride(sneaky, realData)).toThrow(/data root/i);
     });
   });
@@ -55,7 +55,7 @@ describe('resolveOwnerHomeStore', () => {
         ownerUserId: 'u1',
         filesystemHome: '/home/anna',
       })
-    ).toBe('/home/anna');
+    ).toBe(resolve('/home/anna'));
   });
 
   it('falls back to the canonical tenant-scoped store when no override', () => {
@@ -65,7 +65,7 @@ describe('resolveOwnerHomeStore', () => {
         tenantId: 't1',
         ownerUserId: 'u1',
       })
-    ).toBe('/srv/disco/.disco/tenants/t1/homes/u1');
+    ).toBe(join('/srv/disco/.disco/tenants/t1/homes/u1'));
   });
 
   it('defaults tenant to "default"', () => {
@@ -75,7 +75,7 @@ describe('resolveOwnerHomeStore', () => {
         tenantId: undefined,
         ownerUserId: 'u1',
       })
-    ).toBe('/d/tenants/default/homes/u1');
+    ).toBe(join('/d/tenants/default/homes/u1'));
   });
 
   it('uses the configured tenant root when filesystem isolation is enabled', () => {
@@ -91,6 +91,6 @@ describe('resolveOwnerHomeStore', () => {
         tenantId: 'tenant-a',
         ownerUserId: 'u1',
       })
-    ).toBe('/mnt/tenants/tenant-a/homes/u1');
+    ).toBe(join('/mnt/tenants/tenant-a/homes/u1'));
   });
 });

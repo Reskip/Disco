@@ -61,7 +61,7 @@ export function StorageSettingsPanel({
         <div>
           <Typography.Title level={5}>知识库</Typography.Title>
           <Typography.Paragraph type="secondary">
-            管理独立保留的会话归档、资料与笔记，查看同步状态或删除知识库记录。
+            按领域浏览知识词条，查看自动整理进度。
           </Typography.Paragraph>
           <Button icon={<BookOutlined />} onClick={onOpenKnowledge}>
             打开知识库

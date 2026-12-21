@@ -1,4 +1,3 @@
-// biome-ignore-all lint/plugin/noHardcodedColorLiteral: pins AgentSelectionCard's selected-tile border color to verify the switch-tool highlight
 import type { Branch, Session } from '@disco-live/client';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { App as AntApp } from 'antd';
@@ -6,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppActionsProvider } from '../../contexts/AppActionsContext';
 import { ConnectionProvider } from '../../contexts/ConnectionContext';
 import { discoStore } from '../../store/discoStore';
-import type { AgenticToolOption } from '../../types';
 import SessionPanel from './SessionPanel';
 
 vi.mock('../AutocompleteTextarea', () => ({
@@ -26,43 +24,12 @@ vi.mock('../ForkSpawnModal/ForkSpawnModal', () => ({
   ForkSpawnModal: () => null,
 }));
 
-vi.mock('../MCPServer', () => ({
-  MCPServerPill: () => <span>MCP server</span>,
-}));
-
-vi.mock('../metadata', () => ({
-  CreatedByTag: () => <span>Created by test user</span>,
-}));
-
-vi.mock('../Pill', () => ({
-  ContextWindowPill: () => <span>Context window</span>,
-  TimerPill: () => <span>Timer</span>,
-  TokenCountPill: () => <span>Tokens</span>,
-}));
-
-vi.mock('../SessionIds', () => ({
-  SessionIdsButton: () => <span>Session IDs</span>,
-  SessionIdsList: () => <span>Session IDs List</span>,
-}));
-
 vi.mock('../ToolIcon', () => ({
   ToolIcon: () => <span>Tool icon</span>,
 }));
 
-vi.mock('./SessionAttachmentsDropdown', () => ({
-  SessionAttachmentsDropdown: () => null,
-}));
-
-vi.mock('./SessionMcpFooterControl', () => ({
-  SessionMcpFooterControl: () => null,
-}));
-
 vi.mock('./SessionPanelContent', () => ({
   SessionPanelContent: () => <div>Session content</div>,
-}));
-
-vi.mock('./SessionRunSettingsPopover', () => ({
-  SessionRunSettingsPopover: () => null,
 }));
 
 const connected = {
@@ -82,11 +49,6 @@ const branch = {
   archived: false,
 } as unknown as Branch;
 
-const availableAgents: AgenticToolOption[] = [
-  { id: 'claude-code', name: 'Claude Code', icon: '🤖', description: 'Anthropic' },
-  { id: 'codex', name: 'Codex', icon: '💻', description: 'OpenAI' },
-];
-
 beforeEach(() => {
   discoStore.getState().setAgenticToolSettings([]);
 });
@@ -99,7 +61,7 @@ function makeSession(overrides: Partial<Session> = {}): Session {
   return {
     session_id: 'session-1',
     branch_id: 'branch-1',
-    agentic_tool: 'claude-code',
+    agentic_tool: 'codex',
     status: 'idle',
     archived: false,
     tasks: [],
@@ -113,7 +75,6 @@ function renderPanel(
   session: Session,
   actions: {
     onUpdateSession?: ReturnType<typeof vi.fn>;
-    onChooseAgenticTool?: ReturnType<typeof vi.fn>;
   } = {}
 ) {
   render(
@@ -121,8 +82,6 @@ function renderPanel(
       <AppActionsProvider
         value={{
           onUpdateSession: actions.onUpdateSession,
-          onChooseAgenticTool: actions.onChooseAgenticTool,
-          availableAgents,
         }}
       >
         <AntApp>
@@ -164,13 +123,5 @@ describe('SessionPanel inline title edit', () => {
 
     expect(onUpdateSession).not.toHaveBeenCalled();
     expect(screen.getByText('Original title')).toBeInTheDocument();
-  });
-});
-
-describe('SessionPanel simplified actions', () => {
-  it('does not expose the removed switch-tool menu', () => {
-    renderPanel(makeSession({ tasks: [] }), { onChooseAgenticTool: vi.fn() });
-    expect(screen.queryByText('Switch tool…')).not.toBeInTheDocument();
-    expect(screen.queryByText('切换工具')).not.toBeInTheDocument();
   });
 });

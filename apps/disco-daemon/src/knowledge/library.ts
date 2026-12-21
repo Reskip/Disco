@@ -1,3 +1,6 @@
+import { overviewFromEntries, summarizeLibrary } from './library-catalog.js';
+import { queuedProgress } from './summary-queue.js';
+import { activityFor, compareTurns, rebaseEdition } from './conversation-delta.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, type Dirent, type ReadStream, type Stats } from 'node:fs';
 import {
@@ -19,6 +22,7 @@ import type {
   KnowledgeEntry,
   KnowledgeEntryDetail,
   KnowledgeGeneration,
+  KnowledgeInteractiveBlock,
   KnowledgeLibraryStatus,
   KnowledgeListOptions,
   KnowledgeListResult,
@@ -30,9 +34,11 @@ import type {
   KnowledgeSourceInput,
   KnowledgeSummaryProgress,
 } from '@disco/core/types';
+import { category, classified } from './categories.js';
+import { planArticles } from './editorial.js';
 import { knowledgeExportGuide } from './export-catalog.js';
+import { articleVersion, parseBatch, type StoredBatch } from './hourly-batch.js';
 import {
-  canSummarize,
   hasProcessingIssue,
   materialType,
   noteType,
@@ -41,6 +47,7 @@ import {
 } from './organization.js';
 import { knowledgeSearchEvidence } from './search.js';
 import type { HostAttachmentReference } from './sources.js';
+import { wikiQuery, wikiQuoteIndex, wikiSnippet } from './wiki-search.js';
 
 interface StoredEntry extends KnowledgeEntry {
   schemaVersion: 1;
@@ -59,9 +66,14 @@ interface Tombstone {
   sourceId: string;
   deletedAt: string;
 }
-interface OwnerState {
+type ArticleFailure = { signature: string; message: string; retryAt: string };
+type ArticleResume = { signature: string; step: 'revise' | 'review' };
+export interface OwnerState {
+  resumes: Record<string, ArticleResume>;
+  retries: Record<string, ArticleFailure>;
   entries: StoredEntry[];
   tombstones: Tombstone[];
+  deferred: Record<string, string>;
   lastReconciledAt?: string;
 }
 
@@ -80,6 +92,14 @@ export interface KnowledgeAttachmentInput {
 }
 
 export interface KnowledgeLibraryOptions {
+  previewQueue?: (
+    owner: KnowledgeOwner,
+    entries: KnowledgeEntry[],
+    articles: Array<{
+      action: 'write' | 'revise' | 'review';
+      title: string;
+    }>
+  ) => NonNullable<NonNullable<KnowledgeLibraryStatus['processing']>['summary']['queue']>;
   /** Trusted server-only resolver for an existing per-user executor filesystem boundary. */
   ownerRoot?: (owner: KnowledgeOwner) => string;
 }
@@ -93,13 +113,35 @@ export class KnowledgeConflictError extends Error {
 
 const idPattern = /^kb_[a-f0-9]{64}$/;
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+/** Editorial observations live beside the owner's assets. Keep them out of
+ * model input and detach them when the picture or the framing changes. */
+export function cropCaptionPath(
+  article: string,
+  block: Extract<KnowledgeInteractiveBlock, { kind: 'crop' }>
+) {
+  const asset = block.original?.attachmentId;
+  if (!idPattern.test(article) || !/^(?:photo-)?[a-f0-9]{64}$/u.test(asset ?? '')) return;
+  const version = digest(JSON.stringify([asset, block.origin, block.extent]));
+  return `assets/${article}/captions/${version}.md`;
+}
 const absent = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT';
 const exists = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'EEXIST';
 const nowAfter = (old?: string) =>
   new Date(Math.max(Date.now(), (Date.parse(old ?? '') || 0) + 1)).toISOString();
 const markdownText = (value: string) => value.replace(/^\uFEFF/, '');
 const markdownBytes = (value: string) => Buffer.from(`\uFEFF${markdownText(value)}`, 'utf8');
-const publicEntry = (entry: StoredEntry): KnowledgeEntry => {
+function editedActivity(entry: StoredEntry, markdown: string) {
+  const { archived, busy, removed } = entry.conversation ?? {};
+  const updated = activityFor(
+    { ...entry, markdown, activity: { archived, busy, removed } },
+    entry.conversation
+  );
+  if (updated && updated.fingerprint !== entry.conversation?.fingerprint)
+    updated.lastInteractionAt = new Date().toISOString();
+  return updated;
+}
+
+const internalEntry = (entry: StoredEntry): KnowledgeEntry => {
   const {
     schemaVersion: _schema,
     contentHash: _hash,
@@ -118,6 +160,8 @@ const publicEntry = (entry: StoredEntry): KnowledgeEntry => {
     indexMessage: result.indexMessage ?? _error,
   };
 };
+
+const publicEntry = (entry: StoredEntry) => classified(internalEntry(entry));
 
 /**
  * Operator-managed local storage, scoped to a trusted tenant AND user on every call.
@@ -152,7 +196,7 @@ export class KnowledgeLibrary {
     return join(this.root, 'tenants', digest(owner.tenantId), 'users', digest(owner.userId));
   }
 
-  private entryId(owner: KnowledgeOwner, source: string, sourceId: string): string {
+  entryId(owner: KnowledgeOwner, source: string, sourceId: string): string {
     return `kb_${digest(JSON.stringify([owner.tenantId, owner.userId, source, sourceId]))}`;
   }
 
@@ -454,10 +498,30 @@ export class KnowledgeLibrary {
         if (result.value && !deleted.has(result.value.id)) entries.push(result.value);
       }
     }
+    // Never persist this projection. A changed source or removed case revokes a
+    // generated draft before pagination, search, and indexing can see it.
+    const byId = new Map(entries.map((e) => [e.id, e]));
+    for (const entry of entries) {
+      if (!entry.edition) continue;
+      if (
+        entry.sourceReferences?.some((ref) => {
+          const source = byId.get(ref.id);
+          return !source || source.historical || source.contentHash !== ref.contentHash;
+        }) ||
+        entry.edition.caseIds?.some((id) => {
+          const c = byId.get(id);
+          return !c || c.historical || !c.edition?.paragraphs.length;
+        })
+      )
+        entry.needsReview = true;
+    }
     const reconciliation = await this.read(base, '.library/reconciled.json');
     return {
       entries,
       tombstones,
+      retries: await this.articleFailures(base),
+      resumes: await this.articleResumes(base),
+      deferred: await this.articleDeferrals(base),
       lastReconciledAt: reconciliation
         ? (JSON.parse(reconciliation.toString('utf8')) as { at: string }).at
         : undefined,
@@ -465,6 +529,7 @@ export class KnowledgeLibrary {
   }
 
   private async save(base: string, entry: StoredEntry): Promise<void> {
+    delete entry.needsReview;
     await this.atomicWrite(
       base,
       `.library/entries/${entry.id}.json`,
@@ -566,7 +631,16 @@ export class KnowledgeLibrary {
           await this.archiveRevision(base, entry, markdownText(original.toString('utf8')));
       }
       entry.contentHash = hash;
+      if (entry.kind === 'conversation') entry.conversation = editedActivity(entry, markdown);
       entry.humanEdited = true;
+      entry.emptyConversation = undefined;
+      if (entry.edition)
+        entry.edition = {
+          ...entry.edition,
+          wikiHtml: undefined,
+          wikiCitations: undefined,
+          paragraphs: [],
+        };
       entry.summaryDisposition = undefined;
       entry.summaryReason = undefined;
       entry.summaryProgress = undefined;
@@ -648,7 +722,9 @@ export class KnowledgeLibrary {
         if (
           !source ||
           !(await this.refreshEntry(base, source)) ||
-          source.contentHash !== expected.contentHash
+          source.contentHash !== expected.contentHash ||
+          (expected.updatedAt !== undefined && source.updatedAt !== expected.updatedAt) ||
+          (input.edition && source.historical)
         )
           return null;
       }
@@ -664,10 +740,39 @@ export class KnowledgeLibrary {
         if (!current) return null;
         // A human-owned note is one coherent artifact: protect its readable text,
         // provenance, metadata and raw generation record together.
-        if (entry.kind === 'note' && entry.humanEdited && input.automated) return current;
+        if (
+          entry.kind === 'note' &&
+          input.automated &&
+          (entry.humanEdited || (entry.edition && entry.organization?.state === 'reviewed'))
+        )
+          return current;
       }
       const markdown = markdownText(input.markdown);
+      const emptyConversation =
+        (!entry?.humanEdited &&
+          input.kind === 'conversation' &&
+          input.source === 'disco' &&
+          input.rawContent?.trim() === '') ||
+        undefined;
       const contentHash = digest(markdown);
+      const priorActivity =
+        entry?.conversation ??
+        (current
+          ? activityFor({
+              ...input,
+              markdown: current.markdown,
+              sourceUpdatedAt: current.entry.sourceUpdatedAt,
+            })
+          : undefined);
+      const conversation = activityFor(
+        { ...input, markdown: entry?.humanEdited && current ? current.markdown : markdown },
+        priorActivity
+      );
+      const keepReceipt =
+        !!conversation &&
+        priorActivity?.fingerprint === conversation.fingerprint &&
+        current &&
+        current.contentHash === current.entry.summaryContentHash;
       const rawHash = input.rawContent === undefined ? entry?.rawHash : digest(input.rawContent);
       const derivedFrom =
         entry?.humanEdited && entry.derivedFrom
@@ -693,10 +798,15 @@ export class KnowledgeLibrary {
       if (
         entry &&
         entry.sourceHash === contentHash &&
+        entry.emptyConversation === emptyConversation &&
+        JSON.stringify(entry.conversation) === JSON.stringify(conversation) &&
         entry.rawHash === rawHash &&
         (entry.humanEdited || entry.title === input.title) &&
         entry.sourceUpdatedAt === input.sourceUpdatedAt &&
         entry.sourceUrl === input.sourceUrl &&
+        (input.parentSourceId === undefined || entry.parentSourceId === input.parentSourceId) &&
+        (!input.edition ||
+          (!entry.historical && JSON.stringify(entry.edition) === JSON.stringify(input.edition))) &&
         JSON.stringify(entry.derivedFrom) === JSON.stringify(derivedFrom) &&
         JSON.stringify(entry.sourceReferences) === JSON.stringify(sourceReferences) &&
         JSON.stringify(entry.sourceVersion) === JSON.stringify(sourceVersion) &&
@@ -729,6 +839,8 @@ export class KnowledgeLibrary {
         kind: input.kind,
         source: input.source,
         sourceId: input.sourceId,
+        parentSourceId: input.parentSourceId ?? entry?.parentSourceId,
+        edition: input.edition ?? entry?.edition,
         createdAt: entry?.createdAt ?? now,
         updatedAt: now,
         relativePath,
@@ -737,13 +849,16 @@ export class KnowledgeLibrary {
         contentHash: digest(body),
         sourceHash: contentHash,
         rawHash,
-        indexStatus: entry?.contentHash === digest(body) ? entry.indexStatus : 'pending',
+        indexStatus:
+          !input.edition && entry?.contentHash === digest(body) ? entry.indexStatus : 'pending',
         sourceUpdatedAt: input.sourceUpdatedAt,
         sourceUrl: input.sourceUrl,
         attachments: attachments.length ? attachments : undefined,
         derivedFrom,
         sourceReferences,
-        summaryContentHash: entry?.summaryContentHash,
+        conversation,
+        summaryContentHash: keepReceipt ? digest(body) : entry?.summaryContentHash,
+        emptyConversation: humanEdited ? undefined : emptyConversation,
         summaryMode: input.summaryMode ?? entry?.summaryMode,
         summaryFormatVersion: input.summaryFormatVersion ?? entry?.summaryFormatVersion,
         sourceVersion,
@@ -766,9 +881,12 @@ export class KnowledgeLibrary {
         summaryAttemptedAt:
           entry?.contentHash === digest(body) ? entry?.summaryAttemptedAt : undefined,
         summaryDisposition:
-          entry?.contentHash === digest(body) ? entry?.summaryDisposition : undefined,
-        summaryReason: entry?.contentHash === digest(body) ? entry?.summaryReason : undefined,
-        historical: entry?.historical,
+          keepReceipt || entry?.contentHash === digest(body)
+            ? entry?.summaryDisposition
+            : undefined,
+        summaryReason:
+          keepReceipt || entry?.contentHash === digest(body) ? entry?.summaryReason : undefined,
+        historical: input.edition ? undefined : entry?.historical,
       };
       if (input.rawContent !== undefined)
         await this.atomicWrite(base, `sources/${id}.jsonl`, input.rawContent);
@@ -778,57 +896,233 @@ export class KnowledgeLibrary {
         await this.archiveRevision(base, entry, current.markdown);
       if (humanEdited && preserved !== null) await this.save(base, entry);
       else await this.writeMarkdown(base, entry, body, current?.contentHash ?? null);
+      if (
+        input.kind === 'conversation' &&
+        current?.markdown &&
+        !humanEdited &&
+        !current.entry.historical &&
+        !current.entry.humanEdited &&
+        current.markdown !== body
+      ) {
+        const { translate } = compareTurns(current.markdown, body);
+        const append =
+          body.startsWith(current.markdown) &&
+          /^\s*## (user|assistant) · /u.test(body.slice(current.markdown.length));
+        const { entries } = await this.state(base);
+        for (const note of entries) {
+          if (
+            !note.edition ||
+            note.historical ||
+            note.humanEdited ||
+            note.organization?.state === 'reviewed'
+          )
+            continue;
+          const source = note.sourceReferences?.find((ref) => ref.id === id);
+          if (!source || source.contentHash !== current.contentHash) continue;
+          const edition = rebaseEdition(note.edition, id, (ref) =>
+            append && ref.start >= 0 && ref.end > ref.start && ref.end <= current.markdown.length
+              ? ref
+              : translate(ref)
+          );
+          if (!edition) continue;
+          note.edition = edition;
+          source.title = entry.title;
+          source.contentHash = entry.contentHash;
+          await this.save(base, note);
+        }
+      }
       return { entry: publicEntry(entry), markdown: body, contentHash: entry.contentHash };
     });
   }
 
-  async get(owner: KnowledgeOwner, id: string): Promise<KnowledgeEntryDetail | null> {
+  async get(
+    owner: KnowledgeOwner,
+    id: string,
+    forReader = false
+  ): Promise<KnowledgeEntryDetail | null> {
+    return this.exclusive(owner, (base) => this.readDetail(base, id, forReader));
+  }
+
+  /** Only the verified, unedited conversation projection and its own session header.
+   * Do not scan the potentially multi-GB tool transcript on a reading request. */
+  async figureSource(owner: KnowledgeOwner, id: string, version: string) {
     return this.exclusive(owner, async (base) => {
-      if ((await this.deletedEntries(base)).some((item) => item.id === id)) return null;
-      const entry = await this.metadata(base, id);
-      const detail = entry ? await this.refreshEntry(base, entry) : null;
-      if (!detail) return null;
-      const references = new Map(
-        (detail.entry.sourceReferences ?? []).map((item) => [item.id, item])
-      );
-      const derived = detail.entry.derivedFrom;
-      const ids = new Set([
-        ...references.keys(),
-        ...(organization(detail.entry).sourceEntryIds ?? []),
-        ...(derived ? [derived.entryId] : []),
-      ]);
-      detail.sources = [];
-      const deleted = new Set((await this.deletedEntries(base)).map((item) => item.id));
-      for (const sourceId of ids) {
-        const reference = references.get(sourceId);
-        let source = deleted.has(sourceId) ? null : await this.metadata(base, sourceId);
-        if (source) {
-          // Only changed sources need their full Markdown read and hashed. This
-          // also notices direct file edits before the next background reconcile.
-          const info = await this.markdownStat(base, source);
-          if (!info) source = null;
-          else if (!this.sameStamp(source, info) && !(await this.refreshEntry(base, source)))
-            source = null;
-        }
-        const baseline =
-          reference?.contentHash ??
-          (derived?.entryId === sourceId ? derived.contentHash : undefined);
-        detail.sources.push({
-          id: sourceId,
-          title: source?.title ?? reference?.title ?? '原始资料已删除',
-          kind: source?.kind,
-          available: Boolean(source),
-          revisionStatus: !source
-            ? 'deleted'
-            : !baseline
-              ? 'unknown'
-              : baseline === source.contentHash
-                ? 'current'
-                : 'changed',
-        });
+      if ((await this.deletedEntries(base)).some((item) => item.id === id)) return;
+      const e = await this.metadata(base, id);
+      if (
+        !e ||
+        e.source !== 'codex' ||
+        e.kind !== 'conversation' ||
+        e.humanEdited ||
+        e.historical ||
+        e.contentHash !== version ||
+        e.sourceHash !== version ||
+        e.sourceVersion?.kind !== 'codex-sqlite' ||
+        e.rawHash !== e.sourceVersion.sha256 ||
+        this.entryId(owner, e.source, e.sourceId) !== id
+      )
+        return;
+      const bytes = await this.read(base, e.relativePath);
+      if (!bytes) return;
+      const markdown = markdownText(bytes.toString('utf8'));
+      if (digest(markdown) !== version) return;
+      const target = this.safePath(base, `sources/${id}.jsonl`);
+      await this.assertSafe(target);
+      const file = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        const stat = await file.stat();
+        if (!stat.isFile() || stat.size !== e.sourceVersion.byteLength) return;
+        const header = Buffer.alloc(64 * 1024);
+        const { bytesRead } = await file.read(header, 0, header.length, 0);
+        const end = header.subarray(0, bytesRead).indexOf(10);
+        if (end < 0) return;
+        const meta = JSON.parse(header.toString('utf8', 0, end));
+        if (
+          meta?.type !== 'session_meta' ||
+          meta.payload?.historySource !== 'codex-sqlite' ||
+          meta.payload.id !== e.sourceId ||
+          typeof meta.payload.cwd !== 'string'
+        )
+          return;
+        return { markdown, cwd: meta.payload.cwd as string, rawHash: e.rawHash };
+      } finally {
+        await file.close();
       }
-      return detail;
     });
+  }
+
+  private async applyCropCaptions(base: string, entry: KnowledgeEntry) {
+    if (entry.edition?.kind !== 'article') return;
+    for (const row of entry.edition.paragraphs) {
+      const block = row.interactive;
+      if (block?.kind !== 'crop' || block.version !== 1) continue;
+      const file = cropCaptionPath(entry.id, block);
+      if (!file) continue;
+      const bytes = await this.read(base, file).catch(() => null);
+      const note = bytes && markdownText(bytes.toString('utf8')).trim();
+      if (!note || /[\p{Cc}<>]|[a-z]:[\\/]|:\/\//iu.test(note)) continue;
+      // Text only. Never treat a reviewer's caption as Markdown or commands.
+      row.interactive = { ...block, caption: [note, block.caption].filter(Boolean).join(' ') };
+    }
+  }
+
+  private async readDetail(
+    base: string,
+    id: string,
+    forReader = false
+  ): Promise<KnowledgeEntryDetail | null> {
+    if ((await this.deletedEntries(base)).some((item) => item.id === id)) return null;
+    const entry = await this.metadata(base, id);
+    const detail = entry ? await this.refreshEntry(base, entry) : null;
+    if (!detail) return null;
+    const references = new Map(
+      (detail.entry.sourceReferences ?? []).map((item) => [item.id, item])
+    );
+    const derived = detail.entry.derivedFrom;
+    const ids = new Set([
+      ...references.keys(),
+      ...(organization(detail.entry).sourceEntryIds ?? []),
+      ...(derived ? [derived.entryId] : []),
+    ]);
+    // Reader-only metadata must never alter the stored dependency graph or re-enter drafting.
+    const edition =
+      forReader && detail.entry.edition ? structuredClone(detail.entry.edition) : undefined;
+    if (edition) {
+      detail.entry.edition = edition;
+      await this.applyCropCaptions(base, detail.entry);
+    }
+    detail.sources = [];
+    const deleted = new Set((await this.deletedEntries(base)).map((item) => item.id));
+    for (const sourceId of ids) {
+      const reference = references.get(sourceId);
+      let source = deleted.has(sourceId) ? null : await this.metadata(base, sourceId);
+      if (entry?.edition && source?.historical) source = null;
+      if (source) {
+        // Only changed sources need their full Markdown read and hashed. This
+        // also notices direct file edits before the next background reconcile.
+        const info = await this.markdownStat(base, source);
+        if (!info) source = null;
+        else if (!this.sameStamp(source, info) && !(await this.refreshEntry(base, source)))
+          source = null;
+      }
+      const baseline =
+        reference?.contentHash ?? (derived?.entryId === sourceId ? derived.contentHash : undefined);
+      if (edition && source && baseline === source.contentHash) {
+        const refs = edition.paragraphs.flatMap((p) =>
+          p.citations.filter((r) => r.id === sourceId)
+        );
+        if (refs.length) {
+          const bytes = await this.read(base, source.relativePath);
+          const original = bytes && markdownText(bytes.toString('utf8'));
+          if (original && digest(original) === baseline) {
+            const headers = [
+              ...original.matchAll(/^## (user|assistant) · \d{4}-\d\d-\d\dT[^\n]*$/gmu),
+            ];
+            let message = -1;
+            refs.sort((a, b) => a.start - b.start);
+            for (const ref of refs) {
+              while (message + 1 < headers.length && headers[message + 1].index <= ref.start)
+                message++;
+              if (message >= 0 && ref.end <= (headers[message + 1]?.index ?? original.length))
+                ref.speaker = headers[message][1] === 'user' ? 'user' : 'assistant';
+              if (ref.start < 0 || ref.end <= ref.start || ref.end > original.length) continue;
+              const quote = original.slice(ref.start, ref.end).trim().replace(/\s+/gu, ' ');
+              if (quote) ref.textHash = digest(quote);
+            }
+          }
+        }
+      }
+      detail.sources.push({
+        id: sourceId,
+        title: source?.title ?? reference?.title ?? '原始资料已删除',
+        kind: source?.kind,
+        available: Boolean(source),
+        revisionStatus: !source
+          ? 'deleted'
+          : !baseline
+            ? 'unknown'
+            : baseline === source.contentHash
+              ? 'current'
+              : 'changed',
+      });
+    }
+    if (entry?.edition) {
+      if (edition?.wikiCitations) {
+        const refs = new Map(
+          edition.paragraphs.flatMap((p) =>
+            p.citations.map((c) => [[c.id, c.start, c.end].join('/'), c] as const)
+          )
+        );
+        for (const [key, c] of Object.entries(edition.wikiCitations)) {
+          const verified = refs.get([c.id, c.start, c.end].join('/'));
+          if (!verified?.textHash) return null;
+          edition.wikiCitations[key] = verified;
+        }
+      }
+      let obsolete = detail.sources.some((s) => s.revisionStatus !== 'current');
+      const studies: string[] = [];
+      for (const caseId of entry.edition.caseIds ?? []) {
+        const c = deleted.has(caseId) ? null : await this.metadata(base, caseId);
+        if (
+          !c ||
+          c.historical ||
+          !(await this.refreshEntry(base, c)) ||
+          !c.edition?.paragraphs.length
+        )
+          obsolete = true;
+        else if (
+          !c.needsReview &&
+          (c.humanEdited || c.organization?.state === 'reviewed' || c.edition.caseStudy)
+        )
+          studies.push(caseId);
+      }
+      if (edition?.caseIds) edition.caseIds = studies;
+      if (obsolete) {
+        if (!entry.humanEdited) return null;
+        detail.entry.needsReview = true;
+      }
+    }
+    return detail;
   }
 
   async edit(
@@ -851,9 +1145,19 @@ export class KnowledgeLibrary {
       const body = markdownText(markdown);
       await this.archiveRevision(base, entry, current.markdown);
       entry.contentHash = digest(body);
+      if (entry.kind === 'conversation' && body !== current.markdown)
+        entry.conversation = editedActivity(entry, body);
       entry.updatedAt = nowAfter(entry.updatedAt);
       entry.sizeBytes = Buffer.byteLength(body);
       entry.humanEdited = true;
+      entry.emptyConversation = undefined;
+      if (entry.edition && body !== current.markdown)
+        entry.edition = {
+          ...entry.edition,
+          wikiHtml: undefined,
+          wikiCitations: undefined,
+          paragraphs: [],
+        };
       entry.summaryDisposition = undefined;
       entry.summaryReason = undefined;
       entry.summaryProgress = undefined;
@@ -880,10 +1184,24 @@ export class KnowledgeLibrary {
     });
   }
 
-  async remove(owner: KnowledgeOwner, id: string): Promise<boolean> {
+  async remove(
+    owner: KnowledgeOwner,
+    id: string,
+    options?: { derivedOnly: boolean }
+  ): Promise<boolean> {
     return this.exclusive(owner, async (base) => {
       const entry = await this.metadata(base, id);
       if (!entry) return false;
+      if (options?.derivedOnly) {
+        // A Markdown editor can take ownership after the background scan.
+        if (
+          !entry.derivedFrom ||
+          !(await this.refreshEntry(base, entry)) ||
+          entry.humanEdited ||
+          organization(entry).state === 'reviewed'
+        )
+          return false;
+      }
       await this.tombstone(base, entry);
       return true;
     });
@@ -898,24 +1216,121 @@ export class KnowledgeLibrary {
     );
   }
 
+  /** Multiple terms share one owner-scoped read. Each list is already scored in full. */
+  async findEntries(
+    owner: KnowledgeOwner,
+    queries: readonly (string | undefined)[],
+    title: string | undefined,
+    limit: number
+  ) {
+    return this.exclusive(owner, async (base) => {
+      const state = await this.state(base);
+      const found = new Map<string, KnowledgeEntry>();
+      for (const query of new Set(queries)) {
+        const { entries } = await this.listFromState(base, state, {
+          query,
+          limit: state.entries.length,
+        });
+        for (const entry of entries) {
+          if (entry.historical || entry.needsReview) continue;
+          if (title && query !== title && !entry.title.toLowerCase().includes(title.toLowerCase()))
+            continue;
+          found.set(entry.id, entry);
+          if (found.size >= limit) return [...found.values()];
+        }
+      }
+      return [...found.values()];
+    });
+  }
+
   private async listFromState(
     base: string,
     state: OwnerState,
     options: KnowledgeListOptions
   ): Promise<KnowledgeListResult> {
     const query = options.query?.trim();
+    const wikiMatch = query && options.edition === 'wiki' ? wikiQuery(query) : undefined;
     const relevance = new Map<string, number>();
     const results: KnowledgeEntry[] = [];
+    // Search a large archive one original at a time. Keep only matching snippets,
+    // never the full set of conversation bodies, for the lifetime of this request.
+    const ranges = new Map<string, Map<string, { start: number; end: number }>>();
+    const snippets = new Map<string, Map<string, { text: string; offset: number }>>();
+    const byId = new Map(state.entries.map((e) => [e.id, e]));
+    const inBranch = (e: KnowledgeEntry) => {
+      if (!options.domain && !options.section) return true;
+      if (!e.edition) return false;
+      const path = category(e.edition);
+      return (
+        (!options.domain || path.domain === options.domain) &&
+        (!options.section || path.section === options.section)
+      );
+    };
+    const inEdition = (e: KnowledgeEntry) =>
+      e.edition &&
+      !e.needsReview &&
+      e.edition.kind === (options.edition === 'wiki' ? 'article' : options.edition);
+    if (options.edition && query) {
+      for (const item of state.entries) {
+        if (!item.edition || !inEdition(item) || item.historical || !inBranch(item)) continue;
+        for (const row of item.edition.paragraphs) {
+          for (const ref of row.citations) {
+            const group = ranges.get(ref.id) ?? new Map();
+            group.set(`${ref.start}:${ref.end}`, ref);
+            ranges.set(ref.id, group);
+          }
+        }
+      }
+    }
+    const findQuotation = async (entry: StoredEntry, needle: string) => {
+      if (!entry.edition || entry.needsReview) return;
+      for (const row of entry.edition.paragraphs) {
+        for (const ref of row.citations) {
+          const source = byId.get(ref.id);
+          const version = entry.sourceReferences?.find((r) => r.id === ref.id)?.contentHash;
+          if (!source || source.historical || !version) continue;
+          if (!snippets.has(ref.id)) {
+            const hits = new Map<string, { text: string; offset: number }>();
+            snippets.set(ref.id, hits);
+            const original = await this.refreshEntry(base, source);
+            if (original?.contentHash !== version) continue;
+            for (const [key, range] of ranges.get(ref.id) ?? []) {
+              const quote = original.markdown.slice(range.start, range.end);
+              const pos = wikiMatch
+                ? wikiQuoteIndex(quote, needle)
+                : quote.toLowerCase().indexOf(needle.toLowerCase());
+              if (pos >= 0) {
+                let start = Math.max(0, pos - 60);
+                if (start > 0 && /[\uDC00-\uDFFF]/.test(quote[start] ?? '')) start--;
+                hits.set(key, { text: quote.slice(start, pos + 220), offset: range.start + start });
+              }
+            }
+          }
+          const snippet = snippets.get(ref.id)?.get(`${ref.start}:${ref.end}`);
+          if (snippet && source.contentHash === version)
+            return {
+              offset: row.start,
+              snippet: snippet.text,
+              excerpt: { id: ref.id, start: ref.start, offset: snippet.offset },
+            };
+        }
+      }
+    };
     for (const entry of state.entries) {
       if (entry.historical && !options.includeHistory) continue;
+      if (entry.needsReview && !entry.humanEdited) continue;
+      if (options.edition && !inEdition(entry)) continue;
+      if (!inBranch(entry)) continue;
       if (
         (options.kind && entry.kind !== options.kind) ||
-        (options.noteType && noteType(entry) !== options.noteType) ||
+        (options.noteType === 'personal'
+          ? entry.kind !== 'note' || (entry.edition && !entry.needsReview)
+          : options.noteType && noteType(entry) !== options.noteType) ||
         (options.processing && !hasProcessingIssue(entry, options.processing)) ||
         (options.source && entry.source !== options.source) ||
         (options.materialType && materialType(entry) !== options.materialType) ||
         (options.level && organization(entry).level !== options.level) ||
-        (options.topic && organization(entry).topic !== options.topic) ||
+        (options.topic && organization(classified(entry)).topic !== options.topic) ||
         (options.reviewState && organization(entry).state !== options.reviewState)
       )
         continue;
@@ -925,20 +1340,83 @@ export class KnowledgeLibrary {
         const detail = await this.refreshEntry(base, entry);
         if (!detail) continue;
         result = detail.entry;
-        const evidence = knowledgeSearchEvidence(detail, query, 220);
-        if (!evidence.technical || (!evidence.matched && !evidence.fieldMatches)) continue;
-        relevance.set(entry.id, evidence.score);
-        if (evidence.position === undefined) {
-          result.snippet = `资料信息匹配：${evidence.metadata.replace(/\n/g, ' · ')}`.slice(0, 280);
+        if (wikiMatch && result.edition?.paragraphs.some((p) => p.interactive?.kind === 'crop')) {
+          result = { ...result, edition: structuredClone(result.edition) };
+          await this.applyCropCaptions(base, result);
+        }
+        const wikiHit = wikiMatch?.(result, detail.markdown);
+        const evidence = wikiMatch ? undefined : knowledgeSearchEvidence(detail, query, 220);
+        const hit =
+          !wikiHit &&
+          options.edition &&
+          !evidence?.phrase &&
+          !evidence?.metadataPhrase &&
+          (await findQuotation(entry, query));
+        if (
+          entry.edition &&
+          entry.sourceReferences?.some((ref) => byId.get(ref.id)?.contentHash !== ref.contentHash)
+        ) {
+          if (options.edition || !entry.humanEdited) continue;
+          result.needsReview = true;
+        }
+        if (wikiHit) {
+          relevance.set(entry.id, wikiHit.score);
+          result.snippet = wikiHit.snippet;
+          result.searchMatch = {
+            offset: wikiHit.offset,
+            paragraph: wikiHit.paragraph,
+            contentHash: detail.contentHash,
+          };
+        } else if (hit) {
+          relevance.set(entry.id, 15);
+          result.snippet = '原文摘录 · ' + wikiSnippet(hit.snippet);
+          result.searchMatch = {
+            offset: hit.offset,
+            contentHash: detail.contentHash,
+            citation: true,
+            excerpt: hit.excerpt,
+          };
         } else {
-          let offset = Math.max(0, evidence.position - 60);
-          if (offset > 0 && /[\uDC00-\uDFFF]/.test(detail.markdown[offset] ?? '')) offset--;
-          let end = Math.min(detail.markdown.length, offset + 280);
-          if (end < detail.markdown.length && /[\uDC00-\uDFFF]/.test(detail.markdown[end])) end++;
-          result.snippet = detail.markdown.slice(offset, end);
-          result.searchMatch = { offset, contentHash: detail.contentHash };
+          if (!evidence) continue;
+          const nameMatch =
+            options.edition &&
+            entry.edition &&
+            [
+              entry.title,
+              entry.edition.concept,
+              ...entry.edition.aliases,
+              ...(entry.edition.path ?? []),
+              category(entry.edition).domain,
+              category(entry.edition).section,
+            ].some((name) => name.toLowerCase().includes(query.toLowerCase()));
+          if (!nameMatch && (!evidence.technical || (!evidence.matched && !evidence.fieldMatches)))
+            continue;
+          relevance.set(entry.id, evidence.score + (nameMatch ? 25 : 0));
+          if (evidence.position === undefined) {
+            result.snippet = `资料信息匹配：${evidence.metadata.replace(/\n/g, ' · ')}`.slice(
+              0,
+              280
+            );
+          } else {
+            let offset = Math.max(0, evidence.position - 60);
+            if (offset > 0 && /[\uDC00-\uDFFF]/.test(detail.markdown[offset] ?? '')) offset--;
+            let end = Math.min(detail.markdown.length, offset + 280);
+            if (end < detail.markdown.length && /[\uDC00-\uDFFF]/.test(detail.markdown[end])) end++;
+            result.snippet = detail.markdown.slice(offset, end);
+            result.searchMatch = {
+              offset: entry.edition ? evidence.position : offset,
+              contentHash: detail.contentHash,
+            };
+          }
         }
       }
+      if (result.edition)
+        result.edition = {
+          ...result.edition,
+          wikiHtml: undefined,
+          wikiCitations: undefined,
+          paragraphs: [],
+        };
       results.push(result);
     }
     results.sort(
@@ -953,7 +1431,13 @@ export class KnowledgeLibrary {
     );
     const offset = Number.isFinite(options.offset) ? Math.max(0, Math.floor(options.offset!)) : 0;
     const limit = Number.isFinite(options.limit) ? Math.max(1, Math.floor(options.limit!)) : 50;
-    return { entries: results.slice(offset, offset + limit), total: results.length };
+    // Original quotations provide a fallback when no article directly covers
+    // the query. A passing mention must not crowd out an actual explanation.
+    const matches =
+      wikiMatch && results.some((r) => !r.searchMatch?.citation)
+        ? results.filter((r) => !r.searchMatch?.citation)
+        : results;
+    return { entries: matches.slice(offset, offset + limit), total: matches.length };
   }
 
   /** One consistent directory read for the browser's list, facets and progress. */
@@ -962,111 +1446,159 @@ export class KnowledgeLibrary {
       const state = await this.state(base);
       return {
         ...(await this.listFromState(base, state, options)),
-        status: this.summarize(state),
-        overview: this.overviewFromEntries(state.entries),
+        status: summarizeLibrary(state, owner, this.options.previewQueue),
+        overview: overviewFromEntries(
+          state.entries,
+          options.edition === 'wiki',
+          options.noteType === 'personal'
+        ),
       };
     });
   }
 
-  private summarize(state: OwnerState): KnowledgeLibraryStatus {
-    state = { ...state, entries: state.entries.filter((entry) => !entry.historical) };
-    return {
-      total: state.entries.length,
-      conversations: state.entries.filter((entry) => entry.kind === 'conversation').length,
-      documents: state.entries.filter((entry) => entry.kind === 'document').length,
-      notes: state.entries.filter((entry) => entry.kind === 'note').length,
-      humanEdited: state.entries.filter((entry) => entry.humanEdited).length,
-      pendingIndex: state.entries.filter((entry) => entry.indexStatus !== 'indexed').length,
-      processing: {
-        index: {
-          pending: state.entries.filter((entry) => entry.indexStatus === 'pending').length,
-          indexed: state.entries.filter((entry) => entry.indexStatus === 'indexed').length,
-          failed: state.entries.filter((entry) => entry.indexStatus === 'error').length,
-          unsupported: state.entries.filter((entry) => entry.parseStatus === 'unsupported').length,
-        },
-        summary: {
-          archivedOnly: state.entries.filter(
-            (entry) =>
-              entry.summaryDisposition === 'archive_only' &&
-              entry.summaryContentHash === entry.contentHash
-          ).length,
-          pending: state.entries.filter(
-            (entry) =>
-              (canSummarize(entry) &&
-                entry.summaryContentHash !== entry.contentHash &&
-                !entry.summaryMessage) ||
-              (entry.generation && ['queued', 'running'].includes(entry.generation.state))
-          ).length,
-          completed: state.entries.filter(
-            (entry) =>
-              (canSummarize(entry) && entry.summaryContentHash === entry.contentHash) ||
-              (!entry.derivedFrom && entry.generation?.state === 'complete')
-          ).length,
-          failed: state.entries.filter((entry) => hasProcessingIssue(entry, 'summary_error'))
-            .length,
-        },
-      },
-      deleted: state.tombstones.length,
-      totalBytes: state.entries.reduce(
-        (total, entry) =>
-          total +
-          entry.sizeBytes +
-          (entry.attachments ?? []).reduce(
-            (sum, attachment) => sum + (attachment.sizeBytes ?? 0),
-            0
-          ),
-        0
-      ),
-      lastReconciledAt: state.lastReconciledAt,
-    };
-  }
-
   async status(owner: KnowledgeOwner): Promise<KnowledgeLibraryStatus> {
-    return this.exclusive(owner, async (base) => this.summarize(await this.state(base)));
+    return this.exclusive(owner, async (base) =>
+      summarizeLibrary(await this.state(base), owner, this.options.previewQueue)
+    );
   }
 
   /** Server-internal metadata snapshot, avoiding repeated paginated full scans during ingestion. */
   async snapshot(owner: KnowledgeOwner): Promise<KnowledgeEntry[]> {
-    return this.exclusive(owner, async (base) => (await this.state(base)).entries.map(publicEntry));
+    return (await this.inventory(owner)).entries;
+  }
+
+  async inventory(owner: KnowledgeOwner) {
+    return this.exclusive(owner, async (base) => {
+      const state = await this.state(base);
+      const entries = state.entries.map((item) => {
+        const entry = internalEntry(item);
+        if (entry.edition?.wikiHtml)
+          entry.edition = { ...entry.edition, wikiHtml: undefined, wikiCitations: undefined };
+        return entry;
+      });
+      return { entries, deleted: new Set(state.tombstones.map((t) => t.id)) };
+    });
+  }
+
+  /** Never expose the worker's input hashes or its durable queue in a catalog response. */
+  async summarySnapshot(owner: KnowledgeOwner) {
+    return this.exclusive(owner, async (base) => {
+      const state = await this.state(base);
+      const entries = state.entries.map((item) => {
+        const entry = internalEntry(item);
+        if (entry.edition)
+          entry.edition = { ...entry.edition, wikiHtml: undefined, wikiCitations: undefined };
+        return {
+          ...entry,
+          contentHash: item.edition?.kind === 'article' ? articleVersion(item) : item.contentHash,
+        };
+      });
+      const deleted = new Set(
+        state.tombstones.filter((t) => t.source === 'manual').map((t) => t.sourceId)
+      );
+      const plans = planArticles(entries, deleted, state.deferred);
+      for (const plan of plans) {
+        const failure = state.retries[plan.sourceId];
+        if (failure?.signature === plan.signature) plan.retryKey = failure.retryAt;
+      }
+      return { entries, plans };
+    });
+  }
+
+  async loadBatch(owner: KnowledgeOwner) {
+    return this.exclusive(owner, async (base) => {
+      const data = await this.read(base, '.library/summary-batch.json');
+      return data ? parseBatch(data.toString('utf8')) : undefined;
+    });
+  }
+
+  async saveBatch(owner: KnowledgeOwner, batch: StoredBatch) {
+    return this.exclusive(owner, (base) =>
+      this.atomicWrite(base, '.library/summary-batch.json', JSON.stringify(batch))
+    );
   }
 
   async overview(owner: KnowledgeOwner): Promise<KnowledgeOverview> {
-    return this.overviewFromEntries(await this.snapshot(owner));
+    return overviewFromEntries(await this.snapshot(owner));
   }
 
-  private overviewFromEntries(entries: KnowledgeEntry[]): KnowledgeOverview {
-    const result: KnowledgeOverview = {
-      topics: [],
-      counts: { source: 0, summary: 0, knowledge: 0 },
-      materials: { conversation: 0, document: 0, image: 0, file: 0, note: 0 },
-      issues: {
-        sources: { indexErrors: 0, parseErrors: 0, metadataOnly: 0, summaryErrors: 0 },
-        notes: { indexErrors: 0, summaryErrors: 0 },
-      },
-    };
-    const topics = new Map<string, number>();
-    const noteTopics = new Map<string, number>();
-    for (const entry of entries) {
-      if (entry.historical) continue;
-      const group = organization(entry);
-      result.counts[group.level]++;
-      result.materials[materialType(entry)]++;
-      const issues = entry.kind === 'note' ? result.issues!.notes : result.issues!.sources;
-      if (hasProcessingIssue(entry, 'index_error')) issues.indexErrors++;
-      if (hasProcessingIssue(entry, 'summary_error')) issues.summaryErrors++;
-      if (hasProcessingIssue(entry, 'parse_error')) result.issues!.sources.parseErrors++;
-      if (hasProcessingIssue(entry, 'metadata_only')) result.issues!.sources.metadataOnly++;
-      topics.set(group.topic, (topics.get(group.topic) ?? 0) + 1);
-      if (entry.kind === 'note')
-        noteTopics.set(group.topic, (noteTopics.get(group.topic) ?? 0) + 1);
-    }
-    result.topics = [...topics]
-      .map(([topic, count]) => ({ topic, count }))
-      .sort((a, b) => b.count - a.count || a.topic.localeCompare(b.topic));
-    result.noteTopics = [...noteTopics]
-      .map(([topic, count]) => ({ topic, count }))
-      .sort((a, b) => b.count - a.count || a.topic.localeCompare(b.topic));
-    return result;
+  private async articleDeferrals(base: string): Promise<Record<string, string>> {
+    const bytes = await this.read(base, '.library/deferred-articles.json');
+    if (!bytes) return {};
+    const saved = JSON.parse(bytes.toString('utf8'));
+    if (!saved || Array.isArray(saved) || typeof saved !== 'object')
+      throw new Error('词条处理记录无效');
+    return saved;
+  }
+
+  private async articleFailures(base: string): Promise<Record<string, ArticleFailure>> {
+    const bytes = await this.read(base, '.library/article-retries.json');
+    if (!bytes) return {};
+    const failures = JSON.parse(bytes.toString('utf8'));
+    if (!failures || Array.isArray(failures) || typeof failures !== 'object')
+      throw new Error('词条重试记录无效');
+    return failures;
+  }
+
+  private async articleResumes(base: string): Promise<Record<string, ArticleResume>> {
+    const bytes = await this.read(base, '.library/article-resume.json');
+    if (!bytes) return {};
+    const saved = JSON.parse(bytes.toString('utf8'));
+    if (!saved || Array.isArray(saved) || typeof saved !== 'object') return {};
+    return saved;
+  }
+
+  async recordArticleResume(owner: KnowledgeOwner, sourceId: string, resume?: ArticleResume) {
+    return this.exclusive(owner, async (base) => {
+      const saved = await this.articleResumes(base);
+      if (resume) saved[sourceId] = resume;
+      else if (saved[sourceId]) delete saved[sourceId];
+      else return;
+      await this.atomicWrite(base, '.library/article-resume.json', JSON.stringify(saved));
+    });
+  }
+
+  async recordArticleFailure(owner: KnowledgeOwner, sourceId: string, failure?: ArticleFailure) {
+    return this.exclusive(owner, async (base) => {
+      const failures = await this.articleFailures(base);
+      if (failure) failures[sourceId] = failure;
+      else if (failures[sourceId]) delete failures[sourceId];
+      else return;
+      await this.atomicWrite(base, '.library/article-retries.json', JSON.stringify(failures));
+    });
+  }
+
+  async articlePlans(owner: KnowledgeOwner, entries: KnowledgeEntry[]) {
+    return this.exclusive(owner, async (base) => {
+      const deleted = (await this.deletedEntries(base))
+        .filter((t) => t.source === 'manual')
+        .map((t) => t.sourceId);
+      const failures = await this.articleFailures(base);
+      const plans = planArticles(entries, new Set(deleted), await this.articleDeferrals(base));
+      for (const plan of plans) {
+        const failure = failures[plan.sourceId];
+        if (failure?.signature === plan.signature) plan.retryKey = failure.retryAt;
+      }
+      return plans
+        .filter((p) => {
+          const f = failures[p.sourceId];
+          return !f || f.signature !== p.signature || !(Date.parse(f.retryAt) > Date.now());
+        })
+        .sort(
+          (a, b) =>
+            Number(failures[b.sourceId]?.signature === b.signature) -
+            Number(failures[a.sourceId]?.signature === a.signature)
+        );
+    });
+  }
+
+  /** Keep queue state separate from reviewed cases, even if every case is locked. */
+  async deferArticle(owner: KnowledgeOwner, sourceId: string, signature: string) {
+    return this.exclusive(owner, async (base) => {
+      const deferred = await this.articleDeferrals(base);
+      deferred[sourceId] = signature;
+      await this.atomicWrite(base, '.library/deferred-articles.json', JSON.stringify(deferred));
+    });
   }
 
   async markGeneration(
@@ -1081,6 +1613,24 @@ export class KnowledgeLibrary {
       entry.generation = generation;
       await this.save(base, entry);
       return true;
+    });
+  }
+
+  /** Upgrade cached SQLite metadata without re-exporting or touching source revisions. */
+  async markInternalThread(owner: KnowledgeOwner, id: string, signature: string) {
+    return this.exclusive(owner, async (base) => {
+      const entry = await this.metadata(base, id);
+      if (
+        !entry ||
+        entry.source !== 'codex' ||
+        entry.kind !== 'conversation' ||
+        entry.sourceVersion?.kind !== 'codex-sqlite' ||
+        entry.sourceVersion.signature !== signature ||
+        entry.sourceVersion.subagent
+      )
+        return;
+      entry.sourceVersion.subagent = true;
+      await this.save(base, entry);
     });
   }
 
@@ -1213,9 +1763,43 @@ export class KnowledgeLibrary {
   async markHistorical(owner: KnowledgeOwner, id: string): Promise<void> {
     await this.exclusive(owner, async (base) => {
       const entry = await this.metadata(base, id);
-      if (!entry || !(await this.refreshEntry(base, entry)) || entry.humanEdited) return;
+      if (
+        !entry ||
+        !(await this.refreshEntry(base, entry)) ||
+        entry.humanEdited ||
+        (entry.kind === 'note' && organization(entry).state === 'reviewed')
+      )
+        return;
       entry.historical = true;
       await this.save(base, entry);
+    });
+  }
+
+  async unlinkSession(owner: KnowledgeOwner, id: string) {
+    await this.exclusive(owner, async (base) => {
+      const item = await this.metadata(base, id);
+      if (item?.source !== 'disco' || item.kind !== 'conversation' || !item.sourceUrl) return;
+      if (item.conversation) {
+        item.conversation.removed = true;
+        delete item.conversation.requested;
+      }
+      delete item.sourceUrl;
+      await this.save(base, item);
+    });
+  }
+
+  async linkUpload(owner: KnowledgeOwner, id: string, session: string): Promise<void> {
+    await this.exclusive(owner, async (base) => {
+      const file = await this.metadata(base, id);
+      if (
+        file?.source !== 'disco' ||
+        file.kind !== 'document' ||
+        !file.sourceId.startsWith('upload:') ||
+        file.parentSourceId
+      )
+        return;
+      file.parentSourceId = session;
+      await this.save(base, file);
     });
   }
 
@@ -1264,12 +1848,7 @@ export class KnowledgeLibrary {
       const entry = await this.metadata(base, id);
       if (!entry || !(await this.refreshEntry(base, entry)) || entry.contentHash !== hash) return;
       entry.summaryMessage = message;
-      if (entry.summaryProgress)
-        entry.summaryProgress = {
-          ...entry.summaryProgress,
-          phase: 'queued',
-          requestStartedAt: undefined,
-        };
+      if (entry.summaryProgress) entry.summaryProgress = queuedProgress(entry.summaryProgress);
       entry.summaryAttempts = (entry.summaryAttempts ?? 0) + 1;
       entry.summaryRetryAt = retryDate(entry.summaryAttempts, minimumRetryMs);
       await this.save(base, entry);
@@ -1290,6 +1869,10 @@ export class KnowledgeLibrary {
         return false;
       entry.summaryProgress = progress;
       entry.summaryAttemptedAt = attemptedAt;
+      if (entry.summaryDisposition === 'summarized' && entry.summaryContentHash === hash) {
+        entry.summaryDisposition = undefined;
+        entry.summaryContentHash = undefined;
+      }
       entry.summaryMessage = undefined;
       entry.summaryRetryAt = undefined;
       await this.save(base, entry);
@@ -1301,12 +1884,11 @@ export class KnowledgeLibrary {
     await this.exclusive(owner, async (base) => {
       for (const entry of (await this.state(base)).entries) {
         let changed = false;
-        if (entry.summaryProgress && entry.summaryProgress.phase !== 'queued') {
-          entry.summaryProgress = {
-            ...entry.summaryProgress,
-            phase: 'queued',
-            requestStartedAt: undefined,
-          };
+        if (
+          entry.summaryProgress &&
+          (entry.summaryProgress.phase !== 'queued' || entry.summaryProgress.requestStartedAt)
+        ) {
+          entry.summaryProgress = queuedProgress(entry.summaryProgress);
           changed = true;
         }
         if (entry.generation?.state === 'running' && !entry.humanEdited) {
@@ -1315,7 +1897,7 @@ export class KnowledgeLibrary {
             state: 'queued',
             message: '后台已恢复，将继续整理',
             progress: entry.generation.progress
-              ? { ...entry.generation.progress, phase: 'queued', requestStartedAt: undefined }
+              ? queuedProgress(entry.generation.progress)
               : undefined,
           };
           changed = true;
@@ -1350,17 +1932,104 @@ export class KnowledgeLibrary {
     });
   }
 
-  async listDeletedIds(owner: KnowledgeOwner): Promise<string[]> {
-    return this.exclusive(owner, async (base) =>
-      (await this.deletedEntries(base)).map((entry) => entry.id)
+  async deletedSourceKeys(owner: KnowledgeOwner): Promise<Set<string>> {
+    return this.exclusive(
+      owner,
+      async (base) =>
+        new Set(
+          (await this.deletedEntries(base))
+            .filter((t) => t.source === 'manual')
+            .map((t) => t.sourceId)
+        )
     );
+  }
+
+  /** Upgrade older SQLite imports from their readable copy; do not re-export raw history. */
+  async hydrateConversation(
+    owner: KnowledgeOwner,
+    id: string,
+    signature: string,
+    activity: KnowledgeSourceInput['activity']
+  ) {
+    return this.exclusive(owner, async (base) => {
+      const entry = await this.metadata(base, id);
+      if (
+        !entry ||
+        entry.kind !== 'conversation' ||
+        entry.sourceVersion?.signature !== signature ||
+        entry.conversation
+      )
+        return;
+      const current = await this.refreshEntry(base, entry);
+      if (!current) return;
+      entry.conversation = activityFor({ ...current.entry, markdown: current.markdown, activity });
+      await this.save(base, entry);
+    });
+  }
+
+  async summaryDelta(owner: KnowledgeOwner, source: KnowledgeEntryDetail) {
+    const previous = source.entry.summaryContentHash;
+    if (
+      !previous ||
+      previous === source.contentHash ||
+      !/^[a-f0-9]{64}$/.test(previous) ||
+      source.entry.kind !== 'conversation' ||
+      source.entry.humanEdited
+    )
+      return;
+    return this.exclusive(owner, async (base) => {
+      const bytes = await this.read(base, `revisions/${source.entry.id}/${previous}.md`);
+      if (!bytes) return;
+      const text = markdownText(bytes.toString('utf8'));
+      if (digest(text) !== previous) return;
+      const changes = compareTurns(text, source.markdown);
+      if (changes.delta && changes.prefix < changes.prior.length) {
+        // If a rewrite invalidated a case, reassess all of its evidence.
+        // Never let a small edit silently erase an unrelated conclusion.
+        const { entries } = await this.state(base);
+        if (
+          entries.some(
+            (e) =>
+              !e.historical &&
+              e.edition?.kind === 'case' &&
+              e.derivedFrom?.entryId === source.entry.id &&
+              e.sourceReferences?.some(
+                (ref) => ref.id === source.entry.id && ref.contentHash !== source.contentHash
+              )
+          )
+        )
+          return;
+      }
+      return changes.delta;
+    });
+  }
+
+  async requestConversation(owner: KnowledgeOwner, id: string) {
+    return this.exclusive(owner, async (base) => {
+      const entry = await this.metadata(base, id);
+      if (
+        !entry ||
+        entry.kind !== 'conversation' ||
+        entry.historical ||
+        entry.emptyConversation ||
+        entry.conversation?.removed ||
+        !entry.conversation ||
+        !(await this.refreshEntry(base, entry))
+      )
+        return 'unavailable' as const;
+      if (entry.conversation.busy) return 'busy' as const;
+      if (entry.summaryContentHash === entry.contentHash) return 'current' as const;
+      entry.conversation.requested ??= new Date().toISOString();
+      await this.save(base, entry);
+      return 'queued' as const;
+    });
   }
 
   async markSummarized(
     owner: KnowledgeOwner,
     id: string,
     contentHash: string,
-    result?: { disposition: 'summarized' | 'archive_only'; reason?: string }
+    result?: { disposition: 'summarized' | 'archive_only'; reason?: string; formatVersion?: number }
   ): Promise<boolean> {
     return this.exclusive(owner, async (base) => {
       if ((await this.deletedEntries(base)).some((item) => item.id === id)) return false;
@@ -1368,6 +2037,8 @@ export class KnowledgeLibrary {
       if (!entry || !(await this.refreshEntry(base, entry)) || entry.contentHash !== contentHash)
         return false;
       entry.summaryContentHash = contentHash;
+      if (entry.conversation) delete entry.conversation.requested;
+      if (result?.formatVersion) entry.summaryFormatVersion = result.formatVersion;
       entry.summaryDisposition = result?.disposition ?? 'summarized';
       entry.summaryReason = result?.reason;
       entry.summaryMessage = undefined;
@@ -1460,7 +2131,7 @@ export class KnowledgeLibrary {
         '.library/reconciled.json',
         JSON.stringify({ at: new Date().toISOString() })
       );
-      return this.summarize(await this.state(base));
+      return summarizeLibrary(await this.state(base), owner, this.options.previewQueue);
     });
   }
 
@@ -1637,7 +2308,7 @@ export class KnowledgeLibrary {
     return this.exclusive(owner, async (base) => {
       if ((await this.deletedEntries(base)).some((item) => item.id === id)) return null;
       const entry = await this.metadata(base, id);
-      if (!entry) return null;
+      if (!entry || (entry.edition && !(await this.readDetail(base, id)))) return null;
       const result = await this.readStream(base, entry.relativePath);
       return result ? { title: entry.title, ...result } : null;
     });
@@ -1713,7 +2384,7 @@ export class KnowledgeLibrary {
         }
       }
       const guides = knowledgeExportGuide(
-        (await this.state(base)).entries,
+        (await this.state(base)).entries.map(publicEntry),
         new Set(paths),
         new Date().toISOString()
       );

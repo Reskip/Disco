@@ -12,13 +12,13 @@ import {
   createDatabase,
   createTenantScopedDatabaseProxy,
   executeRaw,
-  initializeDatabase,
   isMCPOAuthSecretEnvelope,
   isPostgresDatabase,
   MCPOAuthPendingFlowRepository,
   MCPServerRepository,
   mcpOauthPendingFlows,
   type RawDatabase,
+  runMigrations,
   runWithSystemDatabaseScope,
   runWithTenantDatabaseScope,
   sql,
@@ -86,7 +86,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       // shared process Map participates in any assertion below.
       rawA = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
       rawB = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-      await initializeDatabase(rawA);
+      await runMigrations(rawA);
       if (!isPostgresDatabase(rawA) || !isPostgresDatabase(rawB)) {
         throw new Error('PostgreSQL test requires PostgreSQL');
       }
@@ -113,7 +113,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       const tenantId = `mcp-oauth-${label}-${crypto.randomUUID()}`;
       return runWithTenantDatabaseScope(dbA, tenantId, async (scoped) => {
         const user = await new UsersRepository(scoped).create({
-          email: `${crypto.randomUUID()}@example.test`,
+          username: crypto.randomUUID(),
           name: `OAuth ${label}`,
         });
         const server = await new MCPServerRepository(scoped).create({
@@ -298,7 +298,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
       // despite binding a different state fingerprint.
       const defaultTenant = await runWithTenantDatabaseScope(dbA, 'default', async (scoped) => {
         const user = await new UsersRepository(scoped).create({
-          email: `${crypto.randomUUID()}@example.test`,
+          username: crypto.randomUUID(),
           name: 'Default tenant OAuth owner',
         });
         const server = await new MCPServerRepository(scoped).create({

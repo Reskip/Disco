@@ -34,9 +34,7 @@ vi.mock('./SessionPanelContent', () => ({
         <div data-testid="pending-composer-submission">
           <span>{pendingComposerSubmission.text}</span>
           <span>
-            {pendingComposerSubmission.activity === 'attachments'
-              ? '正在准备附件，完成后开始处理'
-              : '补充信息正在交给 Agent，不会打断当前任务'}
+            {pendingComposerSubmission.activity === 'attachments' ? '准备附件' : '发送中'}
           </span>
           {pendingComposerSubmission.attachments.map((attachment: any) => (
             <img key={attachment.id} src={attachment.previewUrl} alt={attachment.file.name} />
@@ -49,7 +47,15 @@ vi.mock('./SessionPanelContent', () => ({
 }));
 
 vi.mock('../../hooks/useSharedReactiveSession', () => ({
-  useSharedReactiveSession: () => ({ handle: null, state: reactiveMockState.state }),
+  useSharedReactiveSession: (_client: unknown, _sid: unknown, options: {
+    reactiveOptions: { taskHydration: string; messageView?: string };
+  }) => ({
+    handle: null,
+    state: options.reactiveOptions.taskHydration === 'eager' &&
+      options.reactiveOptions.messageView === 'conversation'
+        ? reactiveMockState.state
+        : { ...reactiveMockState.state, messagesByTask: new Map() },
+  }),
 }));
 
 function deferred<T>() {
@@ -92,6 +98,9 @@ function renderSessionPanel({
   onFork = vi.fn(),
   onBtwFork = vi.fn(),
   session = makeSession(),
+  onUpdateSession = vi.fn(),
+  connected = true,
+  starting = false,
 }: {
   onSendPrompt?: (
     sessionId: string,
@@ -102,20 +111,29 @@ function renderSessionPanel({
   onFork?: (sessionId: string, prompt: string) => Promise<void>;
   onBtwFork?: (sessionId: string, prompt: string) => Promise<void>;
   session?: Session;
+  onUpdateSession?: (id: string, updates: Partial<Session>) => Promise<void>;
+  connected?: boolean;
+  starting?: boolean;
 } = {}) {
   const renderTree = (nextSession: Session) => (
     <App>
       <ConnectionProvider
         value={{
-          connected: true,
+          connected,
           connecting: false,
           outOfSync: false,
           capturedSha: null,
           currentSha: null,
         }}
       >
-        <AppActionsProvider value={{ onSendPrompt, onFork, onBtwFork }}>
-          <SessionPanel client={makeClient()} session={nextSession} open onClose={vi.fn()} />
+        <AppActionsProvider value={{ onSendPrompt, onFork, onBtwFork, onUpdateSession }}>
+          <SessionPanel
+            starting={starting && nextSession === session}
+            client={starting && nextSession === session ? null : makeClient()}
+            session={nextSession}
+            open
+            onClose={vi.fn()}
+          />
         </AppActionsProvider>
       </ConnectionProvider>
     </App>
@@ -161,21 +179,199 @@ describe('SessionPanel composer send', () => {
     });
   });
 
-  it('把运行中 Codex 会话的输入持久化排队', async () => {
+  it('重开控件会话后，从聊天内容取到最新方案，普通回复带上所见方案的标识', async () => {
+    reactiveMockState.state.messagesByTask.set('first', [{
+      type: 'assistant', role: 'assistant', session_id: 'session-1', message_id: 'plan-1',
+      index: 5, metadata: { widget_plan: { name: '阅读' } },
+    }]);
+    const onSendPrompt = vi.fn().mockResolvedValue(true);
+    renderSessionPanel({
+      onSendPrompt,
+      session: makeSession({ custom_context: { homeWidgetId: 'w-test' } }),
+    });
+    const input = screen.getByPlaceholderText('随心输入');
+    fireEvent.change(input, { target: { value: 'OK' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onSendPrompt).toHaveBeenCalled());
+    expect(onSendPrompt.mock.calls[0][3]).toEqual({ widgetPlanId: 'plan-1' });
+  });
+
+  it('新控件等待创建时即可输入，原地绑定同一账号和控件，禁止提前发送', () => {
+    const binding = { created_by: 'owner', custom_context: { homeWidgetId: 'w-test' } };
+    const { rerenderSession, onSendPrompt } = renderSessionPanel({
+      starting: true,
+      session: makeSession(binding),
+    });
+    const input = screen.getByPlaceholderText('随心输入');
+    input.focus();
+    fireEvent.change(input, { target: { value: '按周一开始' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByLabelText('发送', { selector: 'button' })).toBeDisabled();
+    expect(onSendPrompt).not.toHaveBeenCalled();
+    rerenderSession(makeSession({ ...binding, session_id: 'real' as Session['session_id'] }));
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('按周一开始');
+    expect(localStorage.getItem('disco-draft-session-1')).toBeNull();
+    expect(localStorage.getItem('disco-draft-real')).toBe('按周一开始');
+    expect(screen.getByLabelText('发送', { selector: 'button' })).toBeEnabled();
+  });
+
+  it.each([
+    ['other', 'w-test'],
+    ['owner', 'w-other'],
+  ])('创建途中切换账号或会话不转移文字 %s %s', (owner, widget) => {
+    const { rerenderSession } = renderSessionPanel({
+      starting: true,
+      session: makeSession({ created_by: 'owner', custom_context: { homeWidgetId: 'w-test' } }),
+    });
+    fireEvent.change(screen.getByPlaceholderText('随心输入'), { target: { value: '不应转移' } });
+    rerenderSession(
+      makeSession({
+        session_id: 'other' as Session['session_id'],
+        created_by: owner,
+        custom_context: { homeWidgetId: widget },
+      })
+    );
+    expect(screen.getByPlaceholderText('随心输入')).toHaveValue('');
+    expect(localStorage.getItem('disco-draft-session-1')).toBeNull();
+    expect(localStorage.getItem('disco-draft-other')).toBeNull();
+  });
+
+  it('连续两次发送都补充给原任务，发送后恢复方形停止键', async () => {
     const onSendPrompt = vi.fn().mockResolvedValue(true);
     renderSessionPanel({ onSendPrompt, session: makeSession({ status: 'running' }) });
+    const textarea = screen.getByPlaceholderText('随心输入');
+    expect(screen.queryByText(/排队|按队列/)).toBeNull();
+    for (const [i, text] of ['先运行测试', '同时检查移动端'].entries()) {
+      fireEvent.change(textarea, { target: { value: text } });
+      fireEvent.click(screen.getByRole('button', { name: '补充本轮' }));
+      await waitFor(() =>
+        expect(onSendPrompt).toHaveBeenNthCalledWith(i + 1, 'session-1', text, expect.any(String), {
+          steer: true,
+        })
+      );
+      await waitFor(() => expect(screen.getByRole('button', { name: '停止' })).toBeEnabled());
+    }
+    expect(onSendPrompt).toHaveBeenCalledTimes(2);
+  });
 
-    const textarea = screen.getByPlaceholderText('输入下一条消息，当前任务完成后自动开始');
-    fireEvent.change(textarea, { target: { value: '补充：完成当前步骤后先运行测试' } });
-    fireEvent.click(screen.getByRole('button', { name: '排队消息' }));
-
-    await waitFor(() => expect(onSendPrompt).toHaveBeenCalledTimes(1));
-    expect(onSendPrompt).toHaveBeenCalledWith(
-      'session-1',
-      '补充：完成当前步骤后先运行测试',
-      expect.any(String)
+  it('uses one atomic patch scoped to the current session and preserves other options', async () => {
+    const onUpdateSession = vi.fn().mockResolvedValue(undefined);
+    renderSessionPanel({
+      onUpdateSession,
+      session: makeSession({
+        model_config: {
+          mode: 'alias',
+          model: 'gpt-6.3-astra',
+          effort: 'max',
+          serviceTier: 'default',
+          updated_at: 'now',
+        },
+      }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: '响应速度，普通' }));
+    expect(onUpdateSession).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: '快速' }, { timeout: 3000 }));
+    await waitFor(() =>
+      expect(onUpdateSession).toHaveBeenCalledExactlyOnceWith('session-1', {
+        model_config: expect.objectContaining({
+          model: 'gpt-6.3-astra',
+          effort: 'max',
+          serviceTier: 'fast',
+        }),
+      })
     );
-    await waitFor(() => expect(screen.getByRole('button', { name: '停止' })).toBeEnabled());
+  });
+
+  it('keeps the draft and holds back Enter and send until the new setting is saved', async () => {
+    const saved = deferred<void>();
+    const onSendPrompt = vi.fn();
+    renderSessionPanel({ onSendPrompt, onUpdateSession: () => saved.promise });
+    const input = screen.getByPlaceholderText('随心输入');
+    fireEvent.change(input, { target: { value: '新配置' } });
+    fireEvent.click(screen.getByTestId('speed-chip'));
+    fireEvent.click(await screen.findByRole('button', { name: '快速' }, { timeout: 3000 }));
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSendPrompt).not.toHaveBeenCalled();
+    await act(async () => saved.resolve());
+    expect(input).toHaveValue('新配置');
+    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+  });
+
+  it('steers directly with Enter, ignores IME, repeats and Shift, and protects later edits', async () => {
+    const admission = deferred<boolean>();
+    const onSendPrompt = vi.fn(() => admission.promise);
+    renderSessionPanel({ onSendPrompt, session: makeSession({ status: 'running' }) });
+    const field = screen.getByPlaceholderText('随心输入');
+    fireEvent.change(field, { target: { value: '本轮约束' } });
+    for (const props of [
+      { shiftKey: true },
+      { repeat: true },
+      { isComposing: true },
+      { keyCode: 229 },
+    ]) {
+      fireEvent.keyDown(field, { key: 'Enter', ...props });
+    }
+    expect(onSendPrompt).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() =>
+      expect(onSendPrompt).toHaveBeenCalledExactlyOnceWith(
+        'session-1',
+        '本轮约束',
+        expect.any(String),
+        { steer: true }
+      )
+    );
+    expect(localStorage.getItem('disco-draft-session-1')).toBe('本轮约束');
+    fireEvent.change(field, { target: { value: '新草稿' } });
+    await act(async () => admission.resolve(true));
+    expect(field).toHaveValue('新草稿');
+    expect(screen.getByRole('button', { name: '补充本轮' })).toBeEnabled();
+  });
+
+  it('keeps the draft while disconnected', async () => {
+    const { onSendPrompt, unmount } = renderSessionPanel({ connected: false });
+    const field = screen.getByPlaceholderText('随心输入');
+    fireEvent.change(field, { target: { value: '离线草稿' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(document.querySelector('button[aria-label="发送"]')).toBeDisabled();
+    unmount();
+    expect(onSendPrompt).not.toHaveBeenCalled();
+    expect(localStorage.getItem('disco-draft-session-1')).toBe('离线草稿');
+  });
+
+  it('keeps mobile Enter for newlines and supports direct steering', async () => {
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: query.includes('max-width: 600px'),
+          media: query,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+        }) as unknown as MediaQueryList
+    );
+    try {
+      const { onSendPrompt } = renderSessionPanel({ session: makeSession({ status: 'running' }) });
+      const field = screen.getByPlaceholderText('随心输入');
+      fireEvent.change(field, { target: { value: '手机补充' } });
+      expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true);
+      expect(onSendPrompt).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: '补充本轮' }));
+      await waitFor(() =>
+        expect(onSendPrompt).toHaveBeenCalledExactlyOnceWith(
+          'session-1',
+          '手机补充',
+          expect.any(String),
+          { steer: true }
+        )
+      );
+    } finally {
+      media.mockRestore();
+    }
   });
 
   it('accepts send during upload, freezes that message, and preserves later draft text', async () => {
@@ -211,7 +407,7 @@ describe('SessionPanel composer send', () => {
 
     await waitFor(() => expect(textarea).toHaveValue(''));
     expect(screen.getByText('Compare this chart')).toBeInTheDocument();
-    expect(screen.getByText('正在准备附件，完成后开始处理')).toBeInTheDocument();
+    expect(screen.getByText('准备附件')).toBeInTheDocument();
     expect(screen.getByAltText('chart.png')).toBeInTheDocument();
     expect(onSendPrompt).not.toHaveBeenCalled();
 
@@ -321,7 +517,7 @@ describe('SessionPanel composer send', () => {
     expect(textarea).toHaveValue('');
     expect(screen.getByText('Summarize this rapid chart')).toBeInTheDocument();
     expect(screen.getByAltText('rapid-chart.png')).toBeInTheDocument();
-    expect(screen.getByText('正在准备附件，完成后开始处理')).toBeInTheDocument();
+    expect(screen.getByText('准备附件')).toBeInTheDocument();
 
     upload.resolve({
       success: true,

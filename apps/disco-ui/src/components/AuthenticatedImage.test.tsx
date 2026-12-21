@@ -76,6 +76,41 @@ describe('authenticated image loading', () => {
     expect(fetchMock.mock.calls[1]?.[0]).toMatch(/\/content$/);
   });
 
+  it('browses distinct images in reading order within the current conversation', async () => {
+    render(
+      <>
+        <div data-photo-group="">
+          <AuthenticatedImage uploadRef="upl_a" filename="A.png" />
+          <AuthenticatedImage uploadRef="upl_b" filename="B.png" />
+          <AuthenticatedImage uploadRef="upl_a" filename="A.png" />
+          <div data-photo-group="">
+            <AuthenticatedImage uploadRef="upl_nested" filename="Nested.png" />
+          </div>
+        </div>
+        <div data-photo-group="">
+          <AuthenticatedImage uploadRef="upl_other" filename="Other.png" />
+        </div>
+      </>
+    );
+    fireEvent.click(screen.getByRole('button', { name: '查看原图 B.png' }));
+    expect(await screen.findByText('2 / 2')).toBeVisible();
+    expect(screen.getByRole('button', { name: '下一张' })).toBeDisabled();
+    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    expect(await screen.findByText('1 / 2')).toBeVisible();
+    expect(screen.getByRole('button', { name: '上一张' })).toBeDisabled();
+    await waitFor(() => expect(fetchMock.mock.calls.at(-1)?.[0]).toMatch(/upl_a\/content$/));
+    expect(fetchMock.mock.calls.flat().join(' ')).not.toMatch(/upl_other|upl_nested/);
+  });
+
+  it('lets the user retry a failed original without losing the preview', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 503 }));
+    render(<AuthenticatedImage uploadRef="upl_r" filename="R.png" />);
+    fireEvent.click(screen.getByRole('button', { name: '查看原图 R.png' }));
+    fireEvent.click(await screen.findByRole('button', { name: '重试' }));
+    expect(await screen.findByLabelText('下载原图')).toHaveAttribute('download', 'R.png');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('opens the original through keyboard operation', async () => {
     render(<AuthenticatedImage uploadRef="upl_keyboard" filename="键盘.png" />);
     reveal();

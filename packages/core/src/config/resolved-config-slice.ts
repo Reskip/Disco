@@ -49,16 +49,8 @@ export const ResolvedConfigSliceSchema = z.object({
           mode: z.enum(['disabled', 'observe', 'enforce']),
           first_progress_timeout_ms: z.number().int().positive(),
           abort_grace_ms: z.number().int().positive(),
-          claude_idle_timeout_ms: z.number().int().positive().nullable(),
         })
         .optional(),
-    })
-    .optional(),
-
-  /** Runtime-resolved OpenCode endpoint, when a scoped endpoint is introduced. */
-  opencode: z
-    .object({
-      serverUrl: z.string().optional(),
     })
     .optional(),
 

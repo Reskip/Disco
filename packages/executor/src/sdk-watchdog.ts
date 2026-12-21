@@ -3,14 +3,11 @@ import type { ResolvedSdkWatchdogConfig } from '@disco/core/config';
 import type { AgenticToolName, ExecutorPulseKind, SdkHealthFailureInput } from '@disco/core/types';
 import { hasDiscoAbortCause, markDiscoAbortCause } from './termination-state.js';
 
-export type SdkActivityAdapter = 'claude-code' | 'codex' | 'gemini' | 'copilot';
+export type SdkActivityAdapter = 'codex';
 export type SdkActivityCallback = (kind: ExecutorPulseKind, detail?: string) => void;
 
 export const SDK_ACTIVITY_VERSION_MANIFEST: Record<SdkActivityAdapter, string> = {
-  'claude-code': '@anthropic-ai/claude-agent-sdk@0.3.197',
-  codex: '@openai/codex-sdk@0.161.0',
-  gemini: '@google/gemini-cli-core@0.40.1',
-  copilot: '@github/copilot-sdk@0.2.2',
+  codex: '@openai/codex-sdk@0.177.3',
 };
 
 export function getSdkActivityVersion(tool: AgenticToolName): string | undefined {
@@ -21,25 +18,11 @@ export function getSdkActivityVersion(tool: AgenticToolName): string | undefined
 }
 
 const STARTED = new Set([
-  'claude-code:system',
   'codex:thread.started',
   'codex:turn.started',
   'codex:event_msg.turn_context',
-  'gemini:model_info',
-  'copilot:assistant.turn_start',
-]);
-const WAITING = new Set([
-  'claude-code:permission.request',
-  'claude-code:user_input.request',
-  'copilot:permission.request',
-  'copilot:user_input.request',
-  'gemini:tool_call_confirmation',
 ]);
 const PROGRESS = new Set([
-  'claude-code:assistant',
-  'claude-code:stream_event',
-  'claude-code:user',
-  'claude-code:result',
   'codex:item.started',
   'codex:item.updated',
   'codex:item.completed',
@@ -47,18 +30,6 @@ const PROGRESS = new Set([
   'codex:event_msg.agent_message',
   'codex:event_msg.task_complete',
   'codex:event_msg.turn_complete',
-  'gemini:content',
-  'gemini:thought',
-  'gemini:tool_call_request',
-  'gemini:tool_call_response',
-  'gemini:finished',
-  'copilot:assistant.message_delta',
-  'copilot:assistant.reasoning_delta',
-  'copilot:tool.execution_start',
-  'copilot:tool.execution_complete',
-  'copilot:subagent.started',
-  'copilot:subagent.completed',
-  'copilot:assistant.turn_end',
 ]);
 
 function boundedDetail(value: string): string {
@@ -71,7 +42,6 @@ export function mapSdkActivity(
 ): { kind: ExecutorPulseKind; detail: string } | undefined {
   const detail = boundedDetail(discriminator);
   const key = `${adapter}:${detail}`;
-  if (WAITING.has(key)) return { kind: 'waiting', detail };
   if (STARTED.has(key)) return { kind: 'sdk_started', detail };
   if (PROGRESS.has(key)) return { kind: 'progress', detail };
   return { kind: 'unknown_activity', detail };
@@ -100,27 +70,19 @@ interface WatchdogState {
   startedAt?: number;
   lastRawAt?: number;
   firstProgressAt?: number;
-  idleAnchor?: number;
   pausedAt?: number;
-  activeToolCount: number;
   unknownCount: number;
   unknownReported: boolean;
 }
 
-type WatchdogReason = 'no_first_progress' | 'progress_stalled' | 'unknown_activity';
+type WatchdogReason = 'no_first_progress' | 'unknown_activity';
 
 function inspectSdkWatchdog(
   state: Readonly<WatchdogState>,
   now: number,
-  tool: string,
   config: ResolvedSdkWatchdogConfig
 ): { reason?: WatchdogReason; nextCheckAt?: number } {
-  if (
-    config.mode === 'disabled' ||
-    state.startedAt === undefined ||
-    state.pausedAt !== undefined ||
-    state.activeToolCount > 0
-  ) {
+  if (config.mode === 'disabled' || state.startedAt === undefined || state.pausedAt !== undefined) {
     return {};
   }
   if (state.firstProgressAt === undefined) {
@@ -137,27 +99,11 @@ function inspectSdkWatchdog(
     };
   }
 
-  if (tool === 'claude-code' && config.claude_idle_timeout_ms !== null) {
-    const idleDeadline =
-      (state.idleAnchor ?? state.firstProgressAt) + config.claude_idle_timeout_ms;
-    const silenceDeadline =
-      (state.lastRawAt ?? state.firstProgressAt) + config.claude_idle_timeout_ms;
-    if (now >= idleDeadline) {
-      if (now >= silenceDeadline) return { reason: 'progress_stalled' };
-      if (!state.unknownReported && state.unknownCount > 0) {
-        return { reason: 'unknown_activity' };
-      }
-    }
-    return {
-      nextCheckAt: now < idleDeadline && !state.unknownReported ? idleDeadline : silenceDeadline,
-    };
-  }
   return {};
 }
 
 export class SdkWatchdog {
   private state: WatchdogState = {
-    activeToolCount: 0,
     unknownCount: 0,
     unknownReported: false,
   };
@@ -191,7 +137,7 @@ export class SdkWatchdog {
     const resumed = pausedAt !== undefined;
     if (pausedAt !== undefined) {
       const pausedFor = now - pausedAt;
-      for (const key of ['startedAt', 'lastRawAt', 'firstProgressAt', 'idleAnchor'] as const) {
+      for (const key of ['startedAt', 'lastRawAt', 'firstProgressAt'] as const) {
         if (this.state[key] !== undefined) this.state[key]! += pausedFor;
       }
       this.state.pausedAt = undefined;
@@ -203,13 +149,6 @@ export class SdkWatchdog {
     if (kind === 'unknown_activity') this.state.unknownCount++;
     if (kind === 'progress') {
       this.state.firstProgressAt ??= now;
-      this.state.idleAnchor = now;
-      if (detail === 'tool.start' || detail === 'background_task.start') {
-        this.state.activeToolCount++;
-      }
-      if (detail === 'tool.complete' || detail === 'background_task.complete') {
-        this.state.activeToolCount = Math.max(0, this.state.activeToolCount - 1);
-      }
     }
     this.check();
   }
@@ -226,7 +165,7 @@ export class SdkWatchdog {
   private check(): void {
     if (this.decided) return;
     const now = this.now();
-    const { reason } = inspectSdkWatchdog(this.state, now, this.options.tool, this.options.config);
+    const { reason } = inspectSdkWatchdog(this.state, now, this.options.config);
     if (!reason) {
       this.schedule();
       return;
@@ -256,12 +195,7 @@ export class SdkWatchdog {
     if (this.timer) clearTimeout(this.timer);
     if (this.decided) return;
     const now = this.now();
-    const { nextCheckAt } = inspectSdkWatchdog(
-      this.state,
-      now,
-      this.options.tool,
-      this.options.config
-    );
+    const { nextCheckAt } = inspectSdkWatchdog(this.state, now, this.options.config);
     if (nextCheckAt === undefined) return;
     this.timer = setTimeout(() => this.check(), Math.max(0, nextCheckAt - now));
     this.timer.unref?.();

@@ -11,7 +11,7 @@ import {
 
 vi.mock('@disco/core/config', () => ({ resolveApiKey: vi.fn() }));
 
-const TOOL_DISPLAY_NAMES = { 'claude-code': 'Claude Code', opencode: 'OpenCode' };
+const TOOL_DISPLAY_NAMES = { codex: 'Codex' };
 
 function makeContext(data: Partial<Message> | undefined): HookContext {
   return {
@@ -30,7 +30,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 }
 
 function makeSession(overrides: Partial<Session> = {}): Session {
-  return { session_id: 'session-1', agentic_tool: 'claude-code', ...overrides } as Session;
+  return { session_id: 'session-1', agentic_tool: 'codex', ...overrides } as Session;
 }
 
 describe('classifyMissingCredentialFailure', () => {
@@ -57,7 +57,7 @@ describe('classifyMissingCredentialFailure', () => {
     session_id: 'session-1' as Message['session_id'],
     type: 'system',
     role: MessageRole.SYSTEM,
-    content: 'No scoped claude-code credential is configured.',
+    content: 'No scoped codex credential is configured.',
     metadata: {
       is_task_failure: true,
       is_missing_credential_failure: true,
@@ -75,7 +75,7 @@ describe('classifyMissingCredentialFailure', () => {
 
   const zeroTurnBillingResult: Partial<Message> = {
     ...zeroTurnResult,
-    content: [{ type: 'text', text: 'Credit balance is too low' }],
+    content: [{ type: 'text', text: 'insufficient_quota' }],
   };
 
   const sdkErrorBillingResult: Partial<Message> = {
@@ -85,7 +85,7 @@ describe('classifyMissingCredentialFailure', () => {
     content: [
       {
         type: 'text',
-        text: 'Agent SDK error (error_during_execution): Credit balance is too low',
+        text: 'Agent SDK error (error_during_execution): insufficient_quota',
       },
     ],
     metadata: { is_meta: true, is_provider_failure_result: true },
@@ -97,13 +97,11 @@ describe('classifyMissingCredentialFailure', () => {
 
     expect(result.metadata).toMatchObject({
       error_kind: 'missing_credential',
-      tool: 'claude-code',
+      tool: 'codex',
     });
     expect(result.type).toBe('system');
     expect(result.role).toBe(MessageRole.SYSTEM);
-    expect(result.content).toBe(
-      'This session needs to be connected to Claude Code before it can run.'
-    );
+    expect(result.content).toBe('This session needs to be connected to Codex before it can run.');
     expect(resolveApiKey).not.toHaveBeenCalled();
   });
 
@@ -153,18 +151,16 @@ describe('classifyMissingCredentialFailure', () => {
 
     expect(result.metadata).toMatchObject({
       error_kind: 'missing_credential',
-      tool: 'claude-code',
+      tool: 'codex',
     });
-    expect(result.content).toBe(
-      'This session needs to be connected to Claude Code before it can run.'
-    );
-    expect(result.content).not.toContain('Credit balance is too low');
+    expect(result.content).toBe('This session needs to be connected to Codex before it can run.');
+    expect(result.content).not.toContain('insufficient_quota');
   });
 
-  it('classifies the verified Anthropic credit failure when a credential resolved', async () => {
+  it('classifies the explicit Codex credit failure when a credential resolved', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -174,20 +170,20 @@ describe('classifyMissingCredentialFailure', () => {
 
     expect(result.metadata).toMatchObject({
       error_kind: 'provider_credit_exhausted',
-      tool: 'claude-code',
+      tool: 'codex',
     });
     expect(result.type).toBe('system');
     expect(result.content).toBe(
-      "This session's Claude Code account needs available credit or quota before it can respond."
+      "This session's Codex account needs available credit or quota before it can respond."
     );
-    expect(result.content).not.toContain('Credit balance is too low');
-    expect(result.content_preview).not.toContain('Credit balance is too low');
+    expect(result.content).not.toContain('insufficient_quota');
+    expect(result.content_preview).not.toContain('insufficient_quota');
   });
 
-  it('classifies the verified Anthropic credit failure from an SDK error result', async () => {
+  it('classifies the explicit Codex credit failure from an SDK error result', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -197,15 +193,15 @@ describe('classifyMissingCredentialFailure', () => {
 
     expect(result.metadata).toMatchObject({
       error_kind: 'provider_credit_exhausted',
-      tool: 'claude-code',
+      tool: 'codex',
     });
-    expect(result.content).not.toContain('Credit balance is too low');
+    expect(result.content).not.toContain('insufficient_quota');
   });
 
   it('classifies a stable billing signal in a short zero-turn result', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -223,7 +219,7 @@ describe('classifyMissingCredentialFailure', () => {
   it('classifies a billing signal within the bounded search window of a long error', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -241,7 +237,7 @@ describe('classifyMissingCredentialFailure', () => {
   it('does not classify a billing signal beyond the bounded search window', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -262,7 +258,7 @@ describe('classifyMissingCredentialFailure', () => {
   it('does not classify a signal beyond the bound of one multiline error block', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -285,7 +281,7 @@ describe('classifyMissingCredentialFailure', () => {
   it('classifies an early signal in a distinct error block after a long multiline error', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -308,7 +304,7 @@ describe('classifyMissingCredentialFailure', () => {
   it('does not classify ordinary rate-limit text or arbitrary quota prose', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -325,7 +321,7 @@ describe('classifyMissingCredentialFailure', () => {
   it('lets an explicit billing code win when a provider also reports HTTP 429', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -343,7 +339,7 @@ describe('classifyMissingCredentialFailure', () => {
   it('preserves legitimate zero-turn output when an API key resolved', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -357,7 +353,7 @@ describe('classifyMissingCredentialFailure', () => {
   it('does not classify a normal assistant message without the zero-turn marker', async () => {
     vi.mocked(resolveApiKey).mockResolvedValue({
       apiKey: 'sk-ant-user-key',
-      connection: { ANTHROPIC_API_KEY: 'sk-ant-user-key' },
+      connection: { OPENAI_API_KEY: 'sk-ant-user-key' },
       source: 'user',
       useNativeAuth: false,
     });
@@ -386,20 +382,6 @@ describe('classifyMissingCredentialFailure', () => {
     expect((ctx.data as Message).metadata?.error_kind).toBeUndefined();
     expect((ctx.data as Message).content).toEqual(zeroTurnBillingResult.content);
     expect(taskRepository.findById).not.toHaveBeenCalled();
-  });
-
-  it('preserves legitimate zero-turn output with a Claude subscription token', async () => {
-    vi.mocked(resolveApiKey).mockResolvedValue({
-      apiKey: undefined,
-      connection: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-test' },
-      source: 'user',
-      useNativeAuth: false,
-    });
-
-    const ctx = await runHook()(makeContext({ ...zeroTurnResult }));
-
-    expect((ctx.data as Message).metadata?.error_kind).toBeUndefined();
-    expect((ctx.data as Message).type).toBe('assistant');
   });
 
   it('preserves zero-turn output when native auth is configured', async () => {

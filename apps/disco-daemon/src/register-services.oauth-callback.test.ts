@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { mcpRegistrationSource as source } from '../test/registration.js';
 
 /**
  * Regression tests for the daemon-side MCP OAuth callback URL.
@@ -24,7 +23,7 @@ import { describe, expect, it } from 'vitest';
  * `performMCPOAuthFlow` or hand-rolling a `127.0.0.1` callback URL.
  */
 describe('register-services OAuth callback URL regression', () => {
-  const rawSource = readFileSync(join(__dirname, 'register-services.ts'), 'utf8');
+  const rawSource = source;
 
   /**
    * Strip comments and string literals so the structural checks below can't be

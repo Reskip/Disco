@@ -461,48 +461,21 @@ describe('termination coordinator', () => {
     expect(untrackExecutorProcess).not.toHaveBeenCalled();
   });
 
-  it('does not infer provider quiescence from verified local process-group absence', async () => {
-    containExecutorProcess.mockResolvedValue({ status: 'verified_absent' });
-    const state = appDouble('opencode');
-    state.claim(stopping('user_stop'));
-    state.settle(
-      task(TaskStatus.STOPPING, {
-        termination_request: stopping('user_stop').termination_request,
-        sdk_failure: { termination: 'unverified' },
-      }),
-      'unverified'
-    );
+  it.each(['claude-code-cli', 'opencode'])(
+    'contains historical %s work during recovery',
+    async (tool) => {
+      containExecutorProcess.mockResolvedValue({ status: 'verified_absent' });
+      const state = appDouble(tool);
+      state.claim(stopping('heartbeat_lost'));
+      state.settle(task(TaskStatus.FAILED));
 
-    await expect(request(state.app, 'user_stop')).resolves.toMatchObject({
-      status: 'unverified',
-      reason: 'OpenCode server-side execution termination is not verified.',
-      task: { status: TaskStatus.STOPPING, sdk_failure: { termination: 'unverified' } },
-    });
-    expect(state.settleTermination).toHaveBeenCalledWith(
-      expect.objectContaining({
-        taskId,
-        outcome: 'unverified',
-        errorMessage: expect.stringContaining(
-          'OpenCode server-side execution termination is not verified.'
-        ),
-      }),
-      expect.objectContaining({ suppressTerminalQueueProcessing: true })
-    );
-    expect(untrackExecutorProcess).not.toHaveBeenCalled();
-  });
-
-  it('generically contains historical Claude CLI work during recovery', async () => {
-    containExecutorProcess.mockResolvedValue({ status: 'verified_absent' });
-    const state = appDouble('claude-code-cli');
-    state.claim(stopping('heartbeat_lost'));
-    state.settle(task(TaskStatus.FAILED));
-
-    await expect(request(state.app, 'heartbeat_lost')).resolves.toMatchObject({
-      status: 'terminal',
-      task: { status: TaskStatus.FAILED },
-    });
-    expect(containExecutorProcess).toHaveBeenCalledWith(sessionId, taskId, {}, state.app);
-  });
+      await expect(request(state.app, 'heartbeat_lost')).resolves.toMatchObject({
+        status: 'terminal',
+        task: { status: TaskStatus.FAILED },
+      });
+      expect(containExecutorProcess).toHaveBeenCalledWith(sessionId, taskId, {}, state.app);
+    }
+  );
 
   it('requires the stable STOP phrase before force-failing unverified work', async () => {
     containExecutorProcess.mockResolvedValue({ status: 'unverified', reason: 'EPERM' });

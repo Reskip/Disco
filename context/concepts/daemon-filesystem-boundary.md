@@ -13,6 +13,8 @@ Every observed direct I/O operation has an exact registry tuple (file, import, i
 
 Adapter placement under `apps/disco-daemon/src/host/local/` is necessary layering, **not an allowlist**. Local adapters need the same exact declarations as every other module. Host-account, POSIX-group, ACL-repair, and user-home symlink operations have been removed; managed Git and sandbox filesystem work cross typed executor boundaries.
 
+Each group in `scripts/daemon-filesystem-exceptions.json` covers a single source file, imported module, owner and boundary. The `calls` array records each stable ID, symbol, local name and exact operation. A call can supply a more specific rationale. Groups grant no wildcard access.
+
 ## Checker and workflow
 
 `scripts/check-daemon-filesystem-boundaries.mjs` starts at the production daemon entrypoint and follows local imports/re-exports plus checked-in workspace package `exports[*].source` mappings. It parses static imports, literal `require`, literal/non-literal dynamic imports, aliases, and exact calls. Its small capability manifest includes Node filesystem/process APIs and known path-capable APIs such as core Git/local actions, simple-git, multer disk storage, Express static files, watchers, and globbing. Pure `path.posix`, streams, and HTTP SDKs are not banned wholesale.

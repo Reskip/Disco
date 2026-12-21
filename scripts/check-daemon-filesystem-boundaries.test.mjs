@@ -13,7 +13,11 @@ function run(files, registry = [], options = {}) {
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, text);
     }
-    writeFileSync(join(root, 'exceptions.json'), JSON.stringify(registry));
+    const groups = registry.map(({ id, symbol, local, operation, ...scope }) => ({
+      ...scope,
+      calls: [{ id, symbol, local, operation }],
+    }));
+    writeFileSync(join(root, 'exceptions.json'), JSON.stringify(groups));
     return checkDaemonFilesystemBoundaries({
       root,
       entry: 'apps/disco-daemon/src/index.ts',

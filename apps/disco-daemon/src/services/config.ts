@@ -25,13 +25,7 @@ import { usesServerSharedCodexAuth } from './codex-auth-shared.js';
 import type { SessionTokenService } from './session-token-service.js';
 
 const RESOLVABLE_API_KEY_NAMES: Record<ApiKeyName, true> = {
-  ANTHROPIC_API_KEY: true,
-  ANTHROPIC_AUTH_TOKEN: true,
-  CLAUDE_CODE_OAUTH_TOKEN: true,
   OPENAI_API_KEY: true,
-  GEMINI_API_KEY: true,
-  COPILOT_GITHUB_TOKEN: true,
-  CURSOR_API_KEY: true,
 };
 
 function isResolvableApiKeyName(value: string): value is ApiKeyName {

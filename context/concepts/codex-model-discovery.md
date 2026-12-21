@@ -12,4 +12,6 @@ Disco 通过执行环境内 Codex App Server 的 `model/list` 读取模型，包
 
 `model/list` 是当前已安装 Codex 的目录接口，可能使用 Codex 自己的缓存或内置列表，并非实时的账号授权验证。自动发现不代表自动升级 Codex CLI，也不会将备用列表当成完整可用性证明。推理时供应商返回的不可用错误仍然具有最终效力。
 
-本地源码部署从执行器安装的 `@openai/codex-sdk` 依赖树解析 CLI，不使用桌面应用自带的 CLI。桌面应用升级不会更新 Disco。升级时须同步 core、executor、disco-codex 的 SDK 依赖、锁文件及 SDK 版本记录，并在运行目录安装对应依赖；只更新源码或全局 CLI 不生效。2026-10-08 已将依赖更新至 0.161.0；发布前须用隔离目录验证原生 `model/list` 和真实会话生命周期。
+本地源码部署从执行器安装的 `@openai/codex-sdk` 依赖树解析 CLI。桌面应用升级不会更新 Disco。升级时须同步 core、executor、disco-codex 的 SDK 依赖、锁文件及 SDK 版本记录，并在运行目录安装对应依赖。发布前须用隔离目录验证原生 `model/list` 和真实会话生命周期。
+
+2026-12-13 的依赖版本为 0.177.3，支持发现 GPT-6.3 Astra、GPT-6.2 Sol 和 GPT-6.2 Astra。仅当所选模型的目录声明支持时，才显示 `ultra` 或 `persistent`。API 等价费用按 `packages/core/src/models/token-pricing.ts` 记录的基础价格估算，保留用户自定义价格。

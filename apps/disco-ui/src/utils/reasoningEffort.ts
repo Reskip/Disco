@@ -5,6 +5,7 @@ export function getPreferredReasoningEffort(
   levels: readonly EffortLevel[] | undefined,
   fallback?: EffortLevel
 ): EffortLevel | undefined {
-  if (!levels?.length) return fallback;
-  return levels[Math.max(0, levels.length - 2)];
+  const fixed = levels?.filter((level) => level !== 'persistent');
+  if (!fixed?.length) return fallback === 'persistent' ? undefined : fallback;
+  return fixed[Math.max(0, fixed.length - 2)];
 }

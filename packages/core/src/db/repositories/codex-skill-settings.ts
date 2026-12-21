@@ -28,7 +28,7 @@ function parseOverrides(raw: string | null): CodexSkillEnabledOverrides {
 export class CodexSkillSettingsRepository {
   private variables: AppVariableRepository;
 
-  constructor(private db: Database) {
+  constructor(db: Database) {
     this.variables = new AppVariableRepository(db);
   }
 

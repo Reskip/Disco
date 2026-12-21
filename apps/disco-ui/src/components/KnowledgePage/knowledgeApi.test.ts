@@ -50,6 +50,16 @@ describe('knowledge HTTP client', () => {
     expect(authenticatedFetch).toHaveBeenCalledOnce();
   });
 
+  it('preserves deletion and access statuses for cached bodies and previews', async () => {
+    vi.mocked(authenticatedFetch)
+      .mockResolvedValueOnce(new Response('{}', { status: 404 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 403 }));
+    await expect(knowledgeApi.detail('removed')).rejects.toMatchObject({ status: 404 });
+    await expect(
+      knowledgeApi.preview('removed', 'file', new AbortController().signal)
+    ).rejects.toMatchObject({ status: 403 });
+  });
+
   it('preserves source filtering and pagination without fetching document bodies', async () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(
       new Response('{"entries":[],"total":0}', { status: 200 })

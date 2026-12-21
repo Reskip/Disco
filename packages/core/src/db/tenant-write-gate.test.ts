@@ -6,12 +6,11 @@
  * and the error contracts.
  */
 
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { createClient } from '@libsql/client';
+import { drizzle } from 'drizzle-orm/libsql';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createDatabase, type Database } from './client';
-import { initializeDatabase } from './migrate';
+import type { Database } from './client';
+import { runMigrations } from './migrate';
 import {
   acquireTenantWriteGate,
   assertTenantWritable,
@@ -25,17 +24,15 @@ import {
   TenantWriteGateUnsupportedError,
 } from './tenant-write-gate';
 
-let scratch: string;
 let db: Database;
-
+let client: ReturnType<typeof createClient>;
 beforeEach(async () => {
-  scratch = await mkdtemp(join(tmpdir(), 'disco-write-gate-'));
-  db = createDatabase({ url: `file:${join(scratch, 'gate.db')}` });
-  await initializeDatabase(db);
+  client = createClient({ url: ':memory:' });
+  db = drizzle(client) as unknown as Database;
+  await runMigrations(db);
 });
-
-afterEach(async () => {
-  await rm(scratch, { recursive: true, force: true });
+afterEach(() => {
+  client.close();
 });
 
 describe('tenant write gate on the single-tenant (SQLite) schema', () => {

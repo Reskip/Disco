@@ -46,8 +46,8 @@ describe('resolveCodexAppServerChildEnvironment', () => {
 
 describe('automaticWorkspaceApprovalResponse', () => {
   const boundary = {
-    userWorkspaceRoot: 'E:/Disco/data/disco/worktrees/user-reskip',
-    worktreesRoot: 'E:/Disco/data/disco/worktrees',
+    userWorkspaceRoot: 'E:/Disco/data/disco/users/user-owner',
+    worktreesRoot: 'E:/Disco/data/disco/users',
   };
 
   it('accepts current app-server command and file approvals for the session', () => {
@@ -90,8 +90,8 @@ describe('automaticWorkspaceApprovalResponse', () => {
 
   it('never grants sibling-user, worktrees-root, ancestor, or glob access', () => {
     for (const requestedPath of [
-      'E:/Disco/data/disco/worktrees/user-zsy',
-      'E:/Disco/data/disco/worktrees',
+      'E:/Disco/data/disco/users/user-other',
+      'E:/Disco/data/disco/users',
       'E:/Disco/data/disco',
     ]) {
       expect(
@@ -128,7 +128,7 @@ describe('automaticWorkspaceApprovalResponse', () => {
         {
           cwd: boundary.userWorkspaceRoot,
           additionalPermissions: {
-            fileSystem: { read: ['E:/Disco/data/disco/worktrees/user-zsy'] },
+            fileSystem: { read: ['E:/Disco/data/disco/users/user-other'] },
           },
         },
         boundary
@@ -137,7 +137,7 @@ describe('automaticWorkspaceApprovalResponse', () => {
     expect(
       automaticWorkspaceApprovalResponse(
         'item/fileChange/requestApproval',
-        { grantRoot: 'E:/Disco/data/disco/worktrees' },
+        { grantRoot: 'E:/Disco/data/disco/users' },
         boundary
       )
     ).toEqual({ decision: 'decline' });

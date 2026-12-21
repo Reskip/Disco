@@ -33,11 +33,6 @@ import type {
   Message,
   MessageCreate,
   MessagePatch,
-  OpenCodeModelCatalog,
-  OpenCodeOAuthAttempt,
-  OpenCodeOAuthAttemptPatch,
-  OpenCodeOAuthConnectRequest,
-  OpenCodeProviderSettings,
   PatchAgentInput,
   PatchAgenticToolPreset,
   PermissionMode,
@@ -112,6 +107,8 @@ export type FindResult<T> = Paginated<T> | T[];
 
 export interface SessionPromptRequest {
   prompt: string;
+  /** Latest widget proposal visible to the sender, never an approval by itself. */
+  widgetPlanId?: string;
   permissionMode?: PermissionMode;
   stream?: boolean;
   /** Add guidance to the active Codex turn instead of creating a queued Task. */
@@ -229,8 +226,6 @@ export interface ServiceTypes {
   'runtime-capabilities': RuntimeCapabilityDefinition;
   leaderboard: LeaderboardEntry;
   'session-search': SessionSearchMatch;
-  'opencode-auth': OpenCodeProviderSettings;
-  'opencode-models': OpenCodeModelCatalog;
 }
 
 /**
@@ -309,27 +304,6 @@ export type AgenticToolPresetsService = DiscoService<
   never,
   PatchAgenticToolPreset
 >;
-
-export interface OpenCodeAuthService {
-  find(params?: Params): Promise<OpenCodeProviderSettings>;
-  get(attemptId: string, params?: Params): Promise<OpenCodeOAuthAttempt>;
-  create(
-    data:
-      | { providerId: string; apiKey: string; metadata?: Record<string, string> }
-      | OpenCodeOAuthConnectRequest,
-    params?: Params
-  ): Promise<OpenCodeProviderSettings | OpenCodeOAuthAttempt>;
-  patch(
-    attemptId: string,
-    data: OpenCodeOAuthAttemptPatch,
-    params?: Params
-  ): Promise<OpenCodeOAuthAttempt>;
-  remove(providerId: string, params?: Params): Promise<OpenCodeProviderSettings>;
-}
-
-export interface OpenCodeModelsService {
-  find(params?: Params): Promise<OpenCodeModelCatalog>;
-}
 
 /**
  * Marketplace connect command endpoint.
@@ -458,8 +432,6 @@ export interface DiscoClient extends Omit<Application<ServiceTypes>, 'service'> 
   service(path: 'agent-capabilities'): AgentCapabilitiesService;
   service(path: 'runtime-capabilities'): RuntimeCapabilitiesService;
   service(path: 'agents'): AgentsService;
-  service(path: 'opencode-auth'): OpenCodeAuthService;
-  service(path: 'opencode-models'): OpenCodeModelsService;
   service(path: 'leaderboard'): LeaderboardService;
   service(path: 'codex-models'): { find(params?: Params): Promise<CodexModelCatalog> };
   service(path: 'codex-quota'): { find(params?: Params): Promise<CodexWeeklyQuota> };

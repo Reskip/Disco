@@ -14,7 +14,6 @@ vi.mock('../../store/discoStore', () => ({
   useDiscoStore: (selector: (state: unknown) => unknown) =>
     selector({
       agenticToolSettingsByName: new Map([
-        ['claude-code', { inline_configuration_allowed: storeSettings.inlineAllowed }],
         ['codex', { inline_configuration_allowed: storeSettings.inlineAllowed }],
       ]),
     }),
@@ -29,7 +28,7 @@ vi.mock('../ModelSelector', async () => {
       <button
         type="button"
         data-testid="model-change"
-        onClick={() => onChange({ mode: 'alias', model: 'claude-haiku-4-5' })}
+        onClick={() => onChange({ mode: 'alias', model: 'custom-model' })}
       >
         change model
       </button>
@@ -57,7 +56,7 @@ vi.mock('../PermissionModeSelector', async () => {
   return {
     ...actual,
     PermissionModeSelector: ({ onChange }: { onChange: (v: string) => void }) => (
-      <button type="button" data-testid="perm-change" onClick={() => onChange('bypassPermissions')}>
+      <button type="button" data-testid="perm-change" onClick={() => onChange('allow-all')}>
         change perm
       </button>
     ),
@@ -91,9 +90,9 @@ const makeClient = () =>
 const userWithDefault = {
   user_id: 'u1',
   default_agentic_config: {
-    'claude-code': {
-      modelConfig: { model: 'claude-opus-4-8' },
-      permissionMode: 'acceptEdits',
+    codex: {
+      modelConfig: { model: 'gpt-test' },
+      permissionMode: 'auto',
     },
   },
 } as unknown as User;
@@ -102,12 +101,12 @@ function Harness({
   user,
   client = makeClient(),
   initialSource,
-  tool = 'claude-code',
+  tool = 'codex',
 }: {
   user: User;
   client?: DiscoClient | null;
   initialSource?: string;
-  tool?: 'claude-code' | 'codex' | 'gemini';
+  tool?: 'codex';
 }) {
   const [form] = Form.useForm();
   return (
@@ -152,20 +151,18 @@ describe('AgenticConfigChipRow', () => {
     render(<Harness user={userWithDefault} />);
     // Source Select shows the resolved "My default" summary.
     await waitFor(() =>
-      expect(
-        screen.getByText(/My default · Claude Opus 4.8 — 200k · Accept edits/)
-      ).toBeInTheDocument()
+      expect(screen.getByText(/My default · gpt-test · On request/)).toBeInTheDocument()
     );
     // Chips render real values — never "default".
-    expect(screen.getByTestId('model-chip')).toHaveTextContent('Opus 4.8');
-    expect(screen.getByTestId('permission-chip')).toHaveTextContent('Accept edits');
-    expect(screen.getByTestId('effort-chip')).toHaveTextContent('Effort: High');
+    expect(screen.getByTestId('model-chip')).toHaveTextContent('gpt-test');
+    expect(screen.getByTestId('permission-chip')).toHaveTextContent('On request');
+    expect(screen.getByTestId('effort-chip')).toHaveTextContent('Effort: Inherited');
     expect(screen.getByTestId('effort-chip')).not.toHaveTextContent('default');
   });
 
   it('uses semantic, focusable buttons for popover chips', async () => {
     render(<Harness user={userWithDefault} initialSource={USER_DEFAULT_AGENTIC_CONFIGURATION} />);
-    const modelChip = await screen.findByRole('button', { name: 'Model: Opus 4.8 — 200k' });
+    const modelChip = await screen.findByRole('button', { name: 'Model: gpt-test' });
 
     modelChip.focus();
     expect(modelChip).toHaveFocus();
@@ -189,13 +186,17 @@ describe('AgenticConfigChipRow', () => {
           {
             preset_id: 'preset-1',
             name: 'Team preset',
-            tool: 'claude-code',
+            tool: 'codex',
             configuration: {},
           },
         ],
       });
     const client = {
-      service: () => ({ find, on: () => {}, off: () => {} }),
+      service: (name: string) => ({
+        find: name === 'codex-models' ? async () => ({ models: [], default: 'gpt-test' }) : find,
+        on: () => {},
+        off: () => {},
+      }),
     } as unknown as DiscoClient;
 
     render(<Harness user={userWithDefault} client={client} initialSource="preset-1" />);
@@ -225,9 +226,7 @@ describe('AgenticConfigChipRow', () => {
 
   it('flips the Select to Custom (seeded from resolved values) when a chip is edited', async () => {
     render(<Harness user={userWithDefault} />);
-    await waitFor(() =>
-      expect(screen.getByText(/My default · Claude Opus 4.8 — 200k/)).toBeInTheDocument()
-    );
+    await waitFor(() => expect(screen.getByText(/My default · gpt-test/)).toBeInTheDocument());
 
     // Open the model chip popover and change the model.
     fireEvent.click(screen.getByTestId('model-chip'));
@@ -235,56 +234,13 @@ describe('AgenticConfigChipRow', () => {
 
     // Select now reads "Custom"; chip reflects the new model.
     await waitFor(() => expect(screen.getByText('Custom')).toBeInTheDocument());
-    expect(screen.getByTestId('model-chip')).toHaveTextContent('Haiku 4.5');
+    expect(screen.getByTestId('model-chip')).toHaveTextContent('custom-model');
 
     const state = JSON.parse(screen.getByTestId('state').textContent || '{}');
     expect(state.src).toBe('__inline__');
-    expect(state.model).toBe('claude-haiku-4-5');
+    expect(state.model).toBe('custom-model');
     // Permission was seeded from the resolved default, not reset.
-    expect(state.perm).toBe('acceptEdits');
-  });
-
-  it('owns the advisor control from the empty inline state', async () => {
-    render(<Harness user={{ user_id: 'u2' } as User} initialSource="__inline__" />);
-
-    const chip = await screen.findByRole('button', { name: 'Advisor model: Advisor: Off' });
-    fireEvent.click(chip);
-    fireEvent.click(await screen.findByTestId('advisor-select'));
-
-    await waitFor(() => expect(chip).toHaveTextContent('Advisor: advisor-model'));
-  });
-
-  it('surfaces an advisor inherited from "My default" and clears it as a custom override', async () => {
-    const userWithAdvisor = {
-      user_id: 'u4',
-      default_agentic_config: {
-        'claude-code': {
-          modelConfig: { model: 'claude-opus-4-8', advisorModel: 'claude-haiku-4-5' },
-          permissionMode: 'acceptEdits',
-        },
-      },
-    } as unknown as User;
-
-    render(<Harness user={userWithAdvisor} initialSource={USER_DEFAULT_AGENTIC_CONFIGURATION} />);
-
-    // The inherited advisor is visible without first switching to Custom.
-    const chip = await screen.findByTestId('advisor-chip');
-    expect(chip).toHaveTextContent('Advisor: Haiku 4.5');
-
-    fireEvent.click(chip);
-    fireEvent.click(await screen.findByTestId('advisor-clear'));
-
-    await waitFor(() =>
-      expect(screen.getByTestId('advisor-chip')).toHaveTextContent('Advisor: Off')
-    );
-
-    const state = JSON.parse(screen.getByTestId('state').textContent || '{}');
-    // Clearing overrides only this session: the source flips to Custom…
-    expect(state.src).toBe('__inline__');
-    // …seeded from the resolved default, minus the advisor.
-    expect(state.model).toBe('claude-opus-4-8');
-    expect(state.perm).toBe('acceptEdits');
-    expect(state.submittedModelConfig).not.toHaveProperty('advisorModel');
+    expect(state.perm).toBe('auto');
   });
 
   it('shows inherited Codex effort and turns an explicit selection into a custom override', async () => {
@@ -313,18 +269,12 @@ describe('AgenticConfigChipRow', () => {
     expect(screen.getByTestId('effort-chip')).toHaveTextContent('Effort: Medium');
     expect(JSON.parse(screen.getByTestId('state').textContent || '{}').effort).toBe('medium');
   });
-
-  it('does not render effort for unsupported tools', async () => {
-    render(<Harness user={{ user_id: 'gemini-user' } as User} tool="gemini" />);
-    await screen.findByTestId('permission-chip');
-    expect(screen.queryByTestId('effort-chip')).not.toBeInTheDocument();
-  });
 });
 
 const userWithInlineDefault = {
   user_id: 'u3',
-  default_agentic_selection: { 'claude-code': { source: 'inline' } },
-  default_agentic_config: { 'claude-code': { permissionMode: 'acceptEdits' } },
+  default_agentic_selection: { codex: { source: 'inline' } },
+  default_agentic_config: { codex: { permissionMode: 'auto' } },
 } as unknown as User;
 
 function ValidityHarness({
@@ -344,7 +294,7 @@ function ValidityHarness({
   return (
     <Form form={form} initialValues={{ agenticToolPresetId: USER_DEFAULT_AGENTIC_CONFIGURATION }}>
       <AgenticConfigChipRow
-        tool="claude-code"
+        tool="codex"
         client={client}
         mcpServerById={new Map()}
         currentUser={userWithInlineDefault}
@@ -394,7 +344,7 @@ describe('AgenticConfigChipRow config validity', () => {
       data: [
         {
           preset_id: 'workspace-preset',
-          tool: 'claude-code',
+          tool: 'codex',
           name: 'Workspace preset',
           is_default: true,
           configuration: {},

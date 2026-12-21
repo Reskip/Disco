@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { mcpRegistrationSource as source } from '../test/registration.js';
 import { TENANT_IDENTITY_ONLY_SERVICE_PATHS } from './register-hooks.js';
 
 /**
@@ -17,7 +16,7 @@ import { TENANT_IDENTITY_ONLY_SERVICE_PATHS } from './register-hooks.js';
  * rather than per endpoint, so a new caller is covered on the day it lands.
  */
 describe('register-services MCP tenant unit of work', () => {
-  const rawSource = readFileSync(join(__dirname, 'register-services.ts'), 'utf8');
+  const rawSource = source;
   const codeOnly = rawSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
   it('keeps the MCP discovery and OAuth endpoints on the identity-only list', () => {

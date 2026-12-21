@@ -210,7 +210,11 @@ export function createKnowledgeHostClient(config, fetcher = fetch) {
         });
         if (args.query !== undefined) query.set('query', text(args.query, '关键词', true));
         if (source(args.source)) query.set('source', args.source);
-        return request(`/knowledge/entries?${query}`, 'GET', undefined, signal);
+        const listing = await request(`/knowledge/entries?${query}`, 'GET', undefined, signal);
+        return {
+          ...listing,
+          entries: listing.entries.filter((entry) => !entry.needsReview && !entry.historical),
+        };
       }
       if (name === 'disco_knowledge_read') {
         const offset = numberInRange(args.offset, 0, 0, Number.MAX_SAFE_INTEGER);
@@ -225,6 +229,8 @@ export function createKnowledgeHostClient(config, fetcher = fetch) {
           signal
         );
         const page = result.page;
+        if (result.entry?.needsReview || result.entry?.historical)
+          throw new Error('来源变动，暂不可用于回答');
         // Paging is performed by the daemon. Never silently fall back to downloading
         // a whole archive or trim a surrogate pair the server kept together.
         if (

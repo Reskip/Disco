@@ -19,11 +19,6 @@
       "ignore": [],
       "ignoreDependencies": ["@tailwindcss/cli", "tailwindcss"]
     },
-    "apps/disco-docs": {
-      "entry": ["pages/**/*.{md,mdx}", "theme.config.tsx", "next-sitemap.config.cjs"],
-      "ignore": ["components/**"],
-      "ignoreDependencies": ["nextra-theme-docs"]
-    },
     "packages/core": {
       "entry": [
         "src/index.ts",

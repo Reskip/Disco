@@ -59,6 +59,7 @@ export interface WidgetResolverDeps {
   runInTenantDatabaseScope<T>(work: () => Promise<T>): Promise<T>;
   /** Durable, short-transaction state machine shared by every daemon. */
   resolutionStore: WidgetResolutionStore;
+  latestPlanId?: (sessionId: string) => Promise<string | undefined>;
   /** Tenant-scoped custom-event publisher; production must not emit globally. */
   publishResolved?(payload: Record<string, unknown>): void;
 }
@@ -158,6 +159,14 @@ async function doResolveWidget(
   // 2. Authorize using the context loaded above.
   if (!canResolveWidget(caller, session)) {
     throw new Forbidden('Only the Session owner may resolve this widget.');
+  }
+
+  if (
+    widget.widget_type === 'questions' &&
+    (widget.params as { widgetPlan?: unknown })?.widgetPlan &&
+    (await deps.latestPlanId?.(message.session_id)) !== widgetId
+  ) {
+    throw new Conflict('方案已更新，请使用最新的确认表。');
   }
 
   // 3. Idempotency: only 'pending' widgets can be resolved.

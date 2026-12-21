@@ -5,7 +5,6 @@ import { inspectCodexAuthViaExecutor } from '../utils/executor-codex-auth.js';
 import { createCheckAuthService } from './check-auth';
 import { resolveCodexCredentialRoute } from './codex-auth-shared.js';
 
-const claudeQueryMock = vi.hoisted(() => vi.fn());
 const usesServerSharedCodexAuthMock = vi.hoisted(() => vi.fn(() => false));
 
 vi.mock('@disco/core/config', async () => {
@@ -14,16 +13,6 @@ vi.mock('@disco/core/config', async () => {
     ...actual,
     resolveApiKey: vi.fn(),
     isTenantAgenticToolEnabled: vi.fn(),
-  };
-});
-
-vi.mock('@disco/core/agentic-integrations', async () => {
-  const actual = await vi.importActual<typeof import('@disco/core/agentic-integrations')>(
-    '@disco/core/agentic-integrations'
-  );
-  return {
-    ...actual,
-    loadManagedAgenticToolSdk: vi.fn(async () => ({ query: claudeQueryMock })),
   };
 });
 
@@ -48,13 +37,6 @@ const inspectCodexAuthViaExecutorMock = vi.mocked(inspectCodexAuthViaExecutor);
 const resolveCodexCredentialRouteMock = vi.mocked(resolveCodexCredentialRoute);
 const TEST_DB = { run: vi.fn() } as never;
 
-function mockClaudeAccount(account: Record<string, unknown> | null) {
-  claudeQueryMock.mockReturnValue({
-    accountInfo: vi.fn(async () => account),
-    close: vi.fn(),
-  } as never);
-}
-
 const service = () => {
   const delegate = createCheckAuthService(TEST_DB);
   return {
@@ -65,96 +47,11 @@ const service = () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-  delete process.env.ANTHROPIC_API_KEY;
   isTenantAgenticToolEnabledMock.mockResolvedValue(true);
   resolveApiKeyMock.mockResolvedValue({ apiKey: undefined, source: 'none', useNativeAuth: false });
   usesServerSharedCodexAuthMock.mockReturnValue(false);
 });
 
-// #1867 — Claude subscription-token handling (kept verbatim; `authenticated`
-// boolean is the derived convenience these assertions rely on).
-describe('check-auth Claude subscription tokens', () => {
-  it('validates a raw claude setup-token as OAuth instead of an Anthropic API key', async () => {
-    mockClaudeAccount({ tokenSource: 'CLAUDE_CODE_OAUTH_TOKEN' });
-
-    const result = await service().create({ tool: 'claude-code', apiKey: 'sk-ant-oat01-test' });
-
-    expect(result).toMatchObject({ authenticated: true, method: 'oauth' });
-    expect(claudeQueryMock).toHaveBeenCalledTimes(1);
-    expect(claudeQueryMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        options: expect.objectContaining({
-          env: expect.objectContaining({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-test' }),
-        }),
-      })
-    );
-    expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
-    expect(resolveApiKeyMock).not.toHaveBeenCalled();
-  });
-
-  it('checks stored CLAUDE_CODE_OAUTH_TOKEN when no Anthropic API key is configured', async () => {
-    resolveApiKeyMock
-      .mockResolvedValueOnce({ apiKey: undefined, source: 'none', useNativeAuth: false })
-      .mockResolvedValueOnce({
-        apiKey: 'sk-ant-oat01-stored',
-        source: 'user',
-        useNativeAuth: false,
-      });
-    mockClaudeAccount({ tokenSource: 'CLAUDE_CODE_OAUTH_TOKEN' });
-
-    const result = await service().create({ tool: 'claude-code' }, {
-      user: { user_id: 'user-1' },
-    } as never);
-
-    expect(result).toMatchObject({ authenticated: true, method: 'oauth' });
-    expect(claudeQueryMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        options: expect.objectContaining({
-          env: expect.objectContaining({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-stored' }),
-        }),
-      })
-    );
-    expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
-    expect(resolveApiKeyMock).toHaveBeenNthCalledWith(1, 'ANTHROPIC_API_KEY', {
-      userId: 'user-1',
-      db: TEST_DB,
-      tool: 'claude-code',
-    });
-    expect(resolveApiKeyMock).toHaveBeenNthCalledWith(2, 'CLAUDE_CODE_OAUTH_TOKEN', {
-      userId: 'user-1',
-      db: TEST_DB,
-      tool: 'claude-code',
-    });
-  });
-
-  it('treats missing subscription account metadata as unknown, not rejected', async () => {
-    resolveApiKeyMock
-      .mockResolvedValueOnce({ apiKey: undefined, source: 'none', useNativeAuth: false })
-      .mockResolvedValueOnce({
-        apiKey: 'sk-ant-oat01-stored',
-        source: 'user',
-        useNativeAuth: false,
-      });
-    mockClaudeAccount(null);
-
-    const result = await service().create({ tool: 'claude-code' }, {
-      user: { user_id: 'user-1' },
-    } as never);
-
-    expect(result.status).toBe('unknown');
-  });
-
-  it('treats the SDK tokenSource "none" sentinel as unknown', async () => {
-    mockClaudeAccount({ tokenSource: 'none' });
-
-    const result = await service().create({ tool: 'claude-code', apiKey: 'sk-ant-oat01-test' });
-
-    expect(result.status).toBe('unknown');
-  });
-});
-
-// Round-3 — honest tri-state / fail-safe distinctions layered on top of #1867.
 describe('check-auth tri-state', () => {
   const params = { user: { user_id: 'user-1' } } as never;
 
@@ -187,18 +84,18 @@ describe('check-auth tri-state', () => {
     expect(resolveApiKeyMock).not.toHaveBeenCalled();
   });
 
-  it('claude stored API key rejected with 401 → unauthenticated', async () => {
+  it('codex stored API key rejected with 401 → unauthenticated', async () => {
     resolveApiKeyMock.mockResolvedValue({ apiKey: 'sk-bad', source: 'user', useNativeAuth: false });
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue({ ok: false, status: 401 } as Response);
 
-    const result = await service().create({ tool: 'claude-code' }, params);
+    const result = await service().create({ tool: 'codex' }, params);
     expect(result.status).toBe('unauthenticated');
     fetchMock.mockRestore();
   });
 
-  it('claude API key check that times out / errors → unknown (not proof of no auth)', async () => {
+  it('codex API key check that times out / errors → unknown (not proof of no auth)', async () => {
     resolveApiKeyMock.mockResolvedValue({
       apiKey: 'sk-maybe',
       source: 'user',
@@ -206,12 +103,12 @@ describe('check-auth tri-state', () => {
     });
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network down'));
 
-    const result = await service().create({ tool: 'claude-code' }, params);
+    const result = await service().create({ tool: 'codex' }, params);
     expect(result.status).toBe('unknown');
     fetchMock.mockRestore();
   });
 
-  it('claude provider 5xx → unknown', async () => {
+  it('codex provider 5xx → unknown', async () => {
     resolveApiKeyMock.mockResolvedValue({
       apiKey: 'sk-maybe',
       source: 'user',
@@ -221,24 +118,8 @@ describe('check-auth tri-state', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue({ ok: false, status: 503 } as Response);
 
-    const result = await service().create({ tool: 'claude-code' }, params);
+    const result = await service().create({ tool: 'codex' }, params);
     expect(result.status).toBe('unknown');
-    fetchMock.mockRestore();
-  });
-
-  it('gemini with no scoped API key → unauthenticated', async () => {
-    const result = await service().create({ tool: 'gemini' }, params);
-    expect(result.status).toBe('unauthenticated');
-  });
-
-  it('gemini with a valid API key → authenticated', async () => {
-    resolveApiKeyMock.mockResolvedValue({ apiKey: 'g-key', source: 'user', useNativeAuth: false });
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue({ ok: true, status: 200 } as Response);
-
-    const result = await service().create({ tool: 'gemini' }, params);
-    expect(result.status).toBe('authenticated');
     fetchMock.mockRestore();
   });
 
@@ -247,17 +128,12 @@ describe('check-auth tri-state', () => {
     expect(result.status).toBe('unauthenticated');
   });
 
-  it('opencode is always authenticated', async () => {
-    const result = await service().create({ tool: 'opencode' }, params);
-    expect(result.status).toBe('authenticated');
-  });
-
   it('a raw key that 401s → unauthenticated (settings "Test Connection")', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue({ ok: false, status: 401 } as Response);
 
-    const result = await service().create({ tool: 'claude-code', apiKey: 'sk-typed' }, params);
+    const result = await service().create({ tool: 'codex', apiKey: 'sk-typed' }, params);
     expect(result.status).toBe('unauthenticated');
     fetchMock.mockRestore();
   });

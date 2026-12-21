@@ -11,24 +11,23 @@ import {
 } from '@disco/core/db';
 import { BadRequest, Forbidden, NotAuthenticated, NotFound } from '@disco/core/feathers';
 import {
-  hasMinimumRole,
+  type AuthenticatedParams,
   ROLES,
   type CodexSkillCatalogEntry,
   type CodexSkillRuntimeEntry,
   type CodexSkillSettingsPatch,
   type CodexSkillSource,
   type DiscoSkillInstallInput,
-  type DiscoSkillLifecycleRecord,
   type Params,
   type UserID,
 } from '@disco/core/types';
-import { isAgentCapabilityEnabled } from './agent-capabilities.js';
+import { discoverAgentCapabilityFiles } from './agent-capabilities.js';
 import {
   clearSkillCatalogCache,
   readSkillCatalogCache,
   writeSkillCatalogCache,
 } from './skill-catalog-cache.js';
-import { installManagedDiscoSkill, patchManagedDiscoSkill } from './skill-lifecycle.js';
+import { installManagedDiscoSkill, patchManagedDiscoSkill, personalSkillDirectory } from './skill-lifecycle.js';
 
 type DiscoveredCodexSkill = Omit<CodexSkillCatalogEntry, 'enabled'> & {
   skillPath: string;
@@ -208,46 +207,6 @@ function scanCodexHome(codexHome: string): DiscoveredCodexSkill[] {
   return [...systemSkills, ...pluginSkills];
 }
 
-function scanDiscoLocalSkills(env: NodeJS.ProcessEnv): DiscoveredCodexSkill[] {
-  const dataHome = env.DISCO_DATA_HOME?.trim() || path.join(os.homedir(), '.disco');
-  return scanSkillTree({
-    root: path.join(dataHome, 'skills'),
-    stablePrefix: 'disco:skills',
-    source: 'disco-local',
-    sourceDetail: () => 'Disco 本地安装',
-    maxDepth: 3,
-  });
-}
-
-function discoLocalSkillsRoot(env: NodeJS.ProcessEnv = process.env): string {
-  const dataHome = env.DISCO_DATA_HOME?.trim() || path.join(os.homedir(), '.disco');
-  return path.resolve(dataHome, 'skills');
-}
-
-function scanAgentWorkspaceSkills(workspacePath: string): DiscoveredCodexSkill[] {
-  const root = path.resolve(workspacePath);
-  return scanSkillTree({
-    root: path.join(root, 'skills'),
-    stablePrefix: `agent:${createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0, 16)}`,
-    source: 'agent-generated',
-    sourceDetail: () => '当前智能体自生成',
-    maxDepth: 2,
-  }).map((skill) => ({
-    ...skill,
-    available: true,
-  }));
-}
-
-function resolveAgentWorkspaceRoot(workspacePath: string): string | undefined {
-  let candidate = path.resolve(workspacePath);
-  while (true) {
-    if (existsSync(path.join(candidate, '.disco', 'agent.json'))) return candidate;
-    const parent = path.dirname(candidate);
-    if (parent === candidate) return undefined;
-    candidate = parent;
-  }
-}
-
 export function discoverCodexSkills(
   env: NodeJS.ProcessEnv = process.env,
   now = Date.now()
@@ -259,9 +218,6 @@ export function discoverCodexSkills(
     for (const skill of scanCodexHome(codexHome)) {
       if (!deduplicated.has(skill.id)) deduplicated.set(skill.id, skill);
     }
-  }
-  for (const skill of scanDiscoLocalSkills(env)) {
-    if (!deduplicated.has(skill.id)) deduplicated.set(skill.id, skill);
   }
   const entries = [...deduplicated.values()].sort(
     (left, right) =>
@@ -275,78 +231,62 @@ export function clearCodexSkillCatalogCache(): void {
   clearSkillCatalogCache();
 }
 
+function viewer(params?: Params) {
+  const user = (params as AuthenticatedParams | undefined)?.user;
+  if (!user?.user_id) throw new NotAuthenticated('Authentication required');
+  return { ownerUserId: user.user_id, official: user.role === ROLES.SUPERADMIN && !user._isServiceAccount };
+}
+
+// Only official discovery is cached globally. Join private files and names per request.
 async function catalogWithSettings(
   db: SkillSettingsDatabase,
-  workspacePath?: string
+  options: {ownerUserId: string; official?: boolean; agentId?: string; allAgents?: boolean}
 ): Promise<Array<DiscoveredCodexSkill & { enabled: boolean }>> {
-  const overrides = await new CodexSkillSettingsRepository(db).find();
-  const lifecycleRecords = await new SkillLifecycleRepository(db).findRecords();
-  const sharedRecords = new Map(
-    lifecycleRecords
-      .filter((record) => record.scope === 'shared' && record.status !== 'uninstalled')
-      .map((record) => [normalizeRelative(record.relative_path).toLowerCase(), record])
+  const entries: Array<DiscoveredCodexSkill & { enabled: boolean }> = [];
+  if (options.official) {
+    const overrides = await new CodexSkillSettingsRepository(db).find();
+    for (const skill of discoverCodexSkills()) {
+      entries.push({...skill, enabled: skill.available && (overrides[skill.id] ?? true)});
+    }
+  }
+  const owner = options.ownerUserId;
+  if (!owner) return entries;
+  const records = (await new SkillLifecycleRepository(db).findRecords()).filter(
+    r => r.owner_user_id === owner && r.status !== 'uninstalled'
   );
-  const sharedRoot = discoLocalSkillsRoot();
-  const shared = discoverCodexSkills().map((skill) => {
-    const relativePath = normalizeRelative(
-      path.relative(sharedRoot, skill.skillPath)
-    ).toLowerCase();
-    const lifecycle = skill.source === 'disco-local' ? sharedRecords.get(relativePath) : undefined;
-    return {
-      ...skill,
-      id: lifecycle?.id ?? skill.id,
-      lifecycle,
-      enabled: lifecycle
-        ? skill.available && lifecycle.status === 'enabled'
-        : skill.available && (overrides[skill.id] ?? true),
-    };
-  });
-  if (!workspacePath) return shared;
-  const agentWorkspace = resolveAgentWorkspaceRoot(workspacePath);
-  if (!agentWorkspace) return shared;
-  const candidateAgentRecords = lifecycleRecords.filter(
-    (record) => record.scope === 'agent' && record.status !== 'uninstalled' && record.agent_id
-  );
-  const agentRepository = new AgentRepository(db);
-  const matchingAgentRecords = (
-    await Promise.all(
-      candidateAgentRecords.map(async (record) => {
-        const agent = await agentRepository.findById(record.agent_id!);
-        return agent?.workspace_path &&
-          path.resolve(agent.workspace_path) === path.resolve(agentWorkspace)
-          ? record
-          : null;
-      })
-    )
-  ).filter((record): record is DiscoSkillLifecycleRecord => Boolean(record));
-  const agentRecords = new Map(
-    matchingAgentRecords.map((record) => [
-      normalizeRelative(record.relative_path).toLowerCase(),
-      record,
-    ])
-  );
-  const agentSkills = scanAgentWorkspaceSkills(agentWorkspace).map((skill) => {
-    const relativePath = normalizeRelative(path.relative(agentWorkspace, skill.skillPath));
-    const lifecycle = agentRecords.get(relativePath.toLowerCase());
-    return {
-      ...skill,
-      id: lifecycle?.id ?? skill.id,
-      lifecycle,
-      enabled:
-        skill.available &&
-        (lifecycle
-          ? lifecycle.status === 'enabled'
-          : isAgentCapabilityEnabled(agentWorkspace, 'skill', relativePath)),
-    };
-  });
-  return [...shared, ...agentSkills];
+  for (const lifecycle of records) {
+    if (lifecycle.scope !== 'shared') continue;
+    const skillPath = path.join(personalSkillDirectory(owner,lifecycle.slug), 'SKILL.md');
+    if (!existsSync(skillPath)) continue;
+    entries.push({ ...discoveredSkill({stableKey:lifecycle.id,skillPath,fallbackName:lifecycle.name,source:'disco-local',sourceDetail:'账号通用'}),
+      id:lifecycle.id, lifecycle, enabled:lifecycle.status === 'enabled' });
+  }
+  if (!options.allAgents && !options.agentId) return entries;
+  const repo = new AgentRepository(db);
+  const agents = options.allAgents ? await repo.findAll(owner) : [await repo.findOwnedById(options.agentId!,owner)];
+  for (const agent of agents) {
+    if (!agent || agent.created_by !== owner || agent.state !== 'ready' || agent.archived) continue;
+    const byPath = new Map(records.filter(r => r.scope === 'agent' && r.agent_id === agent.agent_id)
+      .map(r => [normalizeRelative(r.relative_path).toLowerCase(),r]));
+    for (const item of discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path, true)) {
+      const lifecycle = byPath.get(item.relative_path.toLowerCase());
+      entries.push({
+        id: item.id, name:item.name, description:item.description,
+        agent:{id:agent.agent_id, name:agent.display_name, capabilityId:item.id},
+        source:'agent-generated',source_detail:`智能体 · ${agent.display_name}`,
+        available:true, skillPath:item.absolutePath, lifecycle,
+        enabled:lifecycle ? lifecycle.status === 'enabled' : item.enabled
+      });
+    }
+  }
+  return entries;
 }
 
 export async function resolveCodexSkillRuntimeEntries(
   db: SkillSettingsDatabase,
-  options: { workspacePath?: string } = {}
+  options: {ownerUserId: string; agentId?: string}
 ): Promise<CodexSkillRuntimeEntry[]> {
-  return (await catalogWithSettings(db, options.workspacePath)).map((skill) => ({
+  return (await catalogWithSettings(db, {...options, official:true})).map((skill) => ({
     path: skill.skillPath,
     enabled: skill.enabled,
   }));
@@ -360,12 +300,13 @@ function publicEntry(skill: DiscoveredCodexSkill & { enabled: boolean }): CodexS
 export class CodexSkillsService {
   constructor(private db: TenantScopeAwareDatabase) {}
 
-  async find(_params?: Params): Promise<CodexSkillCatalogEntry[]> {
-    return (await catalogWithSettings(this.db)).map(publicEntry);
+  async find(params?: Params): Promise<CodexSkillCatalogEntry[]> {
+    const include = params?.query?.include_agent_skills;
+    return (await catalogWithSettings(this.db, {...viewer(params), allAgents: include === true || include === 'true'})).map(publicEntry);
   }
 
-  async get(id: string, _params?: Params): Promise<CodexSkillCatalogEntry> {
-    const skill = (await catalogWithSettings(this.db)).find((entry) => entry.id === id);
+  async get(id: string, params?: Params): Promise<CodexSkillCatalogEntry> {
+    const skill = (await catalogWithSettings(this.db, viewer(params))).find((entry) => entry.id === id);
     if (!skill) throw new NotFound(`Skill not found: ${id}`);
     return publicEntry(skill);
   }
@@ -380,7 +321,7 @@ export class CodexSkillsService {
       defaultScope: 'shared',
       sourceSessionId: data.source_session_id ?? null,
     });
-    const skill = (await catalogWithSettings(this.db)).find((entry) => entry.id === record.id);
+    const skill = (await catalogWithSettings(this.db, viewer(params))).find((entry) => entry.id === record.id);
     if (!skill) throw new NotFound(`Installed skill not found: ${record.id}`);
     return publicEntry(skill);
   }
@@ -392,20 +333,18 @@ export class CodexSkillsService {
   ): Promise<CodexSkillCatalogEntry> {
     const actorUserId = (params as { user?: { user_id?: UserID } } | undefined)?.user?.user_id;
     if (!actorUserId) throw new NotAuthenticated('Authentication required');
-    const actorRole = (params as { user?: { role?: string } } | undefined)?.user?.role;
-    const isAdmin = hasMinimumRole(actorRole, ROLES.ADMIN);
+    const {official} = viewer(params);
     const managed = await new SkillLifecycleRepository(this.db).findRecord(id);
     if (managed) {
       // The global settings endpoint is the authority for shared skills only.
       // Agent-scoped skills must be managed through agent-capabilities so that
       // ownership and the selected Agent workspace are both verified.
-      if (managed.scope !== 'shared') throw new NotFound(`Skill not found: ${id}`);
+      if (managed.owner_user_id !== actorUserId || managed.scope !== 'shared') throw new NotFound(`Skill not found: ${id}`);
       const updated = await patchManagedDiscoSkill({
         db: this.db,
         actorUserId,
         skillId: id,
         patch: data,
-        allowSharedAdminOverride: isAdmin,
       });
       if (updated.status === 'uninstalled') {
         return {
@@ -420,15 +359,15 @@ export class CodexSkillsService {
           lifecycle: updated,
         };
       }
-      const refreshed = (await catalogWithSettings(this.db)).find((entry) => entry.id === id);
+      const refreshed = (await catalogWithSettings(this.db, viewer(params))).find((entry) => entry.id === id);
       if (!refreshed) throw new NotFound(`Skill not found after update: ${id}`);
       return publicEntry(refreshed);
     }
     if (typeof data?.enabled !== 'boolean') {
       throw new BadRequest('Official Codex skills only support enabled changes');
     }
-    if (!isAdmin) throw new Forbidden('Only administrators can manage Codex official skills');
-    const skill = discoverCodexSkills().find((entry) => entry.id === id);
+    if (!official) throw new Forbidden('Only superadministrators can manage Codex official skills');
+    const skill = discoverCodexSkills().find((entry) => entry.source === 'codex-sync' && entry.id === id);
     if (!skill) throw new NotFound(`Skill not found: ${id}`);
     if (data.enabled && !skill.available) {
       throw new BadRequest(skill.unavailable_reason || 'This skill is unavailable in Disco.');

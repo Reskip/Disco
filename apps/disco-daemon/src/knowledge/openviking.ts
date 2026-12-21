@@ -8,6 +8,7 @@ import type {
   KnowledgeOwner,
   KnowledgeSummaryProgress,
 } from '@disco/core/types';
+import type { EditorialJob } from './editorial.js';
 
 /** Provision one OpenViking account per authenticated Disco owner. */
 export function openVikingAccountId(owner: KnowledgeOwner): string {
@@ -31,6 +32,7 @@ export interface OpenVikingIdentity {
 
 export interface OpenVikingOptions {
   baseUrl: string;
+  indexRoot?: 'entries' | 'conversations-v2';
   resolveIdentity: (
     owner: KnowledgeOwner
   ) => OpenVikingIdentity | undefined | Promise<OpenVikingIdentity | undefined>;
@@ -57,6 +59,7 @@ export interface OpenVikingSearchHit {
 }
 
 export interface KnowledgeSummary {
+  editorial?: unknown;
   abstract: string;
   overview: string;
   title?: string;
@@ -95,6 +98,9 @@ const providerMessages: Record<string, string> = {
   SUMMARY_TIMEOUT: '模型响应超时，稍后重试；原文已保留',
   SUMMARY_PROCESS_TIMEOUT: '本轮摘要处理超时，稍后重试；原文与已完成结果已保留',
   SUMMARY_FORMAT_INVALID: '摘要返回格式不完整，将稍后重新整理；原文保持可用',
+  SUMMARY_CITATION_INVALID: '模型提供的引用缺失或无法唯一对应到原文，后台会重新提取。',
+  SUMMARY_TEXT_INVALID: '生成的标题或正文不符合词条要求，后台会重新整理。',
+  SUMMARY_FIELDS_INVALID: '模型返回的内容缺少必要字段或结构不符合要求，后台会重新整理。',
   SUMMARY_EMPTY: '摘要模型未返回内容，将稍后重新整理',
   SUMMARY_INCOMPLETE: '摘要响应中途结束，将稍后重试；原文已保留',
   SUMMARY_NETWORK: '摘要服务连接失败，将稍后自动重试',
@@ -116,6 +122,9 @@ const summaryRetryMs: Record<string, number> = {
   SUMMARY_TIMEOUT: 60_000,
   SUMMARY_PROCESS_TIMEOUT: 60_000,
   SUMMARY_FORMAT_INVALID: 300_000,
+  SUMMARY_CITATION_INVALID: 300_000,
+  SUMMARY_TEXT_INVALID: 300_000,
+  SUMMARY_FIELDS_INVALID: 300_000,
   SUMMARY_EMPTY: 300_000,
   SUMMARY_INCOMPLETE: 300_000,
   SUMMARY_FAILED: 300_000,
@@ -175,8 +184,10 @@ function summaryProgress(value: unknown): KnowledgeSummaryProgress | undefined {
   const input = record(value);
   if (
     !input ||
-    !['queued', 'waiting_model', 'processing'].includes(String(input.phase)) ||
-    !['map', 'reduce'].includes(String(input.stage)) ||
+    typeof input.phase !== 'string' ||
+    !['queued', 'waiting_model', 'processing'].includes(input.phase) ||
+    typeof input.stage !== 'string' ||
+    !['map', 'reduce'].includes(input.stage) ||
     !Number.isSafeInteger(input.completed) ||
     !Number.isSafeInteger(input.total) ||
     Number(input.completed) < 0 ||
@@ -196,11 +207,18 @@ function summaryProgress(value: unknown): KnowledgeSummaryProgress | undefined {
       !Number.isFinite(Date.parse(input.requestStartedAt)))
   )
     return undefined;
+  const operation = input.operation;
+  const knownOperation =
+    operation === 'extract' ||
+    operation === 'decide' ||
+    operation === 'write' ||
+    operation === 'review';
   return {
     phase: input.phase as KnowledgeSummaryProgress['phase'],
     stage: input.stage as KnowledgeSummaryProgress['stage'],
     completed: Number(input.completed),
     total: Number(input.total),
+    ...(knownOperation ? { operation } : {}),
     ...(input.stageLevel !== undefined ? { stageLevel: Number(input.stageLevel) } : {}),
     ...(input.phase === 'waiting_model'
       ? { requestStartedAt: input.requestStartedAt as string }
@@ -359,8 +377,6 @@ export class OpenVikingClient {
   private readonly fetcher: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly indexTimeoutMs: number;
-  private readonly summaryTimeoutMs: number;
-  private readonly summaryRequestTimeoutMs: number;
   private readonly summaryCancelTimeoutMs: number;
   /** Keep accepted work across retries instead of submitting it a second time. */
   private readonly pendingBatches = new Map<string, unknown>();
@@ -375,8 +391,6 @@ export class OpenVikingClient {
     this.fetcher = options.fetch ?? fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
     this.indexTimeoutMs = options.indexTimeoutMs ?? 180_000;
-    this.summaryTimeoutMs = options.summaryTimeoutMs ?? 300_000;
-    this.summaryRequestTimeoutMs = options.summaryRequestTimeoutMs ?? 180_000;
     this.summaryCancelTimeoutMs = options.summaryCancelTimeoutMs ?? 5000;
   }
 
@@ -507,7 +521,8 @@ export class OpenVikingClient {
 
   private root(owner: KnowledgeOwner): string {
     // The owner prefix is defence in depth if an operator misbinds a credential.
-    return `viking://user/library/resources/disco/${openVikingAccountId(owner)}/entries`;
+    const root = this.options.indexRoot === 'conversations-v2' ? 'conversations-v2' : 'disco';
+    return `viking://user/library/resources/${root}/${openVikingAccountId(owner)}/entries`;
   }
 
   documentUri(owner: KnowledgeOwner, id: string): string {
@@ -854,8 +869,12 @@ export class OpenVikingClient {
   }
 
   async delete(owner: KnowledgeOwner, id: string): Promise<void> {
-    const uri = `${this.root(owner)}/${safeEntryId(id)}`;
     await this.forgetSummary(owner, id);
+    return this.evictIndex(owner, id);
+  }
+
+  async evictIndex(owner: KnowledgeOwner, id: string): Promise<void> {
+    const uri = `${this.root(owner)}/${safeEntryId(id)}`;
     const identity = await this.identity(owner);
     let removal: unknown;
     try {
@@ -891,7 +910,9 @@ export class OpenVikingClient {
       instructions?: string;
       sources?: KnowledgeSummarySource[];
       forceSynthesis?: boolean;
+      editorial?: EditorialJob;
       onProgress?: (progress: KnowledgeSummaryProgress) => void;
+      onUsage?: () => void;
     }
   ): Promise<KnowledgeSummaryResult> {
     openVikingAccountId(owner);
@@ -1006,12 +1027,20 @@ export class OpenVikingClient {
         }
         reject(new OpenVikingError('资料摘要未生成，原文与索引保持可用', code));
       };
-      const timer = setTimeout(() => fail('SUMMARY_PROCESS_TIMEOUT'), this.summaryTimeoutMs);
+      // Long wiki requests can run through extended reasoning. Only explicit
+      // budgets can end them. The voice and legacy bridges keep their defaults.
+      const wiki = document.editorial?.pipeline === 'wiki-v3';
+      const processMs = this.options.summaryTimeoutMs ?? (wiki ? undefined : 300_000);
+      const requestMs = this.options.summaryRequestTimeoutMs ?? (wiki ? undefined : 180_000);
+      const timer =
+        processMs === undefined
+          ? undefined
+          : setTimeout(() => fail('SUMMARY_PROCESS_TIMEOUT'), processMs);
       const updateProgress = (progress: KnowledgeSummaryProgress) => {
         if (settled) return;
-        if (progress.phase === 'waiting_model') {
+        if (progress.phase === 'waiting_model' && requestMs !== undefined) {
           // Repeated activity/heartbeats cannot extend an in-flight request.
-          requestTimer ??= setTimeout(() => fail('SUMMARY_TIMEOUT'), this.summaryRequestTimeoutMs);
+          requestTimer ??= setTimeout(() => fail('SUMMARY_TIMEOUT'), requestMs);
         } else {
           clearTimeout(requestTimer);
           requestTimer = undefined;
@@ -1040,6 +1069,9 @@ export class OpenVikingClient {
             if (!discardingProgressLine) {
               try {
                 const event = record(JSON.parse(progressBuffer));
+                if (event?.type === 'summary_usage_ready') document.onUsage?.();
+                if (event?.type === 'summary_usage_unavailable')
+                  console.warn('[knowledge] 本次知识整理用量未能写入');
                 const progress =
                   event?.type === 'summary_progress' ? summaryProgress(event.progress) : undefined;
                 if (progress) updateProgress(progress);
@@ -1091,6 +1123,14 @@ export class OpenVikingClient {
             clearTimeout(timer);
             clearTimeout(requestTimer);
             resolve({ pending: true, progress });
+            return;
+          }
+          if (document.editorial && record(result?.editorial)) {
+            settled = true;
+            release();
+            clearTimeout(timer);
+            clearTimeout(requestTimer);
+            resolve({ editorial: result?.editorial, abstract: '', overview: '' });
             return;
           }
           if (
@@ -1148,6 +1188,7 @@ export class OpenVikingClient {
               : {}),
           })),
           forceSynthesis: document.forceSynthesis === true,
+          editorial: document.editorial,
           scope: openVikingAccountId(owner),
           entry_id: document.id,
         })

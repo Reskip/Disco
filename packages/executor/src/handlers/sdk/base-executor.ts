@@ -25,7 +25,7 @@ import type {
 } from '@disco/core/types';
 import { MessageRole, PROVIDER_CREDENTIAL_FIELDS } from '@disco/core/types';
 import { createFeathersBackedRepositories } from '../../db/feathers-repositories.js';
-import { getCurrentBranch, getGitState } from '../../git/index.js';
+import { readGitState } from '@disco/git';
 import { formatExecutorFailure } from '../../safe-executor-error.js';
 import type { StreamingCallbacks } from '../../sdk-handlers/base/types.js';
 import { normalizeRawSdkResponse } from '../../sdk-handlers/normalizer-factory.js';
@@ -323,16 +323,7 @@ async function captureGitStateForSession(
       return undefined;
     }
 
-    const sha = await getGitState(workingDirectory);
-    let ref = 'unknown';
-    try {
-      ref = await getCurrentBranch(workingDirectory);
-    } catch (error) {
-      console.warn(
-        `[Git SHA Capture] Failed to capture git ref at task ${phase}:`,
-        error instanceof Error ? error.message : String(error)
-      );
-    }
+    const { sha, ref } = await readGitState(workingDirectory);
 
     console.log(
       `[Git SHA Capture] Captured git state at task ${phase}: ${sha.substring(0, 8)}${sha.endsWith('-dirty') ? ' (dirty)' : ''} ref=${ref}`
@@ -520,9 +511,8 @@ export async function executeToolTask(params: {
 
     // Create tool instance using factory function
     // Pass the resolved key (or empty string) and useNativeAuth flag
-    const executorSessionToken = (
-      client as typeof client & { executorSessionToken?: string }
-    ).executorSessionToken;
+    const executorSessionToken = (client as typeof client & { executorSessionToken?: string })
+      .executorSessionToken;
     const tool = createTool(
       ctx.repos,
       resolution.apiKey || '',
@@ -559,8 +549,7 @@ export async function executeToolTask(params: {
       };
       const onSteeringRequested = (task: Task) => consumeSteeringHints(task);
       tasksService.on('steering_requested', onSteeringRequested);
-      detachSteeringListener = () =>
-        tasksService.off('steering_requested', onSteeringRequested);
+      detachSteeringListener = () => tasksService.off('steering_requested', onSteeringRequested);
       consumeSteeringHints(await tasksService.get(taskId));
     }
 

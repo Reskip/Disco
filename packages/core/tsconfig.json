@@ -18,7 +18,6 @@
     "paths": {
       "@disco/core/types": ["./src/types"],
       "@disco/core/db": ["./src/db"],
-      "@disco/core/git": ["./src/git"],
       "@disco/core/api": ["./src/api"]
     }
   },

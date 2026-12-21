@@ -19,7 +19,7 @@ export const SharedCodexSettings: React.FC<SharedCodexSettingsProps> = ({ client
   const [view, setView] = useState<SharedCodexView>('status');
 
   const checkConnection = useCallback(async () => {
-    if (!client) return;
+    if (!client || !canManage) return;
     setProbing(true);
     setError(null);
     try {
@@ -32,12 +32,12 @@ export const SharedCodexSettings: React.FC<SharedCodexSettingsProps> = ({ client
     } finally {
       setProbing(false);
     }
-  }, [client]);
+  }, [client, canManage]);
 
   useEffect(() => {
-    if (!client) return;
+    if (!client || !canManage) return;
     void checkConnection();
-  }, [checkConnection, client]);
+  }, [checkConnection, client, canManage]);
 
   const markConnected = useCallback((_result?: CodexAuthImportResult) => {
     setProbe({
@@ -65,6 +65,7 @@ export const SharedCodexSettings: React.FC<SharedCodexSettingsProps> = ({ client
     }
   }, [canManage, client]);
 
+  if (!canManage) return null;
   const connected = probe?.status === 'authenticated';
 
   return (
@@ -74,19 +75,24 @@ export const SharedCodexSettings: React.FC<SharedCodexSettingsProps> = ({ client
           共享 Codex 连接
         </Typography.Title>
         <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          这台 Disco 服务器只保存一份 Codex 登录。管理员完成绑定后，所有家庭账号都能直接使用，
+          这台 Disco 服务器只保存一份 Codex 登录。超级管理员完成绑定后，所有家庭账号都能直接使用，
           无需分别登录。
         </Typography.Paragraph>
       </div>
 
       {connected ? (
-        <Alert type="success" showIcon title="Codex 已连接" description="当前共享登录可供全部账号使用。" />
+        <Alert
+          type="success"
+          showIcon
+          title="Codex 已连接"
+          description="当前共享登录可供全部账号使用。"
+        />
       ) : probe?.status === 'unauthenticated' ? (
         <Alert
           type="warning"
           showIcon
           title="Codex 尚未连接"
-          description="请由管理员使用设备码登录，或导入现有的 auth.json。"
+          description="请由超级管理员使用设备码登录，或导入现有的 auth.json。"
         />
       ) : null}
 
@@ -96,35 +102,29 @@ export const SharedCodexSettings: React.FC<SharedCodexSettingsProps> = ({ client
         <Button loading={probing} disabled={!client} onClick={() => void checkConnection()}>
           重新检查
         </Button>
-        {canManage ? (
-          <>
-            <Button type={view === 'device' ? 'primary' : 'default'} onClick={() => setView('device')}>
-              设备码登录
+        <Button type={view === 'device' ? 'primary' : 'default'} onClick={() => setView('device')}>
+          设备码登录
+        </Button>
+        <Button type={view === 'import' ? 'primary' : 'default'} onClick={() => setView('import')}>
+          导入 auth.json
+        </Button>
+        {connected ? (
+          <Popconfirm
+            title="移除共享 Codex 登录？"
+            description="移除后，所有 Disco 账号都会暂时无法使用 Codex。"
+            okText="移除"
+            cancelText="取消"
+            okButtonProps={{ danger: true, loading: removing }}
+            onConfirm={() => void removeConnection()}
+          >
+            <Button danger loading={removing}>
+              移除连接
             </Button>
-            <Button type={view === 'import' ? 'primary' : 'default'} onClick={() => setView('import')}>
-              导入 auth.json
-            </Button>
-            {connected ? (
-              <Popconfirm
-                title="移除共享 Codex 登录？"
-                description="移除后，所有 Disco 账号都会暂时无法使用 Codex。"
-                okText="移除"
-                cancelText="取消"
-                okButtonProps={{ danger: true, loading: removing }}
-                onConfirm={() => void removeConnection()}
-              >
-                <Button danger loading={removing}>
-                  移除连接
-                </Button>
-              </Popconfirm>
-            ) : null}
-          </>
-        ) : (
-          <Typography.Text type="secondary">只有管理员可以更换共享登录。</Typography.Text>
-        )}
+          </Popconfirm>
+        ) : null}
       </Space>
 
-      {canManage && view === 'device' ? (
+      {view === 'device' ? (
         <CodexDeviceSignIn
           client={client ?? null}
           onVerified={markConnected}
@@ -136,7 +136,7 @@ export const SharedCodexSettings: React.FC<SharedCodexSettingsProps> = ({ client
         />
       ) : null}
 
-      {canManage && view === 'import' ? (
+      {view === 'import' ? (
         <CodexImportAuthJson
           client={client ?? null}
           onImported={markConnected}

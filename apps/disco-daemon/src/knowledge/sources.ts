@@ -113,33 +113,15 @@ export function hostAssistantTitle(text: string, id: string): string | undefined
     : undefined;
 }
 
-/** Derive a display label from already archived messages without touching raw data. */
-export function hostArchiveDisplayTitle(
-  markdown: string,
-  id: string,
-  currentTitle: string
-): string | undefined {
-  if (!needsHostTitleRepair(currentTitle, id)) return undefined;
+/** The exported Markdown can contain examples of message headers inside code fences. */
+function* hostArchiveMessages(markdown: string) {
   let role = '';
   let body: string[] = [];
-  let assistantTitle: string | undefined;
   let fence: { marker: string; length: number } | undefined;
-  const candidate = (): string | undefined => {
-    const text = body.join('\n').trim();
-    if (role === 'user') {
-      const title = hostConversationTitle(text);
-      if (title && !needsHostTitleRepair(title, id)) return title;
-    } else if (role === 'assistant' && !assistantTitle) {
-      // Only an explicit top-level title, not a guessed topic from reply prose.
-      assistantTitle = hostAssistantTitle(text, id);
-    }
-    return undefined;
-  };
   for (const line of markdown.split(/\r?\n/)) {
     const boundary = !fence && /^## (user|assistant) ·(?:[ \t].*)?$/.exec(line);
     if (boundary) {
-      const title = candidate();
-      if (title) return title;
+      if (role) yield { role, text: body.join('\n').trim() };
       role = boundary[1]!;
       body = [];
     } else {
@@ -154,7 +136,44 @@ export function hostArchiveDisplayTitle(
       }
     }
   }
-  return candidate() ?? assistantTitle;
+  if (role) yield { role, text: body.join('\n').trim() };
+}
+
+export const ASSISTANT_ONLY_REASON = '仅有 Codex 助手消息，保留原始会话';
+
+/** Only automatic Codex conversations with visible assistant replies and no user turn. */
+export function isAssistantOnlyCodex(
+  entry: Pick<KnowledgeEntry, 'source' | 'kind'> & Partial<Pick<KnowledgeEntry, 'humanEdited'>>,
+  markdown: string
+) {
+  if (entry.source !== 'codex' || entry.kind !== 'conversation' || entry.humanEdited) return false;
+  let assistant = false;
+  for (const { role, text } of hostArchiveMessages(markdown)) {
+    if (!hostVisibleMessage(text)) continue;
+    if (role === 'user') return false;
+    assistant = true;
+  }
+  return assistant;
+}
+
+/** Derive a display label from already archived messages without touching raw data. */
+export function hostArchiveDisplayTitle(
+  markdown: string,
+  id: string,
+  currentTitle: string
+): string | undefined {
+  if (!needsHostTitleRepair(currentTitle, id)) return undefined;
+  let assistantTitle: string | undefined;
+  for (const { role, text } of hostArchiveMessages(markdown)) {
+    if (role === 'user') {
+      const title = hostConversationTitle(text);
+      if (title && !needsHostTitleRepair(title, id)) return title;
+    } else if (!assistantTitle) {
+      // Only an explicit top-level title, not a guessed topic from reply prose.
+      assistantTitle = hostAssistantTitle(text, id);
+    }
+  }
+  return assistantTitle;
 }
 
 /** Render human conversation text; the untouched JSONL remains the complete record. */
@@ -181,6 +200,7 @@ export function discoConversationSource(input: {
   title: string;
   updatedAt: string;
   messages: Message[];
+  activity?: KnowledgeSourceInput['activity'];
 }): KnowledgeSourceInput {
   const sections = input.messages.map((message) => {
     const text = conversationText(message.content);
@@ -188,6 +208,7 @@ export function discoConversationSource(input: {
   });
   return {
     source: 'disco',
+    activity: input.activity,
     sourceId: input.id,
     kind: 'conversation',
     title: input.title,
@@ -234,6 +255,7 @@ export async function readHostRollout(path: string): Promise<HostRolloutSource |
   let agentPath: string | undefined;
   const messages: string[] = [];
   const fallback: string[] = [];
+  let busy = false;
   let metadataTitle = '';
   let userTitle = '';
   let fallbackUserTitle = '';
@@ -255,6 +277,9 @@ export async function readHostRollout(path: string): Promise<HostRolloutSource |
     }
     recordCount++;
     const payload = record(row.payload);
+    if (payload.type === 'task_started') busy = true;
+    if (['task_complete', 'turn_aborted', 'task_aborted'].includes(String(payload.type)))
+      busy = false;
     const timestamp = eventTime(row.timestamp) ?? eventTime(payload.timestamp);
     if (timestamp) {
       if (!firstEventAt || timestamp < firstEventAt) firstEventAt = timestamp;
@@ -311,6 +336,7 @@ export async function readHostRollout(path: string): Promise<HostRolloutSource |
     source: 'codex',
     sourceId: id,
     title,
+    activity: { archived: path.split(sep).includes('archived_sessions'), busy },
     titleProjectionVersion: 1,
     kind: 'conversation',
     // A copied file's mtime says nothing about the conversation's semantic freshness.

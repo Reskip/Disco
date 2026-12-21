@@ -1,8 +1,7 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { mcpRegistrationSource as source } from '../test/registration.js';
 
 describe('register-services /mcp-servers/discover custom headers wiring', () => {
-  const source = readFileSync(new URL('./register-services.ts', import.meta.url), 'utf8');
   const discoverStart = source.indexOf("app.use('/mcp-servers/discover'");
   const afterDiscover = source.slice(discoverStart + 1);
   const discoverBlock =
@@ -37,7 +36,6 @@ describe('register-services /mcp-servers/discover custom headers wiring', () => 
 });
 
 describe('register-services /mcp-servers/oauth-auth-headers authorization', () => {
-  const source = readFileSync(new URL('./register-services.ts', import.meta.url), 'utf8');
   const authHeadersStart = source.indexOf("app.use('/mcp-servers/oauth-auth-headers'");
   const afterAuthHeaders = source.slice(authHeadersStart + 1);
   const authHeadersBlock =
@@ -73,8 +71,6 @@ describe('register-services /mcp-servers/oauth-auth-headers authorization', () =
  * what is easy to lose in a refactor is the call itself, at one of four sites.
  */
 describe('register-services OAuth endpoints authorize the server they are given', () => {
-  const source = readFileSync(new URL('./register-services.ts', import.meta.url), 'utf8');
-
   const blockFor = (mountPath: string): string => {
     const start = source.indexOf(`app.use('${mountPath}'`);
     expect(start, `${mountPath} is not mounted`).toBeGreaterThan(-1);
@@ -100,7 +96,6 @@ describe('register-services OAuth endpoints authorize the server they are given'
 });
 
 describe('register-services /session-mcp-servers visibility', () => {
-  const source = readFileSync(new URL('./register-services.ts', import.meta.url), 'utf8');
   const attachmentStart = source.indexOf("app.use('/session-mcp-servers'");
   const attachmentEnd = source.indexOf('// Users service', attachmentStart);
   const attachmentBlock =

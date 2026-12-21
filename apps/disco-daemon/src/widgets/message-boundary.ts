@@ -11,7 +11,10 @@ function declaresWidgetMessage(data: unknown): boolean {
   const metadata = record.metadata;
   return (
     record.type === 'widget_request' ||
-    (!!metadata && typeof metadata === 'object' && !Array.isArray(metadata) && 'widget' in metadata)
+    (!!metadata &&
+      typeof metadata === 'object' &&
+      !Array.isArray(metadata) &&
+      ('widget' in metadata || 'widget_plan' in metadata))
   );
 }
 
@@ -55,7 +58,8 @@ export function protectExternalWidgetMessageWrites(loadMessage: WidgetMessageLoa
     }
     const message = await loadMessage(String(context.id) as MessageID);
     const widget = message?.metadata?.widget;
-    const isWidget = message?.type === 'widget_request' || widget !== undefined;
+    const isWidget =
+      message?.type === 'widget_request' || widget !== undefined || !!message?.metadata?.widget_plan;
     if (!isWidget) return context;
 
     if (context.method === 'patch') {

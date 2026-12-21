@@ -23,8 +23,8 @@ import {
   insert,
   isPostgresDatabase,
   lockRowForUpdate,
+  runDatabaseTransaction,
   select,
-  txAsDb,
   update,
 } from '../database-wrapper';
 import { type ScheduleInsert, type ScheduleRow, schedules } from '../schema';
@@ -298,10 +298,10 @@ export class ScheduleRepository implements BaseRepository<Schedule, Partial<Sche
   async update(id: string, updates: Partial<Schedule>): Promise<Schedule> {
     const fullId = await this.resolveId(id);
 
-    return await this.db.transaction(async (tx) => {
-      await lockRowForUpdate(txAsDb(tx), this.db, schedules, eq(schedules.schedule_id, fullId));
+    return await runDatabaseTransaction(this.db, async (tx) => {
+      await lockRowForUpdate(tx, this.db, schedules, eq(schedules.schedule_id, fullId));
 
-      const currentRow = await select(txAsDb(tx))
+      const currentRow = await select(tx)
         .from(schedules)
         .where(eq(schedules.schedule_id, fullId))
         .one();
@@ -323,7 +323,7 @@ export class ScheduleRepository implements BaseRepository<Schedule, Partial<Sche
       const insertData = this.scheduleToInsert(merged);
       insertData.updated_at = new Date();
 
-      const row = await update(txAsDb(tx), schedules)
+      const row = await update(tx, schedules)
         .set(insertData)
         .where(eq(schedules.schedule_id, fullId))
         .returning()

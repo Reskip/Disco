@@ -267,6 +267,34 @@ describe('validateScheduleConfig', () => {
 });
 
 describe('ensureScheduleRunsAsCaller', () => {
+  it('allows owner history but rejects direct edits, pause, deletion and run-now of widget plans', async () => {
+    const schedule = makeSchedule({
+      created_by: 'owner' as Schedule['created_by'],
+      agentic_tool_config: {
+        agentic_tool: 'codex',
+        widget: {
+          id: 'w-test',
+          action: 'collect',
+          digest: 'abc',
+          runs: [],
+          hidden: false,
+          pausedByRemoval: false,
+        },
+      },
+    });
+    for (const method of ['create', 'get', 'patch', 'remove'] as const) {
+      const ctx = makeContext({
+        method,
+        provider: 'rest',
+        cachedSchedule: schedule,
+        user: { user_id: 'owner' },
+        data: { enabled: false },
+      });
+      if (method === 'get') expect(ensureScheduleRunsAsCaller()(ctx)).toBe(ctx);
+      else expect(() => ensureScheduleRunsAsCaller()(ctx)).toThrow('控件');
+      if (method === 'patch') await expect(validateScheduleConfig()(ctx)).rejects.toThrow('控件');
+    }
+  });
   it('allows the schedule creator to patch their own schedule', () => {
     const current = makeSchedule({ created_by: 'user-alice' as Schedule['created_by'] });
     const ctx = makeContext({

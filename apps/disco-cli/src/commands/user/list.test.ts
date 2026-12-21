@@ -48,7 +48,9 @@ describe('user list command', () => {
       const result = await runUserList(home);
 
       expect(result.code).not.toBe(0);
-      expect(`${result.stdout}\n${result.stderr}`).toContain('Not authenticated');
+      expect(`${result.stdout}\n${result.stderr}`).toMatch(
+        /Not authenticated|Connected deployment is not reachable/
+      );
       await expect(access(join(home, '.disco', 'disco.db'))).rejects.toThrow();
     } finally {
       await rm(home, { recursive: true, force: true });

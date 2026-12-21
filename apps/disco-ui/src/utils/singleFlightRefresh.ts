@@ -36,8 +36,8 @@
  * cleanup.
  */
 
+import { isDefiniteAuthFailure } from '@disco/core/utils/errors';
 import type { DiscoClient } from '@disco-live/client';
-import { isDefiniteAuthFailure } from './authErrors';
 import { getStoredRefreshToken, type RefreshResult, refreshAndStoreTokens } from './tokenRefresh';
 
 /** Custom DOM event fired after tokens have been successfully refreshed. */

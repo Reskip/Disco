@@ -1,5 +1,5 @@
 import { mkdirSync, rmSync } from 'node:fs';
-import { getWorktreesRoot } from '@disco/core/config';
+import { getUserWorkspacesRoot } from '@disco/core/config';
 import {
   resolveDiscoAgentWorkspaceDirectory,
   resolveDiscoUserWorkspaceDirectory,
@@ -43,8 +43,8 @@ export class AgentsService {
   private sessions: SessionRepository;
 
   constructor(
-    private db: TenantScopeAwareDatabase,
-    private worktreesRoot: (tenantId?: string) => string = getWorktreesRoot
+    db: TenantScopeAwareDatabase,
+    private worktreesRoot: (tenantId?: string) => string = getUserWorkspacesRoot
   ) {
     this.repository = new AgentRepository(db);
     this.sessions = new SessionRepository(db);
@@ -54,7 +54,7 @@ export class AgentsService {
     const userId = actor(params);
     const includeArchived = params?.query?.include_archived === true;
     return (await this.repository.findAll(userId)).filter(
-      agent => includeArchived || !agent.archived
+      (agent) => includeArchived || !agent.archived
     );
   }
 
@@ -103,11 +103,7 @@ export class AgentsService {
     }
   }
 
-  async patch(
-    id: string,
-    data: PatchAgentInput,
-    params?: AuthenticatedParams
-  ): Promise<Agent> {
+  async patch(id: string, data: PatchAgentInput, params?: AuthenticatedParams): Promise<Agent> {
     const current = await this.get(id, params);
     const updated = await this.repository.patch(current.agent_id, data);
     if (data.display_name !== undefined || data.description !== undefined) {

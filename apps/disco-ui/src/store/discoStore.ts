@@ -13,7 +13,6 @@ interface DiscoMeta {
   itemCounts: Record<string, number>;
   mcpServersHydrated: boolean;
   agenticToolSettingsByName: Map<TenantAgenticToolName, TenantAgenticToolSettings>;
-  agenticToolSettingsHydrated: boolean;
 }
 
 interface DiscoActions {
@@ -45,7 +44,6 @@ const INITIAL_META: DiscoMeta = {
   itemCounts: {},
   mcpServersHydrated: false,
   agenticToolSettingsByName: new Map(),
-  agenticToolSettingsHydrated: false,
 };
 
 export const discoStore = createStore<DiscoState>()((set, get) => ({
@@ -55,8 +53,8 @@ export const discoStore = createStore<DiscoState>()((set, get) => ({
   resetMaps: () =>
     set({
       ...EMPTY_MAPS,
+      mcpServersHydrated: false,
       agenticToolSettingsByName: new Map(),
-      agenticToolSettingsHydrated: false,
     }),
   setLoading: (loading) => {
     if (loading !== get().loading) set({ loading });
@@ -77,7 +75,6 @@ export const discoStore = createStore<DiscoState>()((set, get) => ({
   setAgenticToolSettings: (settings) =>
     set({
       agenticToolSettingsByName: new Map(settings.map((setting) => [setting.tool, setting])),
-      agenticToolSettingsHydrated: true,
     }),
   upsertAgenticToolSetting: (setting) => {
     const next = new Map(get().agenticToolSettingsByName);
@@ -114,6 +111,10 @@ export const discoStore = createStore<DiscoState>()((set, get) => ({
 
 export function useDiscoStore<T>(selector: (state: DiscoState) => T): T {
   return useStore(discoStore, selector);
+}
+
+export function useCodexDisabled() {
+  return useDiscoStore((state) => state.agenticToolSettingsByName.get('codex')?.enabled === false);
 }
 
 export { shallow } from 'zustand/shallow';

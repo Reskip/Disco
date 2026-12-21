@@ -3,7 +3,7 @@ import type { MessageSource, TaskMetadata } from '@disco/core/types';
 /** Internal prompt producers may request daemon-owned provenance fields. */
 export type InternalPromptTaskMetadataInput = Omit<
   Partial<TaskMetadata>,
-  'source' | 'initial_message_id' | 'completion_callback'
+  'source' | 'initial_message_id' | 'completion_callback' | 'widget_plan_id'
 >;
 
 /**
@@ -20,6 +20,7 @@ export function buildPromptTaskMetadata(
   options: { trustedInternalMetadata: boolean }
 ): TaskMetadata {
   const {
+    widget_plan_id: _discardedPlanId,
     source: _discardedSource,
     initial_message_id: _discardedInitialMessageId,
     completion_callback: _discardedCallback,

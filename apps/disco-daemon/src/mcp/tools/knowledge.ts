@@ -63,7 +63,8 @@ export function registerKnowledgeTools(server: McpServer, ctx: McpContext): void
     async ({ id, offset = 0, limit = 12000 }) => {
       const { owner, runtime } = context();
       const detail = await runtime.library.get(owner, id);
-      if (!detail) throw new Error('资料不存在或已删除');
+      if (!detail || detail.entry.needsReview || detail.entry.historical)
+        throw new Error('资料不存在、已删除或来源变动，暂不可用于回答');
       return textResult({
         entry: detail.entry,
         markdown: detail.markdown.slice(offset, offset + limit),

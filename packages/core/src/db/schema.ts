@@ -27,6 +27,7 @@ export const taskUsageLedger = schema.taskUsageLedger;
 export const executorSessionTokenAuthorities = schema.executorSessionTokenAuthorities;
 export const githubInstallStates = schema.githubInstallStates;
 export const messages = schema.messages;
+export const dialogueChanges = schema.dialogueChanges;
 export const groups = schema.groups;
 export const groupMemberships = schema.groupMemberships;
 export const schedules = schema.schedules;

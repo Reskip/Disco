@@ -40,7 +40,7 @@ export interface DiffBlockProps {
 /** Shorten an absolute file path for display */
 const shortenPath = (filePath: string): string => {
   // Strip common managed-workspace and home prefixes.
-  const markers = ['/worktrees/', '/standalone/', '/agents/', '/home/', '/Users/'];
+  const markers = ['/users/', '/worktrees/', '/standalone/', '/agents/', '/home/', '/Users/'];
   for (const marker of markers) {
     const idx = filePath.indexOf(marker);
     if (idx !== -1) {

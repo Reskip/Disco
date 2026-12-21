@@ -19,7 +19,7 @@ describe('completeForcedPasswordChange', () => {
     const result = await completeForcedPasswordChange({
       client: makeClient(patch),
       userId: 'user-1',
-      email: 'person@example.test',
+      username: 'person',
       newPassword: 'new-password-1234',
       login,
       logout,
@@ -27,7 +27,7 @@ describe('completeForcedPasswordChange', () => {
 
     expect(result).toBe(true);
     expect(patch).toHaveBeenCalledWith('user-1', { password: 'new-password-1234' });
-    expect(login).toHaveBeenCalledWith('person@example.test', 'new-password-1234');
+    expect(login).toHaveBeenCalledWith('person', 'new-password-1234');
     expect(logout).not.toHaveBeenCalled();
   });
 
@@ -38,7 +38,7 @@ describe('completeForcedPasswordChange', () => {
     const result = await completeForcedPasswordChange({
       client: makeClient(),
       userId: 'user-1',
-      email: 'person@example.test',
+      username: 'person',
       newPassword: 'new-password-1234',
       login,
       logout,

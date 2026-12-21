@@ -4,7 +4,7 @@ import { generateId } from '../lib/ids';
 import { TaskStatus } from '../types/task';
 import { createDatabase, type Database } from './client';
 import { deleteFrom, select } from './database-wrapper';
-import { initializeDatabase } from './migrate';
+import { runMigrations } from './migrate';
 import { SessionRepository } from './repositories/sessions';
 import { TaskRepository } from './repositories/tasks';
 import { sessions, tasks, taskUsageLedger } from './schema';
@@ -18,7 +18,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('Task usage ledger PostgreS
 
   beforeAll(async () => {
     db = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-    await initializeDatabase(db);
+    await runMigrations(db);
   });
 
   afterAll(async () => {

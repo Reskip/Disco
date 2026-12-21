@@ -60,7 +60,7 @@ describe('standalone OAuth token persistence', () => {
     try {
       await runMigrations(rawDb);
       const user = await new UsersRepository(rawDb).create({
-        email: 'sqlite-oauth@example.com',
+        username: 'sqliteoauth',
         role: 'member',
       });
       const server = await new MCPServerRepository(rawDb).create({

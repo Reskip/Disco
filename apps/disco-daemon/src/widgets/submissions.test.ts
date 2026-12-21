@@ -229,6 +229,21 @@ describe('resolveWidget', () => {
     _resetWidgetRegistryForTests();
   });
 
+  it('rejects superseded plan replies before creating any continuation', async () => {
+    const fixtures = makeFixtures({ widgetType: 'questions' });
+    fixtures.message.metadata!.widget!.params = { widgetPlan: { style: '旧方案' } };
+    const { app, calls, resolutionStore } = makeApp(fixtures);
+    await expect(
+      resolveWidget(
+        'widget-msg-1',
+        { kind: 'submit', body: {} },
+        { user_id: fixtures.session.created_by },
+        { app: app as never, resolutionStore, runInTenantDatabaseScope, latestPlanId: async () => 'new-plan' }
+      )
+    ).rejects.toThrow('方案已更新');
+    expect(calls.every((call) => call.method === 'get')).toBe(true);
+  });
+
   it('does not read authorization context for a non-widget message', async () => {
     const fixtures = makeFixtures();
     fixtures.message.type = 'user';

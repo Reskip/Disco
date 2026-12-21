@@ -12,7 +12,7 @@ import { generateId, SHORT_ID_LENGTH, shortId } from '../../lib/ids';
 import type { SessionID, Task, UUID } from '../../types';
 import { SessionStatus, TaskStatus } from '../../types';
 import { isSQLiteDatabase } from '../database-wrapper';
-import { runMigrations, seedInitialData } from '../migrate';
+import { runMigrations } from '../migrate';
 import { SessionRepository, TaskRepository } from '../repositories';
 import { dbTest } from '../test-helpers';
 
@@ -94,11 +94,9 @@ describe.sequential('current database integration', () => {
       expect(sessionColumns.has('board_id')).toBe(false);
     });
 
-    dbTest('is idempotent and seedInitialData adds no legacy demo records', async ({ db }) => {
+    dbTest('is idempotent and starts with no demo records', async ({ db }) => {
       await runMigrations(db);
       await runMigrations(db);
-      await seedInitialData(db);
-      await seedInitialData(db);
 
       expect(await new SessionRepository(db).count()).toBe(0);
     });

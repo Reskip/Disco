@@ -7,7 +7,7 @@
 
 import type { PersistedAgenticToolName } from './agentic-tool';
 import type { MessageID, SessionID, TaskID } from './id';
-import type { WidgetMessageMetadata } from './widget';
+import type { QuestionsParams, WidgetMessageMetadata } from './widget';
 
 /**
  * Message role - who is speaking
@@ -272,6 +272,8 @@ export interface Message {
      * messages. Discriminated by `widget_type`; see `types/widget.ts`.
      */
     widget?: WidgetMessageMetadata;
+    /** Daemon-projected proposal, rendered as ordinary assistant Markdown. */
+    widget_plan?: QuestionsParams['widgetPlan'];
 
     /**
      * Marks the user-role message / task as having been authored by the

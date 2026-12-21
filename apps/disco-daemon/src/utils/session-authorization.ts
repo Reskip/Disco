@@ -1,6 +1,8 @@
+import type { UsersRepository } from '@disco/core/db';
 import { shortId } from '@disco/core/db';
 import { Forbidden, NotAuthenticated, NotFound } from '@disco/core/feathers';
 import type { AuthenticatedParams, HookContext, Session, UUID } from '@disco/core/types';
+import { isExecutorSessionTokenPayload } from '../auth/executor-session-token.js';
 
 interface SessionActor {
   user_id?: string;
@@ -140,7 +142,8 @@ export function scopeFindToPersonalSessionsSql() {
   return (context: HookContext) => {
     const userId = externalSessionUserId(context);
     if (userId) {
-      (context.params as { _discoSqlSessionOwnerUserId?: UUID })._discoSqlSessionOwnerUserId = userId;
+      (context.params as { _discoSqlSessionOwnerUserId?: UUID })._discoSqlSessionOwnerUserId =
+        userId;
     }
     return context;
   };
@@ -186,4 +189,19 @@ export async function ensureCanPromptTargetSession(
   }
   assertSessionOwnedByActor({ user_id: userId }, session);
   return session;
+}
+
+/** Called after owner validation. Reuse the loaded session and never exempt a different session. */
+export function verifyDelegatedIdentity(users: Pick<UsersRepository, 'findById'>) {
+  return async (context: HookContext) => {
+    const session = context.params.session as Session | undefined;
+    if (!context.params.provider || !session?.unix_username) return context;
+    const payload = context.params.authentication?.payload;
+    if (isExecutorSessionTokenPayload(payload) && payload.session_id === session.session_id)
+      return context;
+    const creator = await users.findById(session.created_by);
+    if (!creator || creator.unix_username !== session.unix_username)
+      throw new Forbidden('Session security context has changed. Create a new session.');
+    return context;
+  };
 }

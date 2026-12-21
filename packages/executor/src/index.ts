@@ -63,7 +63,7 @@ export interface ExecutorConfig {
   sessionId: string;
   taskId: string;
   prompt: string;
-  tool: 'claude-code' | 'gemini' | 'codex' | 'opencode' | 'copilot' | 'cursor';
+  tool: 'codex';
   permissionMode?: PermissionMode;
   daemonUrl: string;
   messageSource?: MessageSource;
@@ -332,17 +332,15 @@ export class DiscoExecutor {
     });
     const watchdogConfig =
       this.config.resolvedConfig?.execution?.sdk_watchdog ?? resolveSdkWatchdogConfig();
-    if (this.config.tool !== 'cursor') {
-      this.watchdog = new SdkWatchdog({
-        tool: this.config.tool,
-        config: watchdogConfig,
-        sdkVersion: getSdkActivityVersion(this.config.tool),
-        onDecision: (evidence) => this.handleWatchdogDecision(evidence),
-      });
-      // Start at the executor boundary so imports, subscriptions, prompt
-      // submission, and a silent first SDK event are all covered.
-      this.recordPulse('sdk_started', this.config.tool);
-    }
+    this.watchdog = new SdkWatchdog({
+      tool: this.config.tool,
+      config: watchdogConfig,
+      sdkVersion: getSdkActivityVersion(this.config.tool),
+      onDecision: (evidence) => this.handleWatchdogDecision(evidence),
+    });
+    // Start at the executor boundary so imports, subscriptions, prompt
+    // submission, and a silent first SDK event are all covered.
+    this.recordPulse('sdk_started', this.config.tool);
 
     executorDebug(`[executor] Executing task with ${this.config.tool}...`);
 

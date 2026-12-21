@@ -6,12 +6,9 @@ interface SessionStreamsCapabilityAnnounce {
 }
 
 /**
- * Mark this connection session-streams aware so the daemon's owner fallback
- * skips it — even idle tabs that never open a transcript. Fires post-auth (a
- * pre-auth call 401s + triggers refresh churn); invoked explicitly by
- * useDiscoClient after authenticate() because the client emits no usable
- * post-auth event. Best-effort: a rejection just leaves this connection on the
- * owner fallback.
+ * Called after authentication for full-access users, including idle tabs.
+ * Password-change-only accounts cannot use session services. If the marker
+ * fails, the server can still fall back to the session owner.
  */
 export function announceSessionStreamsCapability(client: DiscoClient): void {
   void (

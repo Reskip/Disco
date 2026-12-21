@@ -1,7 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoStore } from '../store/discoStore';
+import * as views from '../utils/viewCache';
+import { isSessionPreview } from './sidebarSnapshots';
 import { SESSION_STATUS_REFRESH_MS, useConversationData } from './useConversationData';
+import { useSidebarAgents } from './useSidebarAgents';
 
 type Listener = (payload: unknown) => void;
 
@@ -13,6 +16,7 @@ function makeClient(
   const requestedServices: string[] = [];
   const listeners = new Map<string, Map<string, Listener[]>>();
   const ioListeners = new Map<string, Listener[]>();
+  const authListeners = new Set<Listener>();
 
   const service = (name: string) => {
     requestedServices.push(name);
@@ -47,6 +51,12 @@ function makeClient(
   return {
     client: {
       service,
+      on: (event: string, listener: Listener) => {
+        if (event === 'authenticated') authListeners.add(listener);
+      },
+      off: (event: string, listener: Listener) => {
+        if (event === 'authenticated') authListeners.delete(listener);
+      },
       io: {
         on: (event: string, listener: Listener) =>
           ioListeners.set(event, [...(ioListeners.get(event) ?? []), listener]),
@@ -58,6 +68,9 @@ function makeClient(
       },
     } as never,
     requestedServices,
+    authenticate: () => {
+      for (const listener of authListeners) listener(undefined);
+    },
     emitIo: (event: string) => {
       for (const listener of ioListeners.get(event) ?? []) listener(undefined);
     },
@@ -105,8 +118,173 @@ describe('useConversationData', () => {
   });
 
   afterEach(() => {
+    views.clearViewOwner();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('restores authenticated sidebar rows before a socket exists and skips execution secrets', async () => {
+    views.setViewOwner('daemon', 'tenant', 'me');
+    const session = {
+      ...completedSession,
+      created_by: 'me',
+      title: '历史会话',
+      mcp_token: 'private',
+      custom_context: { secret: true },
+    };
+    const { client } = makeClient({
+      sessions: [
+        session,
+        { ...session, session_id: 'other', created_by: 'other' },
+        { ...session, session_id: 'hidden', archived: true },
+      ],
+    });
+    const first = renderHook(() => useConversationData(client, { userId: 'me' }));
+    await waitForLoad(first.result);
+    first.unmount();
+    const stored = views.peekView<unknown[]>('sidebar:sessions');
+    expect(stored).toHaveLength(1);
+    expect(stored?.[0]).not.toHaveProperty('mcp_token');
+    expect(stored?.[0]).not.toHaveProperty('custom_context');
+    discoStore.getState().reset();
+    const { result } = renderHook(() =>
+      useConversationData(null, { userId: 'me', directSessionId: 's-1' })
+    );
+    expect(result.current.restoredFromCache).toBe(true);
+    expect(result.current.initialSyncComplete).toBe(false);
+    const restored = discoStore.getState().sessionById.get('s-1')!;
+    expect(restored.title).toBe('历史会话');
+    expect(isSessionPreview(restored)).toBe(true);
+  });
+
+  it('replaces a delayed disk preview with current data and keeps older rows until the full response', async () => {
+    views.setViewOwner('daemon', 'tenant', 'me');
+    const current = { ...completedSession, created_by: 'me', title: '最新' };
+    const old = { ...current, session_id: 's-old' };
+    const users = deferred<unknown[]>(),
+      all = deferred<unknown[]>(),
+      disk = deferred<unknown[]>();
+    vi.spyOn(views, 'readView').mockReturnValueOnce(disk.promise);
+    const { client } = makeClient(
+      { sessions: [current] },
+      { users: users.promise, sessions: all.promise, 'mcp-servers': new Promise(() => {}) }
+    );
+    const { result } = renderHook(() => useConversationData(client, { userId: 'me' }));
+    await act(async () => disk.resolve([{ ...current, title: '已缓存' }, old]));
+    expect(discoStore.getState().sessionById.get('s-1')?.title).toBe('已缓存');
+    expect(result.current.restoredFromCache).toBe(true);
+    await act(async () => users.resolve([]));
+    await waitForLoad(result);
+    expect(discoStore.getState().sessionById.get('s-1')?.title).toBe('最新');
+    expect(discoStore.getState().sessionById.has('s-old')).toBe(true);
+    await views.writeView('chat:s-old', { cached: true });
+    await act(async () => all.resolve([current]));
+    await waitFor(() => expect(discoStore.getState().sessionById.has('s-old')).toBe(false));
+    expect(views.peekView('chat:s-old')).toBeUndefined();
+  });
+
+  it('a removed or archived row cannot restore its conversation from disk', async () => {
+    views.setViewOwner('daemon', 'tenant', 'me');
+    const first = { ...runningSession, created_by: 'me' };
+    const second = { ...first, session_id: 's-2' };
+    await views.writeView('sidebar:sessions', [first, second]);
+    await views.writeView('chat:s-1', true);
+    await views.writeView('chat:s-2', true);
+    const { client, emitService } = makeClient(
+      { sessions: [first, second] },
+      { users: new Promise(() => {}) }
+    );
+    renderHook(() => useConversationData(client, { userId: 'me' }));
+    act(() => {
+      emitService('sessions', 'removed', first);
+      emitService('sessions', 'patched', { ...second, archived: true });
+    });
+    expect(views.peekView('sidebar:sessions')).toEqual([]);
+    expect(views.peekView('chat:s-1')).toBeUndefined();
+    expect(views.peekView('chat:s-2')).toBeUndefined();
+  });
+
+  it('does not bring back a deleted session in either response of an in-flight startup', async () => {
+    views.setViewOwner('daemon', 'tenant', 'me');
+    const first = { ...runningSession, created_by: 'me' };
+    const users = deferred<unknown[]>();
+    const { client, emitService, requestedServices } = makeClient(
+      { sessions: [first] },
+      { users: users.promise }
+    );
+    await views.writeView('chat:s-1', true);
+    const { result } = renderHook(() => useConversationData(client, { userId: 'me' }));
+    act(() => emitService('sessions', 'removed', first));
+    await act(async () => users.resolve([]));
+    await waitForLoad(result);
+    await waitFor(() => expect(requestedServices).toContain('agentic-tool-settings'));
+    expect(discoStore.getState().sessionById.has('s-1')).toBe(false);
+    expect(views.peekView('chat:s-1')).toBeUndefined();
+  });
+
+  it('evicts a cached deep link on an authoritative 404 even when the full list is still pending', async () => {
+    views.setViewOwner('daemon', 'tenant', 'me');
+    const id = '01234567-89ab-cdef-0123-456789abcdef';
+    const row = { ...runningSession, session_id: id, created_by: 'me' };
+    await views.writeView('sidebar:sessions', [row]);
+    await views.writeView(`chat:${id}`, true);
+    const { client } = makeClient(
+      {},
+      { sessions: new Promise(() => {}) },
+      {
+        sessions: Promise.reject({ code: 404 }),
+      }
+    );
+    const { result } = renderHook(() =>
+      useConversationData(client, { userId: 'me', directSessionId: '0123456789abcdef01234567' })
+    );
+    expect(discoStore.getState().sessionById.has(id)).toBe(true);
+    await waitForLoad(result);
+    expect(discoStore.getState().sessionById.has(id)).toBe(false);
+    expect(views.peekView(`chat:${id}`)).toBeUndefined();
+  });
+
+  it('ignores responses from a previous authenticated generation', async () => {
+    views.setViewOwner('daemon', 'tenant', 'me');
+    const users = deferred<unknown[]>();
+    const { client } = makeClient(
+      { sessions: [{ ...completedSession, created_by: 'me' }] },
+      { users: users.promise }
+    );
+    renderHook(() => useConversationData(client, { userId: 'me' }));
+    views.setViewOwner('daemon', 'tenant', 'other');
+    await act(async () => users.resolve([]));
+    expect(discoStore.getState().sessionById.size).toBe(0);
+    expect(views.peekView('sidebar:sessions')).toBeUndefined();
+  });
+
+  it('shows cached agents during refresh, reconciles live changes, and removes archived agents', async () => {
+    views.setViewOwner('daemon', 'tenant', 'me');
+    const agent = {
+      agent_id: 'a',
+      created_by: 'me',
+      display_name: '已缓存',
+      workspace_path: 'private',
+    };
+    const removed = { ...agent, agent_id: 'b' };
+    const another = { ...agent, agent_id: 'c', created_by: 'other' };
+    const agents = deferred<unknown[]>();
+    const { client, emitService } = makeClient({}, { agents: agents.promise });
+    await views.writeView('sidebar:agents', [agent, removed, another]);
+    const showError = vi.fn();
+    const { result } = renderHook(() => useSidebarAgents(client, 'me', showError));
+    expect(result.current.map((a) => a.agent_id)).toEqual(['a', 'b']);
+    act(() => {
+      emitService('agents', 'patched', { ...agent, display_name: '新名称' });
+      emitService('agents', 'removed', removed);
+    });
+    await act(async () => agents.resolve([agent, removed, another]));
+    expect(result.current.map((a) => a.display_name)).toEqual(['新名称']);
+    expect(views.peekView('sidebar:agents')).toMatchObject([
+      { display_name: '新名称', workspace_path: '' },
+    ]);
+    act(() => emitService('agents', 'patched', { ...agent, archived: true }));
+    expect(views.peekView('sidebar:agents')).toEqual([]);
   });
 
   it('cold-loads only current conversation services', async () => {
@@ -142,6 +320,61 @@ describe('useConversationData', () => {
     expect(discoStore.getState().sessionById.get('s-1')).toMatchObject(session);
   });
 
+  it('merges tool settings without overwriting newer live rows', async () => {
+    const pending = deferred<unknown[]>();
+    const { client, requestedServices, emitService } = makeClient(
+      {},
+      {
+        'agentic-tool-settings': pending.promise,
+      }
+    );
+    const { result } = renderHook(() => useConversationData(client));
+    await waitForLoad(result);
+    await waitFor(() =>
+      expect(
+        requestedServices.filter((name) => name === 'agentic-tool-settings').length
+      ).toBeGreaterThan(1)
+    );
+    act(() => emitService('agentic-tool-settings', 'patched', { tool: 'codex', enabled: false }));
+    await act(async () => pending.resolve([{ tool: 'codex', enabled: true }]));
+    const settings = discoStore.getState().agenticToolSettingsByName;
+    expect(settings.get('codex')).toMatchObject({ enabled: false });
+  });
+
+  it('drops a late settings response after logout', async () => {
+    const pending = deferred<unknown[]>();
+    const { client, requestedServices } = makeClient(
+      {},
+      {
+        'agentic-tool-settings': pending.promise,
+      }
+    );
+    const { result, unmount } = renderHook(() => useConversationData(client));
+    await waitForLoad(result);
+    await waitFor(() =>
+      expect(
+        requestedServices.filter((name) => name === 'agentic-tool-settings').length
+      ).toBeGreaterThan(1)
+    );
+    unmount();
+    discoStore.getState().resetMaps();
+    await act(async () => pending.resolve([{ tool: 'codex', enabled: true }]));
+    expect(discoStore.getState().agenticToolSettingsByName.size).toBe(0);
+  });
+
+  it('rejects a settings event from the previous account before listener teardown', async () => {
+    views.setViewOwner('daemon', 'tenant', 'first');
+    const { client, emitService } = makeClient();
+    const { result } = renderHook(() => useConversationData(client));
+    await waitForLoad(result);
+    views.setViewOwner('daemon', 'tenant', 'second');
+    act(() => {
+      discoStore.getState().resetMaps();
+      emitService('agentic-tool-settings', 'created', { tool: 'codex', enabled: true });
+    });
+    expect(discoStore.getState().agenticToolSettingsByName.size).toBe(0);
+  });
+
   it('does not hold the first usable frame on secondary settings collections', async () => {
     const never = new Promise<unknown[]>(() => {});
     const { client } = makeClient(
@@ -170,12 +403,19 @@ describe('useConversationData', () => {
   });
 
   it('uses the same current-service snapshot on reconnect', async () => {
-    const { client, requestedServices, emitIo } = makeClient();
+    const { client, requestedServices, emitIo, authenticate } = makeClient();
     const { result } = renderHook(() => useConversationData(client));
     await waitForLoad(result);
     requestedServices.length = 0;
 
-    await act(async () => emitIo('connect'));
+    await act(async () => authenticate());
+    expect(requestedServices).toEqual([]);
+    await act(async () => {
+      emitIo('disconnect');
+      emitIo('connect');
+    });
+    expect(requestedServices).toEqual([]);
+    await act(async () => authenticate());
     await waitFor(() => expect(requestedServices).toContain('sessions'));
 
     expect(new Set(requestedServices)).toEqual(

@@ -1,11 +1,9 @@
 import {
   AgenticToolPresetRepository,
-  BranchRepository,
   createTenantScopedDatabaseProxy,
   type Database,
   generateId,
   getCurrentTenantDatabaseScope,
-  RepoRepository,
   runWithSystemDatabaseScope,
   runWithTenantContext,
   runWithTenantDatabaseScope,
@@ -31,28 +29,8 @@ async function seedPresetSession(
 ) {
   await new UsersRepository(db).create({
     user_id: ACTOR_ID,
-    email: `materialize-owner-${generateId()}@example.com`,
+    username: 'materialowner',
     name: 'Materialization owner',
-  });
-  const repo = await new RepoRepository(db).create({
-    repo_id: generateId(),
-    slug: `repo-${generateId()}`,
-    name: 'Tenant scope test repo',
-    repo_type: 'remote',
-    remote_url: 'https://github.com/test/repo.git',
-    local_path: `/tmp/${generateId()}`,
-    default_branch: 'main',
-  });
-  const branch = await new BranchRepository(db).create({
-    branch_id: generateId(),
-    repo_id: repo.repo_id,
-    name: 'tenant-scope-test',
-    ref: 'tenant-scope-test',
-    branch_unique_id: Math.floor(Math.random() * 1_000_000),
-    path: `/tmp/${generateId()}`,
-    base_ref: 'main',
-    new_branch: false,
-    created_by: ACTOR_ID,
   });
   const preset = await new AgenticToolPresetRepository(db).create(
     {
@@ -64,7 +42,6 @@ async function seedPresetSession(
   );
   const session = await new SessionRepository(db).create({
     session_id: generateId(),
-    branch_id: branch.branch_id,
     agentic_tool: 'codex',
     agentic_tool_preset_id: preset.preset_id,
     status: SessionStatus.IDLE,
@@ -82,15 +59,23 @@ describe('SessionsService.materializeAgenticToolPreset tenant scope', () => {
     async ({ db }) => {
       const session = await seedPresetSession(db, {
         mode: 'alias',
-        model: 'gpt-5.6-codex',
+        model: 'retired-model-never-listed',
       });
-      const service = new SessionsService(db, STUB_APP);
+      const service = new SessionsService(db, {
+        service: () => ({
+          find: async () => ({
+            source: 'dynamic',
+            default: 'gpt-5.4',
+            models: [{ id: 'gpt-5.4' }],
+          }),
+        }),
+      } as unknown as Application);
       const sessionRepo = (service as unknown as { sessionRepo: SessionRepository }).sessionRepo;
       const update = vi.spyOn(sessionRepo, 'update');
 
       await expect(
         runWithTenantContext('tenant-x', () => service.materializeAgenticToolPreset(session))
-      ).rejects.toThrow('disco_models_list');
+      ).rejects.toThrow('已不再提供');
       expect(update).not.toHaveBeenCalled();
     }
   );

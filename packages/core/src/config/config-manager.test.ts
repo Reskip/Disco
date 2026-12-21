@@ -21,7 +21,7 @@ import {
   getDataHome,
   getDefaultConfig,
   getTenantDataRoot,
-  getWorktreesRoot,
+  getUserWorkspacesRoot,
   initConfig,
   loadConfig,
   loadConfigSync,
@@ -496,13 +496,9 @@ describe('loadConfig', () => {
     const discoDir = path.join(tempDir, '.disco');
     const configPath = path.join(discoDir, 'config.yaml');
     await fs.mkdir(discoDir, { recursive: true });
-    await fs.writeFile(
-      configPath,
-      yaml.dump({ agentic_tools: { installed: ['claude-code', 'codex'] } }),
-      'utf-8'
-    );
+    await fs.writeFile(configPath, yaml.dump({ agentic_tools: { installed: ['codex'] } }), 'utf-8');
     await expect(loadConfig()).resolves.toMatchObject({
-      agentic_tools: { installed: ['claude-code', 'codex'] },
+      agentic_tools: { installed: ['codex'] },
     });
   });
 
@@ -592,7 +588,6 @@ describe('loadConfig', () => {
     const loaded = await loadConfig();
     expect(loaded.daemon?.port).toBe(4040);
   });
-
 });
 
 describe('loadConfig cache', () => {
@@ -760,7 +755,6 @@ describe('loadConfig cache', () => {
       /analytics\.plugins\[0\].*module.*removed.*stdout.*http_batch/s
     );
   });
-
 });
 
 describe('unixUserModeRequiresExecutionHomeKey', () => {
@@ -1285,8 +1279,8 @@ describe('getTenantDataRoot', () => {
     await writeConfig({ filesystem_isolation_enabled: true });
 
     expect(getTenantDataRoot('tenant-a')).toBe(path.join(tempDir, '.disco', 'tenants', 'tenant-a'));
-    expect(getWorktreesRoot('tenant-a')).toBe(
-      path.join(tempDir, '.disco', 'tenants', 'tenant-a', 'worktrees')
+    expect(getUserWorkspacesRoot('tenant-a')).toBe(
+      path.join(tempDir, '.disco', 'tenants', 'tenant-a', 'users')
     );
   });
 
@@ -1338,7 +1332,7 @@ describe('getTenantDataRoot', () => {
   });
 });
 
-describe('getWorktreesRoot', () => {
+describe('getUserWorkspacesRoot', () => {
   let tempDir: string;
   let originalEnv: NodeJS.ProcessEnv;
 
@@ -1356,8 +1350,8 @@ describe('getWorktreesRoot', () => {
   });
 
   it('should return the workspace root under data home', () => {
-    const worktreesRoot = getWorktreesRoot();
-    expect(worktreesRoot).toBe(path.join(tempDir, '.disco', 'worktrees'));
+    const worktreesRoot = getUserWorkspacesRoot();
+    expect(worktreesRoot).toBe(path.join(tempDir, '.disco', 'users'));
   });
 
   it('should use custom data_home for the workspace root', async () => {
@@ -1368,15 +1362,14 @@ describe('getWorktreesRoot', () => {
     await fs.mkdir(discoDir, { recursive: true });
     await fs.writeFile(path.join(discoDir, 'config.yaml'), yaml.dump(config), 'utf-8');
 
-    const worktreesRoot = getWorktreesRoot();
-    expect(worktreesRoot).toBe(path.join('/custom/data', 'worktrees'));
+    const worktreesRoot = getUserWorkspacesRoot();
+    expect(worktreesRoot).toBe(path.join('/custom/data', 'users'));
   });
 
   it('should use DISCO_DATA_HOME env var for the workspace root', () => {
     process.env.DISCO_DATA_HOME = '/env/data';
 
-    const worktreesRoot = getWorktreesRoot();
-    expect(worktreesRoot).toBe(path.join('/env/data', 'worktrees'));
+    const worktreesRoot = getUserWorkspacesRoot();
+    expect(worktreesRoot).toBe(path.join('/env/data', 'users'));
   });
 });
-

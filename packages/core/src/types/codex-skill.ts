@@ -73,6 +73,8 @@ export interface CodexSkillCatalogEntry {
   description: string;
   source: CodexSkillSource;
   source_detail: string;
+  /** Joined at read time. Never persist an Agent's display name on a skill. */
+  agent?: { id: string; name: string; capabilityId: string };
   enabled: boolean;
   available: boolean;
   unavailable_reason?: string;

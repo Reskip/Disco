@@ -65,7 +65,7 @@ function makeSchedule(overrides: Partial<Schedule> = {}): Schedule {
     cron_expression: '0 * * * *',
     timezone_mode: 'utc',
     prompt: 'noop',
-    agentic_tool_config: { agentic_tool: 'claude-code' },
+    agentic_tool_config: { agentic_tool: 'codex' },
     enabled: true,
     allow_concurrent_runs: false,
     retention: 5,
@@ -173,7 +173,7 @@ describe('scheduler HA occurrence recovery', () => {
             email: `scheduler-recovery-${stage}-${Math.random()}@example.com`,
             name: 'Schedule creator',
           },
-          { agentic_tool: 'claude-code' }
+          { agentic_tool: 'codex' }
         );
         const mcpServer = await new MCPServerRepository(db).create({
           name: `scheduler-recovery-${stage}-${generateId()}`,
@@ -236,7 +236,7 @@ describe('scheduler HA occurrence recovery', () => {
           email: `scheduler-late-recovery-${Math.random()}@example.com`,
           name: 'Schedule creator',
         },
-        { agentic_tool: 'claude-code' }
+        { agentic_tool: 'codex' }
       );
       const { app, prompt } = createSchedulerApp(db);
       const killed = new SchedulerService(db, app, {
@@ -284,7 +284,7 @@ describe('scheduler HA occurrence recovery', () => {
             email: `scheduler-durable-recovery-${Math.random()}@example.com`,
             name: 'Schedule creator',
           },
-          { agentic_tool: 'claude-code' }
+          { agentic_tool: 'codex' }
         );
         await new ScheduleRepository(db).update(schedule.schedule_id, { enabled: false });
         const initialTaskId = generateId();
@@ -293,7 +293,7 @@ describe('scheduler HA occurrence recovery', () => {
           agent_id: null,
           working_directory: `/tmp/${generateId()}`,
           created_by: creator.user_id,
-          agentic_tool: 'claude-code',
+          agentic_tool: 'codex',
           status: SessionStatus.IDLE,
           is_scheduled: true,
           scheduled_run_at: NOW,
@@ -364,7 +364,7 @@ describe('scheduler HA occurrence recovery', () => {
           email: `scheduler-deleted-recovery-${Math.random()}@example.com`,
           name: 'Schedule creator',
         },
-        { agentic_tool: 'claude-code' }
+        { agentic_tool: 'codex' }
       );
       const initialTaskId = generateId();
       const session = await new SessionRepository(db).create({
@@ -372,7 +372,7 @@ describe('scheduler HA occurrence recovery', () => {
         agent_id: null,
         working_directory: `/tmp/${generateId()}`,
         created_by: creator.user_id,
-        agentic_tool: 'claude-code',
+        agentic_tool: 'codex',
         status: 'idle',
         is_scheduled: true,
         scheduled_run_at: NOW,
@@ -427,7 +427,7 @@ describe('scheduler HA occurrence recovery', () => {
           email: `scheduler-five-${Math.random()}@example.com`,
           name: 'Schedule creator',
         },
-        { agentic_tool: 'claude-code' }
+        { agentic_tool: 'codex' }
       );
       const { app, prompt, sessionEvent } = createSchedulerApp(db);
       const schedulers = Array.from(
@@ -468,7 +468,7 @@ describe('scheduler HA occurrence recovery', () => {
           email: `scheduler-collision-${Math.random()}@example.com`,
           name: 'Schedule creator',
         },
-        { agentic_tool: 'claude-code' }
+        { agentic_tool: 'codex' }
       );
       const { app } = createSchedulerApp(db);
       const cron = new SchedulerService(db, app);
@@ -503,14 +503,14 @@ describe('scheduler HA occurrence recovery', () => {
           email: `scheduler-busy-init-${Math.random()}@example.com`,
           name: 'Schedule creator',
         },
-        { agentic_tool: 'claude-code' }
+        { agentic_tool: 'codex' }
       );
       await new SessionRepository(db).create({
         session_id: generateId(),
         agent_id: null,
         working_directory: `/tmp/${generateId()}`,
         created_by: creator.user_id,
-        agentic_tool: 'claude-code',
+        agentic_tool: 'codex',
         status: 'idle',
         is_scheduled: true,
         scheduled_run_at: NOW - 60_000,
@@ -540,7 +540,7 @@ describe('scheduler HA occurrence recovery', () => {
             email: `scheduler-complete-history-${Math.random()}@example.com`,
             name: 'Schedule creator',
           },
-          { agentic_tool: 'claude-code' }
+          { agentic_tool: 'codex' }
         );
         const sessions = new SessionRepository(db);
         const historical = await sessions.create({
@@ -548,7 +548,7 @@ describe('scheduler HA occurrence recovery', () => {
           agent_id: null,
           working_directory: `/tmp/${generateId()}`,
           created_by: creator.user_id,
-          agentic_tool: 'claude-code',
+          agentic_tool: 'codex',
           status: 'idle',
           is_scheduled: true,
           scheduled_run_at: NOW - 60_000,
@@ -577,7 +577,7 @@ describe('scheduler HA occurrence recovery', () => {
         email: `scheduler-retention-active-${Math.random()}@example.com`,
         name: 'Schedule creator',
       },
-      { agentic_tool: 'claude-code' }
+      { agentic_tool: 'codex' }
     );
     const schedule = await new ScheduleRepository(db).update(createdSchedule.schedule_id, {
       retention: 1,
@@ -588,7 +588,7 @@ describe('scheduler HA occurrence recovery', () => {
       agent_id: null,
       working_directory: `/tmp/${generateId()}`,
       created_by: creator.user_id,
-      agentic_tool: 'claude-code',
+      agentic_tool: 'codex',
       status: SessionStatus.RUNNING,
       is_scheduled: true,
       scheduled_run_at: NOW - 60_000,
@@ -599,7 +599,7 @@ describe('scheduler HA occurrence recovery', () => {
       agent_id: null,
       working_directory: `/tmp/${generateId()}`,
       created_by: creator.user_id,
-      agentic_tool: 'claude-code',
+      agentic_tool: 'codex',
       status: SessionStatus.COMPLETED,
       is_scheduled: true,
       scheduled_run_at: NOW,

@@ -1,18 +1,11 @@
-import type { AgenticToolName } from './agentic-tool';
+import { AGENTIC_TOOL_NAMES, type AgenticToolName } from './agentic-tool';
 import type { AgenticToolConfigField, AgenticToolsConfig } from './user';
 
 /** Tenant-configurable tools. */
-export const TENANT_AGENTIC_TOOL_NAMES = [
-  'claude-code',
-  'codex',
-  'gemini',
-  'copilot',
-  'cursor',
-  'opencode',
-] as const;
+export const TENANT_AGENTIC_TOOL_NAMES = AGENTIC_TOOL_NAMES;
 
 export type TenantAgenticToolName = (typeof TENANT_AGENTIC_TOOL_NAMES)[number];
-export type ProviderConnectionTool = Exclude<TenantAgenticToolName, 'opencode'>;
+export type ProviderConnectionTool = TenantAgenticToolName;
 
 export const PROVIDER_RESOLUTION_POLICIES = [
   'user_required',
@@ -28,33 +21,15 @@ export type ProviderConnection<T extends ProviderConnectionTool = ProviderConnec
 >;
 
 export const PROVIDER_CONNECTION_FIELDS = {
-  'claude-code': [
-    'ANTHROPIC_API_KEY',
-    'CLAUDE_CODE_OAUTH_TOKEN',
-    'ANTHROPIC_AUTH_TOKEN',
-    'ANTHROPIC_BASE_URL',
-  ],
   codex: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
-  gemini: ['GEMINI_API_KEY'],
-  copilot: ['COPILOT_GITHUB_TOKEN'],
-  cursor: ['CURSOR_API_KEY'],
 } as const satisfies Record<ProviderConnectionTool, readonly AgenticToolConfigField[]>;
 
 /** Credential-bearing subset of each atomic provider connection (excludes endpoints). */
 export const PROVIDER_CREDENTIAL_FIELDS = {
-  'claude-code': ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN'],
   codex: ['OPENAI_API_KEY'],
-  gemini: ['GEMINI_API_KEY'],
-  copilot: ['COPILOT_GITHUB_TOKEN'],
-  cursor: ['CURSOR_API_KEY'],
 } as const satisfies Record<ProviderConnectionTool, readonly AgenticToolConfigField[]>;
 
-export const TENANT_PROVIDER_CONNECTION_FIELDS = {
-  ...PROVIDER_CONNECTION_FIELDS,
-  'claude-code': PROVIDER_CONNECTION_FIELDS['claude-code'].filter(
-    (field) => field !== 'CLAUDE_CODE_OAUTH_TOKEN'
-  ),
-} as const satisfies Record<ProviderConnectionTool, readonly AgenticToolConfigField[]>;
+export const TENANT_PROVIDER_CONNECTION_FIELDS = PROVIDER_CONNECTION_FIELDS;
 
 export interface StoredTenantAgenticToolSettings {
   /** Omitted values inherit Disco's built-in default (enabled). */
@@ -95,7 +70,7 @@ export function canonicalTenantAgenticTool(tool: AgenticToolName): TenantAgentic
 export function isProviderConnectionTool(
   tool: TenantAgenticToolName
 ): tool is ProviderConnectionTool {
-  return tool !== 'opencode';
+  return tool === 'codex';
 }
 
 export function providerToolForField(field: AgenticToolConfigField): ProviderConnectionTool | null {

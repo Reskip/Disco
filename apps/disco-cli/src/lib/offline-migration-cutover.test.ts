@@ -5,16 +5,16 @@ import {
 } from './offline-migration-cutover.js';
 
 const existingDatabaseStatus = {
-  applied: ['0073_task_runtime_reconciliation'],
-  pending: ['0074_knowledge_embedding_claims'],
+  applied: ['0000_disco'],
+  pending: ['0101_dialogue_revision', '0102_dialogue_changes'],
 };
-const postgresDb = {} as never;
+const postgresDb = { dialect: 'postgresql' } as never;
 
 describe('offline migration cutover CLI boundary', () => {
-  it('refuses an existing-database cutover without the dedicated acknowledgement', () => {
+  it('permits online change tracking without an offline cutover', () => {
     expect(() =>
       requireOfflineCutoverAcknowledgement(postgresDb, existingDatabaseStatus, false)
-    ).toThrow('Offline migration cutover required');
+    ).not.toThrow();
   });
 
   it('accepts the dedicated acknowledgement and propagates it to the migration runner', async () => {

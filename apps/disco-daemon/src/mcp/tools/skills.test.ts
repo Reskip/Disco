@@ -105,7 +105,7 @@ describe('Disco skill MCP routing', () => {
     expect(context.createSharedSkill).not.toHaveBeenCalled();
   });
 
-  it('installs into Disco shared storage when called from a standalone session', async () => {
+  it('installs into Disco account-wide storage when called from a standalone session', async () => {
     const context = createContext({});
     const result = resultJson(await captureInstallHandler(context.ctx)(installInput));
 
@@ -155,7 +155,7 @@ describe('Disco skill MCP routing', () => {
     expect(context.findSharedSkills).not.toHaveBeenCalled();
   });
 
-  it('lists Disco shared skills from a standalone session', async () => {
+  it('lists Disco account-wide skills from a standalone session', async () => {
     const context = createContext({});
     const result = resultJson(await captureHandler(context.ctx, 'disco_skills_list')({}));
 
@@ -184,7 +184,7 @@ describe('Disco skill MCP routing', () => {
     );
   });
 
-  it('enables a Disco shared skill through the shared lifecycle source', async () => {
+  it('enables a Disco account-wide skill through the shared lifecycle source', async () => {
     const context = createContext({});
     const result = resultJson(
       await captureHandler(

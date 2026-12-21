@@ -57,15 +57,15 @@ describe('UsersRepository.setToolConfigField + getToolConfigField', () => {
     const repo = new UsersRepository(db);
     const userId = await makeUser(repo);
 
-    await repo.setToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY', 'secret-key');
-    const got = await repo.getToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY');
+    await repo.setToolConfigField(userId, 'codex', 'OPENAI_API_KEY', 'secret-key');
+    const got = await repo.getToolConfigField(userId, 'codex', 'OPENAI_API_KEY');
     expect(got).toBe('secret-key');
   });
 
   dbTest('returns null for unset fields', async ({ db }) => {
     const repo = new UsersRepository(db);
     const userId = await makeUser(repo);
-    const got = await repo.getToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY');
+    const got = await repo.getToolConfigField(userId, 'codex', 'OPENAI_API_KEY');
     expect(got).toBeNull();
   });
 
@@ -80,7 +80,7 @@ describe('UsersRepository.setToolConfigField + getToolConfigField', () => {
     expect(got).toBe('second');
   });
 
-  dbTest('non-secret fields (e.g. ANTHROPIC_BASE_URL) round-trip too', async ({ db }) => {
+  dbTest('non-secret fields (e.g. OPENAI_BASE_URL) round-trip too', async ({ db }) => {
     // Storage shape is uniform — text vs password is a UI concern, not a
     // storage one. The base URL goes through the same encrypt/decrypt path.
     const repo = new UsersRepository(db);
@@ -88,11 +88,11 @@ describe('UsersRepository.setToolConfigField + getToolConfigField', () => {
 
     await repo.setToolConfigField(
       userId,
-      'claude-code',
-      'ANTHROPIC_BASE_URL',
+      'codex',
+      'OPENAI_BASE_URL',
       'https://gateway.example.com'
     );
-    const got = await repo.getToolConfigField(userId, 'claude-code', 'ANTHROPIC_BASE_URL');
+    const got = await repo.getToolConfigField(userId, 'codex', 'OPENAI_BASE_URL');
     expect(got).toBe('https://gateway.example.com');
   });
 });
@@ -101,7 +101,7 @@ describe('UsersRepository.getToolConfig', () => {
   dbTest('returns null when tool has no fields', async ({ db }) => {
     const repo = new UsersRepository(db);
     const userId = await makeUser(repo);
-    const cfg = await repo.getToolConfig(userId, 'claude-code');
+    const cfg = await repo.getToolConfig(userId, 'codex');
     expect(cfg).toBeNull();
   });
 
@@ -109,27 +109,14 @@ describe('UsersRepository.getToolConfig', () => {
     const repo = new UsersRepository(db);
     const userId = await makeUser(repo);
 
-    await repo.setToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY', 'k');
-    await repo.setToolConfigField(userId, 'claude-code', 'ANTHROPIC_BASE_URL', 'https://u');
+    await repo.setToolConfigField(userId, 'codex', 'OPENAI_API_KEY', 'k');
+    await repo.setToolConfigField(userId, 'codex', 'OPENAI_BASE_URL', 'https://u');
 
-    const cfg = await repo.getToolConfig(userId, 'claude-code');
+    const cfg = await repo.getToolConfig(userId, 'codex');
     expect(cfg).toEqual({
-      ANTHROPIC_API_KEY: 'k',
-      ANTHROPIC_BASE_URL: 'https://u',
+      OPENAI_API_KEY: 'k',
+      OPENAI_BASE_URL: 'https://u',
     });
-  });
-
-  dbTest('does not return other tools fields', async ({ db }) => {
-    const repo = new UsersRepository(db);
-    const userId = await makeUser(repo);
-
-    await repo.setToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY', 'a');
-    await repo.setToolConfigField(userId, 'codex', 'OPENAI_API_KEY', 'o');
-
-    const cc = await repo.getToolConfig(userId, 'claude-code');
-    const cx = await repo.getToolConfig(userId, 'codex');
-    expect(cc).toEqual({ ANTHROPIC_API_KEY: 'a' });
-    expect(cx).toEqual({ OPENAI_API_KEY: 'o' });
   });
 });
 
@@ -138,13 +125,13 @@ describe('UsersRepository.deleteToolConfigField', () => {
     const repo = new UsersRepository(db);
     const userId = await makeUser(repo);
 
-    await repo.setToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY', 'k');
-    await repo.setToolConfigField(userId, 'claude-code', 'ANTHROPIC_BASE_URL', 'https://u');
+    await repo.setToolConfigField(userId, 'codex', 'OPENAI_API_KEY', 'k');
+    await repo.setToolConfigField(userId, 'codex', 'OPENAI_BASE_URL', 'https://u');
 
-    await repo.deleteToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY');
+    await repo.deleteToolConfigField(userId, 'codex', 'OPENAI_API_KEY');
 
-    const cfg = await repo.getToolConfig(userId, 'claude-code');
-    expect(cfg).toEqual({ ANTHROPIC_BASE_URL: 'https://u' });
+    const cfg = await repo.getToolConfig(userId, 'codex');
+    expect(cfg).toEqual({ OPENAI_BASE_URL: 'https://u' });
   });
 
   dbTest('prunes the bucket when the last field is removed', async ({ db }) => {
@@ -167,8 +154,8 @@ describe('UsersRepository.deleteToolConfigField', () => {
     const userId = await makeUser(repo);
 
     // Should not throw, even though there's nothing to delete.
-    await repo.deleteToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY');
-    const cfg = await repo.getToolConfig(userId, 'claude-code');
+    await repo.deleteToolConfigField(userId, 'codex', 'OPENAI_API_KEY');
+    const cfg = await repo.getToolConfig(userId, 'codex');
     expect(cfg).toBeNull();
   });
 });
@@ -178,13 +165,12 @@ describe('UsersRepository agentic_tools DTO projection', () => {
     const repo = new UsersRepository(db);
     const userId = await makeUser(repo);
 
-    await repo.setToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY', 'secret');
-    await repo.setToolConfigField(userId, 'gemini', 'GEMINI_API_KEY', 'another');
+    await repo.setToolConfigField(userId, 'codex', 'OPENAI_API_KEY', 'secret');
+    await repo.setToolConfigField(userId, 'codex', 'OPENAI_BASE_URL', 'https://example.invalid');
 
     const user = await repo.findById(userId);
     expect(user?.agentic_tools).toEqual({
-      'claude-code': { ANTHROPIC_API_KEY: true },
-      gemini: { GEMINI_API_KEY: true },
+      codex: { OPENAI_API_KEY: true, OPENAI_BASE_URL: true },
     });
   });
 
@@ -207,15 +193,15 @@ describe('UsersRepository.update — credential blob preservation', () => {
     const repo = new UsersRepository(db);
     const userId = await makeUser(repo);
 
-    await repo.setToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY', 'must-survive');
+    await repo.setToolConfigField(userId, 'codex', 'OPENAI_API_KEY', 'must-survive');
     await repo.update(userId, { name: 'Renamed User' });
 
-    const stillThere = await repo.getToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY');
+    const stillThere = await repo.getToolConfigField(userId, 'codex', 'OPENAI_API_KEY');
     expect(stillThere).toBe('must-survive');
 
     const user = await repo.findById(userId);
     expect(user?.name).toBe('Renamed User');
-    expect(user?.agentic_tools?.['claude-code']?.ANTHROPIC_API_KEY).toBe(true);
+    expect(user?.agentic_tools?.['codex']?.OPENAI_API_KEY).toBe(true);
   });
 
   // Sibling regression: env_vars lives next to agentic_tools under data.*.

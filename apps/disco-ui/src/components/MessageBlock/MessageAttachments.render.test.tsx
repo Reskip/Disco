@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WidgetStudioContext } from '../../contexts/WidgetStudioContext';
 import { clearAuthenticatedUploadCache } from '../../hooks/useAuthenticatedUpload';
 import { MessageAttachments } from './MessageAttachments';
 
@@ -47,6 +48,109 @@ describe('MessageAttachments rendering', () => {
     );
     expect(screen.getByRole('button', { name: '下载 photo.jpg' })).toBeEnabled();
     await waitFor(() => expect(createObjectURL).toHaveBeenCalledOnce());
+  });
+
+  it('delivers four individually accessible proposals in order', () => {
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const { container } = render(
+      <WidgetStudioContext.Provider value>
+        <MessageAttachments
+          assistant
+          attachments={['A', 'B', 'C', 'D'].map((name, i) => ({
+            uploadRef: `upl_00000000-0000-4000-8000-00000000000${i}`,
+            filename: `${name}.png`,
+            mimeType: 'image/png',
+            sizeLabel: '900 KiB',
+          }))}
+        />
+      </WidgetStudioContext.Provider>
+    );
+    const choices = container.querySelectorAll('.disco-image-option');
+    expect(
+      [...choices].map((choice) => choice.querySelector('.studio-image-letter')?.textContent)
+    ).toEqual(['A', 'B', 'C', 'D']);
+    for (const name of ['A', 'B', 'C', 'D']) {
+      expect(screen.getByRole('button', { name: `查看原图 ${name}.png` })).toBeEnabled();
+    }
+  });
+
+  it('switches mixed-aspect photos inline without downloading originals, then returns to the viewed photo', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    let n = 0;
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, {
+        createObjectURL: vi.fn(() => `blob:rail-${n++}`),
+        revokeObjectURL: vi.fn(),
+      })
+    );
+    const fetchMock = vi.fn(
+      async (_url: string) =>
+        new Response(new Blob(['small'], { type: 'image/jpeg' }), { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const pictures = ['竖图', '对照', '宽幅', '细节'].map((name, i) => ({
+      uploadRef: `upl_00000000-0000-4000-8000-00000000000${i}`,
+      filename: `${name}.jpg`,
+      mimeType: 'image/jpeg',
+      sizeLabel: '600 KB',
+    }));
+    const { container } = render(
+      <div data-photo-group="">
+        <MessageAttachments
+          assistant
+          attachments={[
+            ...pictures,
+            {
+              uploadRef: 'upl_doc',
+              mimeType: 'application/octet-stream',
+              filename: '编辑.psd',
+              sizeLabel: '2 MB',
+            },
+          ]}
+        />
+      </div>
+    );
+    const first = screen.getByRole('button', { name: /第 1 张/ });
+    const second = screen.getByRole('button', { name: /第 2 张/ });
+    expect(first).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '下载 编辑.psd' })).toBeEnabled();
+    expect(await screen.findByRole('img', { name: '竖图.jpg' })).toBeVisible();
+    fireEvent.click(second);
+    expect(second).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.keyDown(second, { key: 'End' });
+    expect(screen.getByRole('button', { name: /第 4 张/ })).toHaveFocus();
+    fireEvent.click(second);
+    const active = await screen.findByRole('img', { name: '对照.jpg' });
+    Object.defineProperties(active, {
+      naturalWidth: { value: 640 },
+      naturalHeight: { value: 280 },
+    });
+    fireEvent.load(active);
+    expect(active.closest('.disco-message-gallery')).toHaveStyle({ '--photo-width': '100%' });
+    expect(container.querySelectorAll('.disco-message-attachment-image')).toHaveLength(1);
+    expect(fetchMock.mock.calls.every(([url]) => url.endsWith('/thumbnail'))).toBe(true);
+    fireEvent.click(active);
+    expect(await screen.findByText('2 / 4')).toBeVisible();
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.at(-1)?.[0]).toContain(`${pictures[1].uploadRef}/content`)
+    );
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(await screen.findByText('3 / 4')).toBeVisible();
+    fireEvent.click(screen.getByLabelText('关闭预览'));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /第 3 张/ })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      )
+    );
+    expect(await screen.findByRole('img', { name: '宽幅.jpg' })).toBeVisible();
   });
 
   it('renders published PDF, audio, video, and ordinary files with native actions', async () => {

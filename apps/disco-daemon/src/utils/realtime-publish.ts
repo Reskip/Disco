@@ -12,13 +12,14 @@ import {
   REALTIME_RELAY_VERSION,
   type RealtimeRelayEnvelope,
 } from '@disco/core/realtime';
-import {
-  type HookContext,
-  type TenantID,
-  type User,
-} from '@disco/core/types';
+import type { HookContext, TenantID, User } from '@disco/core/types';
+import { isExecutorSessionTokenPayload } from '../auth/executor-session-token.js';
 import { tenantChannelName } from '../realtime/routing.js';
-import { RealtimeAccessCache, type RealtimeAccessSessionRepository } from './realtime-access-cache.js';
+import { MESSAGE_STREAM_EVENTS, TASK_STREAM_EVENTS } from '../services/tasks-events.js';
+import {
+  RealtimeAccessCache,
+  type RealtimeAccessSessionRepository,
+} from './realtime-access-cache.js';
 
 /**
  * Per-session channel that carries only the high-frequency streaming events
@@ -147,7 +148,10 @@ type PublishContext = Pick<HookContext, 'path' | 'method' | 'id' | 'event' | 'ap
 
 type ConnectionLike = {
   user?: (Partial<User> & { _isServiceAccount?: boolean }) | undefined;
-  authentication?: { user?: (Partial<User> & { _isServiceAccount?: boolean }) | undefined };
+  authentication?: {
+    payload?: unknown;
+    user?: (Partial<User> & { _isServiceAccount?: boolean }) | undefined;
+  };
 };
 
 type RealtimePublishOptions = {
@@ -193,7 +197,6 @@ export const REDIS_FEATHERS_DENIED_PATHS = new Set([
   'codex-auth/device',
   'codex-auth/import',
   'codex-auth/logout',
-  'opencode-auth',
   'terminals',
 ]);
 
@@ -216,18 +219,8 @@ function safeRelayData(data: unknown): unknown | undefined {
 // High-frequency per-chunk events emitted on the `messages` service during a
 // streaming turn (text + thinking deltas). These fan out once per token-batch,
 // so they must be scoped to session subscribers rather than the whole tenant.
-const MESSAGE_STREAMING_EVENTS = new Set([
-  'streaming:start',
-  'streaming:chunk',
-  'streaming:end',
-  'streaming:error',
-  'thinking:start',
-  'thinking:chunk',
-  'thinking:end',
-]);
-
-// Per-chunk / per-tool events emitted on the `tasks` service during a turn.
-const TASK_STREAMING_EVENTS = new Set(['thinking:chunk', 'tool:start', 'tool:complete']);
+const MESSAGE_STREAMING_EVENTS = new Set<string>(MESSAGE_STREAM_EVENTS);
+const TASK_STREAMING_EVENTS = new Set<string>(TASK_STREAM_EVENTS);
 
 function isStreamingEvent(context: PublishContext): boolean {
   if (context.path === 'messages/streaming') return true;
@@ -510,6 +503,8 @@ export function configureRealtimePublish(options: RealtimePublishOptions): void 
 
   const resolveLocalDelivery = async (data: unknown, context: HookContext) => {
     const authenticated = app.channel('authenticated');
+    const personalSchedule =
+      context.path === 'schedules' || context.path === 'schedules/:id/run-now';
     let tenantScoped = authenticated;
     let tenantId: TenantID | undefined;
     if (multiTenancy) {
@@ -523,12 +518,32 @@ export function configureRealtimePublish(options: RealtimePublishOptions): void 
             event: context.event,
             method: context.method,
           });
-          return { delivery: filterToServiceConnections(authenticated), tenantId: undefined };
+          return {
+            delivery: personalSchedule
+              ? ([] as PublishChannel[])
+              : filterToServiceConnections(authenticated),
+            tenantId: undefined,
+          };
         }
         throw error;
       }
     }
 
+    // Schedule names and widget history are private. Apply this on each
+    // replica as well as on the originating socket, before tenant-wide fallback.
+    if (personalSchedule) {
+      const ownerId = extractCreatedBy(data);
+      const delivery = tenantScoped.filter((connection: unknown) => {
+        const auth = (connection as ConnectionLike | undefined)?.authentication;
+        return (
+          !!ownerId &&
+          !isServiceConnection(connection) &&
+          !isExecutorSessionTokenPayload(auth?.payload) &&
+          userFromConnection(connection)?.user_id === ownerId
+        );
+      });
+      return { delivery, tenantId };
+    }
     const isExecutorControlEvent =
       (context.path === 'tasks' && context.event === 'termination_requested') ||
       (context.path === 'tasks' && context.event === 'steering_requested') ||

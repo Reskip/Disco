@@ -5,6 +5,7 @@ import {
 } from '@disco-live/client';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { discoStore } from '../../store/discoStore';
 import { ScheduleModal } from './ScheduleModal';
 
 const messageMocks = vi.hoisted(() => ({ showError: vi.fn(), showSuccess: vi.fn() }));
@@ -12,37 +13,24 @@ const messageMocks = vi.hoisted(() => ({ showError: vi.fn(), showSuccess: vi.fn(
 vi.mock('../../utils/message', () => ({
   useThemedMessage: () => messageMocks,
 }));
-vi.mock('../AgentSelectionGrid', () => ({
-  AVAILABLE_AGENTS: [],
-  AgentSelectionGrid: ({
-    selectedAgentId,
-    fallbackToFirstVisibleAgent,
-  }: {
-    selectedAgentId: string | null;
-    fallbackToFirstVisibleAgent?: boolean;
-  }) => (
-    <div
-      data-testid="agent-grid"
-      data-selected-agent={selectedAgentId ?? ''}
-      data-fallback-enabled={fallbackToFirstVisibleAgent ? 'true' : 'false'}
-    />
-  ),
-}));
 vi.mock('react-js-cron', () => ({ Cron: () => <div data-testid="cron-picker" /> }));
 vi.mock('../AgenticToolConfigurationPicker', async () => {
   const { Form: AntForm } = await import('antd');
   return {
     INLINE_AGENTIC_CONFIGURATION: '__inline__',
     AgenticToolConfigurationPicker: ({
+      tool,
       defaultResolution,
       modelCatalogClient,
     }: {
+      tool: string;
       defaultResolution?: string;
       modelCatalogClient?: DiscoClient | null;
     }) => {
       const form = AntForm.useFormInstance();
       return (
         <div
+          data-tool={tool}
           data-testid="configuration-picker"
           data-default-resolution={defaultResolution}
           data-model-catalog={modelCatalogClient === null ? 'closed' : 'open'}
@@ -153,7 +141,7 @@ describe('ScheduleModal agentic configuration payload', () => {
     );
   });
 
-  it('defaults a new plan to Codex instead of an unconfigured Claude runtime', async () => {
+  it('uses Codex without an engine picker for new schedules', async () => {
     const client = {
       service: () => ({
         patch: vi.fn(),
@@ -171,8 +159,7 @@ describe('ScheduleModal agentic configuration payload', () => {
       />
     );
 
-    expect(await screen.findByTestId('agent-grid')).toHaveAttribute('data-selected-agent', 'codex');
-    expect(screen.getByTestId('agent-grid')).toHaveAttribute('data-fallback-enabled', 'true');
+    expect(await screen.findByTestId('configuration-picker')).toHaveAttribute('data-tool', 'codex');
   });
 
   it('fails the model catalog closed when the schedule owner is not the caller', async () => {
@@ -197,6 +184,24 @@ describe('ScheduleModal agentic configuration payload', () => {
     expect(await screen.findByText('这个计划任务使用了已移除的执行工具')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /保\s*存/u })).toBeDisabled();
     expect(screen.queryByTestId('configuration-picker')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '改用 Codex' }));
+    expect(await screen.findByTestId('configuration-picker')).toHaveAttribute('data-tool', 'codex');
+    expect(screen.getByRole('button', { name: /保\s*存/u })).toBeEnabled();
+  });
+
+  it('blocks saving when Codex is disabled by the workspace', async () => {
+    discoStore
+      .getState()
+      .setAgenticToolSettings([
+        { tool: 'codex', enabled: false } as import('@disco-live/client').TenantAgenticToolSettings,
+      ]);
+    try {
+      renderModal(vi.fn());
+      await waitFor(() => expect(screen.getByText('当前工作区未启用 Codex')).toBeVisible());
+      expect(screen.getByRole('button', { name: /保\s*存/u })).toBeDisabled();
+    } finally {
+      discoStore.getState().reset();
+    }
   });
 
   it.each([

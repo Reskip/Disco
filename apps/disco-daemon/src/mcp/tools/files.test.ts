@@ -35,7 +35,7 @@ function captureHandler(ctx: McpContext, dependencies: Parameters<typeof registe
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'disco-publish-'));
   roots.push(root);
-  const usersRoot = join(root, 'worktrees');
+  const usersRoot = join(root, 'users');
   const userRoot = join(usersRoot, 'user-one');
   const standaloneRoot = join(userRoot, 'standalone');
   const sessionPath = join(standaloneRoot, 'session-one');

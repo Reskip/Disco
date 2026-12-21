@@ -77,9 +77,11 @@ function seedStore() {
 function renderSidebar(
   loading = false,
   mobile = false,
-  selectedSessionId: string | null = STANDALONE_SESSION.session_id
+  selectedSessionId: string | null = STANDALONE_SESSION.session_id,
+  mobileOpen = mobile
 ) {
   const callbacks = {
+    onCloseMobile: vi.fn(),
     onSelectSession: vi.fn(),
     onNewStandalone: vi.fn(),
     onTalkToAgent: vi.fn(),
@@ -99,6 +101,7 @@ function renderSidebar(
         selectedSessionId={selectedSessionId}
         loading={loading}
         mobile={mobile}
+        mobileOpen={mobileOpen}
         connected
         {...callbacks}
       />
@@ -111,6 +114,22 @@ describe('WorkspaceSidebar', () => {
   beforeEach(() => {
     window.localStorage.clear();
     seedStore();
+  });
+
+  it('keeps the closed mobile sidebar out of keyboard navigation', () => {
+    renderSidebar(false, true, null, false);
+    expect(document.querySelector('#workspace-navigation')).toHaveAttribute('inert');
+  });
+  it('focuses the open drawer and dismisses it with Escape', () => {
+    const callbacks = renderSidebar(false, true);
+    const close = screen.getByRole('button', { name: '关闭导航栏' });
+    expect(screen.getByRole('button', { name: '返回首页' }).querySelector('img')).toHaveStyle({
+      width: '40px',
+      height: '40px',
+    });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: 'Escape' });
+    expect(callbacks.onCloseMobile).toHaveBeenCalledTimes(1);
   });
 
   it('只展示独立对话和智能体两层结构，隐藏项目和分支实现细节', () => {
@@ -139,10 +158,12 @@ describe('WorkspaceSidebar', () => {
     expect(callbacks.onNewStandalone).toHaveBeenCalledTimes(1);
   });
 
-  it('点击 Disco 标识返回主页', () => {
+  it('点击 Disco 标识返回首页', () => {
     const callbacks = renderSidebar();
 
-    fireEvent.click(screen.getByRole('button', { name: '返回主页' }));
+    const home = screen.getByRole('button', { name: '返回首页' });
+    expect(home.querySelector('img')).toHaveStyle({ width: '60px', height: '60px' });
+    fireEvent.click(home);
     expect(callbacks.onGoHome).toHaveBeenCalledTimes(1);
   });
 
@@ -176,6 +197,13 @@ describe('WorkspaceSidebar', () => {
       STANDALONE_SESSION.session_id,
       '新的独立对话标题'
     );
+  });
+
+  it.each([0,1])('对话菜单仅保留归档入口 %i',async(index)=>{
+    renderSidebar();
+    fireEvent.click(screen.getAllByRole('button',{name:'对话操作'})[index]);
+    await waitFor(() => expect(screen.getByText('归档')).toBeVisible());
+    expect(screen.queryByText('归纳到知识百科')).not.toBeInTheDocument();
   });
 
   it('从对话菜单归档，并把归档作为独立操作交给应用层', async () => {

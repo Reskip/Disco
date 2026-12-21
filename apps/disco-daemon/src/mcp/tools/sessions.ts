@@ -1,16 +1,6 @@
 import { AGENTIC_TOOL_CAPABILITIES } from '@disco/agentic-tools';
 import { SessionRelationshipRepository } from '@disco/core/db';
 import {
-  AVAILABLE_CLAUDE_MODEL_ALIASES,
-  COPILOT_MODEL_METADATA,
-  CURSOR_MODEL_METADATA,
-  DEFAULT_CLAUDE_MODEL,
-  DEFAULT_COPILOT_MODEL,
-  DEFAULT_CURSOR_MODEL,
-  DEFAULT_GEMINI_MODEL,
-  GEMINI_MODELS,
-} from '@disco/core/models';
-import {
   AGENTIC_TOOL_NAMES,
   type AgenticToolName,
   getSessionType,
@@ -40,22 +30,7 @@ import { runWithMcpTenantDatabaseScope } from '../tenant-scope.js';
 import { listAttachedMcpServers } from './mcp-servers.js';
 
 /**
- * Shared Zod schema for specifying a model override at session-create / spawn /
- * subsession time. Mirrors Session['model_config']: `model` is required (the
- * whole point of this object is to pin a specific model), while `mode`,
- * `effort`, `advisorModel`, and `provider` are optional and fall back to
- * sensible defaults.
- * Wired through to `session.model_config` so the executor actually spawns on
- * the requested model (see query-builder.ts).
- *
- * Accepts two shapes for MCP-client ergonomics:
- *   - String shorthand: `"claude-opus-4-6"` — coerced via `coerceModelConfig`
- *     in each handler to `{ model: "claude-opus-4-6" }`. Most callers just
- *     want to pin a model — forcing them to construct the full object is
- *     hostile UX (and several MCP clients silently drop nested objects in
- *     tool args, see PR #1056 background).
- *   - Full object: `{ mode, model, effort, advisorModel, provider }` for
- *     callers that need to override `mode`/`effort`/`advisorModel`/`provider`.
+ * Use the Codex model ID from disco_models_list or a model config with optional effort.
  *
  * IMPORTANT — no `.transform()` here. Zod's JSON-Schema converter
  * (`zod/v4-mini`'s `toJSONSchema`, used in `mcp/server.ts` to populate the
@@ -72,35 +47,21 @@ const modelConfigObjectSchema = z.object({
   mode: z.enum(['alias', 'exact']).optional().describe("Model selection mode (default: 'alias')"),
   // .min(1): reject empty-string model explicitly so callers don't silently
   // fall through to user defaults when they meant to pin a specific model.
-  model: mcpRequiredString(
-    'modelConfig.model',
-    "Model identifier (e.g. 'claude-opus-4-6', 'claude-sonnet-4-6')"
-  ),
+  model: mcpRequiredString('modelConfig.model', 'Codex model ID from disco_models_list'),
   effort: z
-    .enum(['low', 'medium', 'high', 'xhigh', 'max'])
+    .enum(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
     .optional()
     .describe('Reasoning effort level (default: high)'),
-  advisorModel: mcpOptionalString(
-    'modelConfig.advisorModel',
-    "Claude Code advisor model override (e.g. 'opus', 'sonnet', 'fable', or a full model ID)."
-  ),
-  provider: mcpOptionalString(
-    'modelConfig.provider',
-    "Provider ID (OpenCode only, e.g. 'anthropic')"
-  ),
 });
 
 const modelConfigInputSchema = z
   .union([
-    mcpRequiredString(
-      'modelConfig',
-      "Shorthand: just the model ID string (e.g. 'claude-opus-4-6'). Equivalent to { model: <id> }."
-    ),
+    mcpRequiredString('modelConfig', 'Codex model ID. Equivalent to { model: <id> }.'),
     modelConfigObjectSchema,
   ])
   .optional()
   .describe(
-    "Model override for this session. Pass either a model ID string (e.g. 'claude-opus-4-6') or a full { mode, model, effort, advisorModel, provider } object. Overrides the user default model_config and is threaded through to the spawned agent process. Call disco_models_list to discover valid model IDs per agenticTool."
+    'Override the session default with a Codex model ID or { mode, model, effort }. Use disco_models_list to discover available models.'
   );
 
 /**
@@ -118,9 +79,13 @@ function coerceModelConfig(
   return input;
 }
 
-function redactSessionForMcp<T extends { mcp_token?: unknown }>(session: T): Omit<T, 'mcp_token'> {
-  const { mcp_token: _mcpToken, ...safeSession } = session;
-  return safeSession;
+type McpSession<T> = Omit<T, 'mcp_token' | `branch_${string}`>;
+
+// Even historical session objects must not expose credentials or legacy branch metadata.
+function redactSessionForMcp<T extends object>(session: T): McpSession<T> {
+  return Object.fromEntries(
+    Object.entries(session).filter(([key]) => key !== 'mcp_token' && !key.startsWith('branch_'))
+  ) as McpSession<T>;
 }
 
 function compactSessionForMcp(session: Session) {
@@ -140,12 +105,12 @@ function compactSessionForMcp(session: Session) {
   };
 }
 
-function redactSessionFindResult<T extends { mcp_token?: unknown }>(
+function redactSessionFindResult<T extends object>(
   result: T[] | { data: T[]; [key: string]: unknown }
 ):
-  | Array<Omit<T, 'mcp_token'>>
+  | Array<McpSession<T>>
   | {
-      data: Array<Omit<T, 'mcp_token'>>;
+      data: Array<McpSession<T>>;
       [key: string]: unknown;
     } {
   if (Array.isArray(result)) {
@@ -249,7 +214,7 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
 
       const page = mcpPageResult(
         redactSessionFindResult(result) as {
-          data: Array<Omit<Session, 'mcp_token'>>;
+          data: Array<McpSession<Session>>;
           total?: number;
           limit?: number;
           skip?: number;
@@ -879,24 +844,11 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
 
   // Tool 13: disco_models_list
   //
-  // Discovery tool so MCP-driven agents can find valid `model` strings without
-  // having to scrape tool descriptions. Sourced from the same in-process model
-  // registries the UI uses (packages/core/src/models/*). This reads the
-  // registry loaded by the running daemon; it is not provider discovery.
-  //
-  // Caveats:
-  //   - Gemini's authoritative list is fetched live from the Google API per
-  //     user (fetchGeminiModels). The hardcoded fallback IS exposed here as a
-  //     best-effort starter list.
-  //   - Copilot and Cursor have dynamic discovery exposed via /copilot-models
-  //     and /cursor-models in the daemon. Static fallbacks are exposed here.
-  //   - OpenCode is a provider+model matrix and doesn't have a single static
-  //     list. Its entry explains that discovery happens after provider choice.
+  // Discover the same visible Codex catalog as the UI.
   server.registerTool(
     'disco_models_list',
     {
-      description:
-        'List selectable model aliases grouped by agenticTool. Use this to discover what to pass for `modelConfig` (or its string shorthand) in spawn or prompt operations. Lists the registry loaded by the running daemon; provider-specific exact IDs may be account-dependent.',
+      description: 'List the visible Codex models supported by this execution runtime.',
       annotations: { readOnlyHint: true },
       inputSchema: z.object({
         agenticTool: z
@@ -905,83 +857,16 @@ export function registerSessionTools(server: McpServer, ctx: McpContext): void {
           .describe('Filter to a single agentic tool. Omit to return all tools.'),
       }),
     },
-    async (args) => {
-      const claudeModels = AVAILABLE_CLAUDE_MODEL_ALIASES.map((m) => ({
-        id: m.id,
-        displayName: m.displayName,
-        description: m.description,
-        family: m.family,
-      }));
-
-      const codexCatalog =
-        !args.agenticTool || args.agenticTool === 'codex'
-          ? await ctx.app.service('codex-models').find(ctx.baseServiceParams)
-          : undefined;
-
-      const copilotModels = Object.entries(COPILOT_MODEL_METADATA).map(([id, meta]) => ({
-        id,
-        displayName: meta.name,
-        description: meta.description,
-        provider: meta.provider,
-      }));
-
-      // Note: Gemini's live list comes from the Google API (per-user API key).
-      // We surface the hardcoded fallback so agents have *something* to pass —
-      // but more recent models may exist on the user's account.
-      const geminiModels = Object.entries(GEMINI_MODELS).map(([id, meta]) => ({
-        id,
-        displayName: meta.name,
-        description: meta.description,
-        useCase: meta.useCase,
-      }));
-
-      const all = {
-        'claude-code': {
-          default: DEFAULT_CLAUDE_MODEL,
-          models: claudeModels,
-          note: 'Claude models are also fetched live via /claude-models (uses the Anthropic Models API). This is the static fallback.',
-        },
+    async () => {
+      const codexCatalog = await ctx.app.service('codex-models').find(ctx.baseServiceParams);
+      return textResult({
         codex: {
           default: codexCatalog?.default ?? null,
           models: codexCatalog?.models.filter((model: { hidden: boolean }) => !model.hidden) ?? [],
           source: codexCatalog?.source,
           note: 'Models are read from the execution runtime using Codex model/list. Discovery failures use a fallback and do not invalidate saved choices. Exact provider IDs may be absent from this catalog.',
         },
-        gemini: {
-          default: DEFAULT_GEMINI_MODEL,
-          models: geminiModels,
-          note: 'Gemini models are normally fetched live from the Google API per-user. This is the static fallback list — newer models may exist.',
-        },
-        opencode: {
-          default: null,
-          models: [],
-          note: 'OpenCode models are provider-specific and are discovered after selecting a provider. Pass both modelConfig.provider and modelConfig.model from the OpenCode provider catalog.',
-        },
-        copilot: {
-          default: DEFAULT_COPILOT_MODEL,
-          models: copilotModels,
-          note: "Copilot models are also fetched live via /copilot-models (uses the SDK's listModels()). This is the static fallback — BYOK-configured models may not appear here.",
-        },
-        cursor: {
-          default: DEFAULT_CURSOR_MODEL,
-          models: [
-            {
-              id: DEFAULT_CURSOR_MODEL,
-              displayName: CURSOR_MODEL_METADATA[DEFAULT_CURSOR_MODEL].displayName,
-              description: CURSOR_MODEL_METADATA[DEFAULT_CURSOR_MODEL].description,
-            },
-          ],
-          note: "Cursor models are also fetched live via /cursor-models (uses @cursor/sdk's Cursor.models.list()). This is the static fallback — account-specific models may not appear here.",
-        },
-      } satisfies Record<
-        AgenticToolName,
-        { default: string | null; models: unknown[]; note: string; source?: string }
-      >;
-
-      if (args.agenticTool) {
-        return textResult({ [args.agenticTool]: all[args.agenticTool] });
-      }
-      return textResult(all);
+      });
     }
   );
 }

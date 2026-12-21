@@ -36,6 +36,7 @@ export * from './client';
 
 // Database wrapper utilities (type-safe operations for union Database type)
 export * from './database-wrapper';
+export * from './dialogue-revisions';
 
 // Encryption utilities
 export * from './encryption';

@@ -74,7 +74,7 @@ export interface SandboxPathContext {
   /** Session working directory (the task cwd). */
   workspacePath: string;
   /**
-   * Canonical `worktrees/user-*` root for the Session owner. When supplied,
+   * Canonical `users/user-*` root for the Session owner. When supplied,
    * the whole root is exposed as one writable unit so same-user Agents and
    * standalone sessions can deliberately share files.
    */
@@ -240,7 +240,7 @@ export function resolveBwrapArgs(sandbox: DiscoSandboxSettings, ctx: SandboxPath
     //   • makes `~` a persistent, per-owner home (passwd home + $HOME + tilde
     //     all agree — no `$HOME`-vs-passwd split);
     //   • hides the ENTIRE daemon `.disco` tree (config.yaml, disco.db,
-    //     worktrees) by construction — so daemon data is not inherited from
+    //     users) by construction — so daemon data is not inherited from
     //     the shared home.
     // The bind SOURCE is resolved from the host root (before the tmpfs above),
     // so a `filesystem_home` under the same parent still binds correctly.

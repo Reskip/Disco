@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { estimateCodexCostUsd, getLiteLlmPricingForModel } from './litellm-pricing.js';
 
 describe('LiteLLM Codex pricing snapshot', () => {
+  it.each([
+    ['gpt-6.3-astra', 58.4],
+    ['gpt-6.2-astra', 58.4],
+    ['openai/gpt-6.2-sol', 14.6],
+    ['gpt-6.1-sol', 14.6],
+    ['gpt-6.1-terra', 7.3],
+    ['gpt-6-sol', 14.7],
+    ['gpt-6-luna', 0.735],
+  ])('uses the shared base prices for %s', (modelId, expected) => {
+    expect(
+      estimateCodexCostUsd({
+        modelId,
+        inputTokens: 3_000_000,
+        cacheReadTokens: 1_000_000,
+        cacheWriteTokens: 1_000_000,
+        outputTokens: 1_000_000,
+      })
+    ).toBeCloseTo(expected, 8);
+  });
   it('contains current Codex default model pricing', () => {
     for (const model of ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']) {
       const pricing = getLiteLlmPricingForModel(model);

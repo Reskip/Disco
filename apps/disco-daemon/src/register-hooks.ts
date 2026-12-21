@@ -118,6 +118,7 @@ import {
   loadSession,
   resolveSessionContext,
   scopeFindToPersonalSessionsSql,
+  verifyDelegatedIdentity,
 } from './utils/session-authorization.js';
 import { createSessionMcpTokenAfterHooks } from './utils/session-mcp-token-hook.js';
 import { deferWithSessionQueueTenantScope } from './utils/session-queue-tenant-scope.js';
@@ -147,17 +148,14 @@ function mcpTokenDebug(...args: unknown[]): void {
  *   - `/sessions/:id/prompt`  → `tasks`, `archived`, `archived_reason`
  *   - `/sessions/:id/stop`    → `status`, `ready_for_prompt`
  *   - executor status updates → `status`, `ready_for_prompt`
- *     (claude/copilot permission-hooks, see packages/executor)
- *   - executor opencode init   → `sdk_session_id` (SDK session handle)
  *
  * The Session owner check still applies. This list only distinguishes internal
  * execution bookkeeping from user-editable Session metadata; mixed-field
  * patches fail `isPromptFlowPatchOnly` and follow the metadata write path.
  *
- * NOTE: `sdk_session_id` is on this list because the executor
- * authenticates as the session creator (see auth/session-token-strategy.ts),
- * not as a service account. Proper long-term fix is to give the executor a
- * service-account token so these patches bypass RBAC entirely.
+ * Executor-session JWTs carry the owner's identity and task scope
+ * (see auth/service-jwt-strategy.ts). Recording `sdk_session_id` is part
+ * of the prompt lifecycle and still requires those scope checks.
  */
 export const PROMPT_FLOW_PATCH_FIELDS: readonly string[] = [
   'tasks',
@@ -275,12 +273,7 @@ export const TENANT_IDENTITY_ONLY_SERVICE_PATHS = [
   'codex-auth/device',
   'codex-auth/import',
   'codex-auth/logout',
-  'opencode-auth',
-  'opencode-models',
-  'claude-models',
   'codex-models',
-  'copilot-models',
-  'cursor-models',
   'terminals',
   // These OAuth/discovery endpoints perform provider network I/O or wait for
   // a browser callback. Their durable one-shot claim must commit before any
@@ -313,8 +306,6 @@ export const CONSTRAINED_HA_PROCESS_AFFINE_SERVICE_GATES = [
   ['codex-auth/device', 'codexDeviceAuth'],
   ['codex-auth/import', 'codexAuth'],
   ['codex-auth/logout', 'codexAuth'],
-  ['opencode-auth', 'openCodeAuth'],
-  ['opencode-models', 'openCodeAuth'],
 ] as const satisfies ReadonlyArray<readonly [string, Parameters<typeof rejectInConstrainedHa>[1]]>;
 
 const taskFieldSet = (...fields: (keyof Task)[]) => new Set<string>(fields);
@@ -666,6 +657,9 @@ export function registerHooks(ctx: RegisterHooksContext): void {
     resolveSessionContext(),
     loadSession(sessionsService),
     ensurePersonalSessionOwner(),
+    ...(config.execution?.unix_user_mode === 'delegated'
+      ? [verifyDelegatedIdentity(ctx.usersRepository)]
+      : []),
   ];
 
   // ============================================================================
@@ -1233,7 +1227,6 @@ export function registerHooks(ctx: RegisterHooksContext): void {
           return context;
         },
         sessionMcpTokenAfterHooks.create,
-        // TODO: OpenCode session creation moved to executor - implement via IPC if needed
       ],
       patch: [
         async (context) => {

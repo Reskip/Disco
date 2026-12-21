@@ -42,6 +42,17 @@ describe('portable knowledge library', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it('reads the owner directory once across terms and rereads after a deletion', async () => {
+    const item = await library.upsertSource(owner, source);
+    const reads = vi.spyOn(library as never, 'state' as never);
+    const hits = await library.findEntries(owner, ['归档', '检索', '归档'], undefined, 50);
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(hits.map((e) => e.id)).toEqual([item.entry.id]);
+    expect(await library.findEntries(otherUser, ['归档'], undefined, 50)).toEqual([]);
+    await library.remove(owner, item.entry.id);
+    expect(await library.findEntries(owner, ['归档'], undefined, 50)).toEqual([]);
+  });
+
   it('classifies file formats and separates archived history from the catalog', async () => {
     const image = (await library.upsertSource(owner, {
       ...source,
@@ -106,6 +117,13 @@ describe('portable knowledge library', () => {
       notes: { indexErrors: 1, summaryErrors: 1 },
     });
     expect(catalog.status.processing?.summary.failed).toBe(2);
+    expect(catalog.status.processing?.summary.sources).toEqual({
+      total: 2,
+      completed: 1,
+      waitingForIndex: 0,
+      partial: 0,
+    });
+    expect(catalog.overview.latest).toBeUndefined();
     expect(
       (await library.list(owner, { level: 'source', processing: 'summary_error' })).entries.map(
         (e) => e.id
@@ -405,7 +423,15 @@ describe('portable knowledge library', () => {
     expect(running.markdown).toBe(record.markdown);
     expect(running.entry.updatedAt).toBe(record.entry.updatedAt);
     expect(running.entry.summaryMessage).toBeUndefined();
+    // Reopen the same library as a new worker, then replay startup recovery.
+    library = new KnowledgeLibrary(root);
     await library.recoverSummaryProgress(owner);
+    const recovered = (await library.get(owner, record.entry.id))!.entry;
+    expect(recovered.summaryProgress?.requestStartedAt).toBeUndefined();
+    await new KnowledgeLibrary(root).recoverSummaryProgress(owner);
+    expect((await library.get(owner, record.entry.id))!.entry.summaryProgress).toEqual(
+      recovered.summaryProgress
+    );
     expect((await library.get(owner, record.entry.id))?.entry.summaryProgress).toMatchObject({
       phase: 'queued',
       completed: 2,
@@ -1141,7 +1167,7 @@ describe('portable knowledge library', () => {
     expect(protectedSummary.markdown).toBe('# 人工修订的经验');
     expect(protectedSummary.entry.derivedFrom?.contentHash).toBe(changed.contentHash);
     await library.remove(owner, summary.entry.id);
-    expect(await library.listDeletedIds(owner)).toContain(summary.entry.id);
+    expect((await library.inventory(owner)).deleted).toContain(summary.entry.id);
     expect(await library.upsertSource(owner, summaryInput)).toBeNull();
   });
 

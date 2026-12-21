@@ -1,34 +1,8 @@
-/**
- * Schedule create / edit modal.
- *
- * Mirrors the structure of `NewSessionModal` for visual + ergonomic
- * consistency:
- *
- * - Primary fields top: name, description, prompt, cron + timezone, agent,
- *   MCP servers.
- * - Ghost `<Collapse>` with two panels for the secondary zone:
- *     1. "Agentic Tool Configuration" — the same preset-or-inline picker
- *        the session modal uses. MCP selection remains a sibling field and
- *        is never persisted inside a preset.
- *     2. "Schedule Settings" — retention + concurrency (schedule-specific).
- *
- * Reuses the same building blocks as `NewSessionModal`:
- * - `AgentSelectionGrid` (with `variant="select"` here vs `cards` there —
- *   schedules don't need to merchandise the agent choice).
- * - `SessionMcpServersField` as a top-level form field.
- * - `AgenticToolConfigurationPicker` plus independent MCP selection.
- * - `getFormValuesFromConfig` / `buildConfigFromFormValues` to translate
- *   between form values and the schedule's `agentic_tool_config` jsonb.
- *
- * Field order for the primary zone follows §6b of the design doc: name +
- * description → prompt → cron + timezone → agent → MCP.
- */
-
 import { DownOutlined } from '@ant-design/icons';
+import { scheduleText } from '@disco/core/utils/cron';
 import type {
   Agent,
   AgentID,
-  AgenticToolName,
   DiscoClient,
   MCPServer,
   Schedule,
@@ -38,7 +12,6 @@ import type {
   User,
 } from '@disco-live/client';
 import {
-  humanizeCron,
   isActiveScheduleAgenticToolConfig,
   USER_DEFAULT_AGENTIC_CONFIGURATION,
   WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION,
@@ -62,6 +35,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Cron } from 'react-js-cron';
 import 'react-js-cron/dist/styles.css';
 import { getDiscoPortalContainer } from '@/utils/portalContainer';
+import { useCodexDisabled } from '../../store/discoStore';
 import { useThemedMessage } from '../../utils/message';
 import {
   type AgenticFormValues,
@@ -73,7 +47,6 @@ import {
   AgenticToolConfigurationPicker,
   INLINE_AGENTIC_CONFIGURATION,
 } from '../AgenticToolConfigurationPicker';
-import { AgentSelectionGrid, AVAILABLE_AGENTS } from '../AgentSelectionGrid';
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -183,11 +156,10 @@ interface ScheduleFormValues extends AgenticFormValues {
   cron_expression?: string;
   timezone_mode?: 'local' | 'utc';
   timezone?: string;
-  agenticTool?: AgenticToolName;
   enabled?: boolean;
   retention?: number;
   allow_concurrent_runs?: boolean;
-  agentId?: AgentID | null;
+  agentId?: AgentID | '';
 }
 
 export const ScheduleModal: React.FC<ScheduleModalProps> = ({
@@ -205,20 +177,12 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
   const { showError, showSuccess } = useThemedMessage();
   const [form] = Form.useForm<ScheduleFormValues>();
 
-  // Agent picker is controlled via local state because it drives which
-  // fields AgenticToolConfigForm shows (for example runtime-supported effort).
-  // The selected value is mirrored into the form as `agenticTool` so save
-  // can read it consistently with the rest of the form.
-  const configuredConfig = schedule?.agentic_tool_config;
-  const configuredActiveConfig = isActiveScheduleAgenticToolConfig(configuredConfig)
-    ? configuredConfig
-    : undefined;
-  const configuredTool = configuredConfig?.agentic_tool;
-  const configuredActiveTool = configuredActiveConfig?.agentic_tool;
-  const [agentTool, setAgentTool] = useState<AgenticToolName>(configuredActiveTool ?? 'codex');
-  const [requiresSupportedToolSelection, setRequiresSupportedToolSelection] = useState(
-    Boolean(configuredTool && !configuredActiveTool)
+  const codexDisabled = useCodexDisabled();
+  const configured = schedule?.agentic_tool_config;
+  const legacy = Boolean(
+    configured?.agentic_tool && !isActiveScheduleAgenticToolConfig(configured)
   );
+  const [requiresSupportedToolSelection, setRequiresSupportedToolSelection] = useState(legacy);
   const [showCronPicker, setShowCronPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const executionOwnerResolved =
@@ -231,23 +195,21 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
     const activeConfig = isActiveScheduleAgenticToolConfig(persistedConfig)
       ? persistedConfig
       : undefined;
-    const persistedTool = persistedConfig?.agentic_tool;
-    const activeTool = activeConfig?.agentic_tool;
-    const tool = activeTool ?? 'codex';
-    const configValues = getFormValuesFromConfig(tool, scheduleConfigToDefaultConfig(activeConfig));
-    setAgentTool(tool);
-    setRequiresSupportedToolSelection(Boolean(persistedTool && !activeTool));
+    const configValues = getFormValuesFromConfig(
+      'codex',
+      scheduleConfigToDefaultConfig(activeConfig)
+    );
+    setRequiresSupportedToolSelection(legacy);
     setShowCronPicker(false);
     form.resetFields();
     form.setFieldsValue({
       name: schedule?.name ?? '',
-      agentId: schedule?.agent_id ?? null,
+      agentId: schedule?.agent_id ?? '',
       description: schedule?.description ?? '',
       prompt: schedule?.prompt ?? '',
       cron_expression: schedule?.cron_expression ?? DEFAULT_CRON,
       timezone_mode: schedule?.timezone_mode ?? 'local',
       timezone: schedule?.timezone ?? detectBrowserTz(),
-      agenticTool: tool,
       agenticToolPresetId:
         schedule?.agentic_tool_config?.configuration_reference ??
         schedule?.agentic_tool_config?.preset_id ??
@@ -258,45 +220,26 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
       ...configValues,
       mcpServerIds: schedule?.mcp_server_ids ?? [],
     });
-  }, [open, schedule, form]);
+  }, [open, schedule, form, legacy]);
 
-  // Reseed AgenticToolConfigForm fields ONLY when the user actually
-  // changes the agent — not on mount/open. A useEffect keyed on
-  // `agentTool` would clobber the just-loaded saved values on every
-  // edit-open (the original ScheduleTab carried the same warning).
-  const handleAgentToolChange = (next: AgenticToolName) => {
-    if (next === agentTool && !requiresSupportedToolSelection) return;
-    setRequiresSupportedToolSelection(false);
-    setAgentTool(next);
-    const defaults = getFormValuesFromConfig(next);
+  const selectCodex = () => {
     form.setFieldsValue({
-      ...defaults,
-      agenticTool: next,
-      agenticToolPresetId: undefined,
-      ...(next !== 'codex' && {
-        codexSandboxMode: undefined,
-        codexApprovalPolicy: undefined,
-        codexNetworkAccess: undefined,
-      }),
+      ...getFormValuesFromConfig('codex'),
+      agenticToolPresetId: INLINE_AGENTIC_CONFIGURATION,
     });
+    setRequiresSupportedToolSelection(false);
   };
-
   const cronValue = Form.useWatch('cron_expression', form) ?? DEFAULT_CRON;
   const timezoneModeValue = Form.useWatch('timezone_mode', form) ?? 'local';
 
-  const humanizedCron = useMemo(() => {
-    try {
-      return humanizeCron(cronValue);
-    } catch {
-      return null;
-    }
-  }, [cronValue]);
+  const humanizedCron = useMemo(() => scheduleText(cronValue), [cronValue]);
 
   const handleSave = async () => {
     if (!client) {
       showError('尚未连接到 Disco 服务');
       return;
     }
+    if (codexDisabled) return showError('当前工作区未启用 Codex');
     if (requiresSupportedToolSelection) {
       showError('请先选择受支持的执行工具，再保存这个历史计划任务');
       return;
@@ -332,7 +275,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
     setSaving(true);
     try {
       const payload: ScheduleCreateData = {
-        agent_id: all.agentId ?? undefined,
+        agent_id: all.agentId || undefined,
         name: (all.name ?? '').trim(),
         description: all.description?.trim() || undefined,
         prompt: (all.prompt ?? '').trim(),
@@ -341,23 +284,23 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
         agentic_tool_config:
           all.agenticToolPresetId === USER_DEFAULT_AGENTIC_CONFIGURATION
             ? {
-                agentic_tool: agentTool,
+                agentic_tool: 'codex',
                 configuration_reference: USER_DEFAULT_AGENTIC_CONFIGURATION,
               }
             : all.agenticToolPresetId === WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION
               ? {
-                  agentic_tool: agentTool,
+                  agentic_tool: 'codex',
                   configuration_reference: WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION,
                 }
               : all.agenticToolPresetId && all.agenticToolPresetId !== INLINE_AGENTIC_CONFIGURATION
                 ? {
-                    agentic_tool: agentTool,
+                    agentic_tool: 'codex',
                     preset_id: all.agenticToolPresetId as NonNullable<
                       ScheduleAgenticToolConfig['preset_id']
                     >,
                   }
                 : buildScheduleConfigFromFormValues(
-                    agentTool,
+                    'codex',
                     {
                       modelConfig: all.modelConfig,
                       effort: all.effort,
@@ -402,7 +345,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
       open={open}
       onCancel={onClose}
       width={760}
-      destroyOnClose
+      destroyOnHidden
       footer={[
         <Button key="cancel" onClick={onClose} disabled={saving}>
           取消
@@ -411,21 +354,26 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
           key="save"
           type="primary"
           loading={saving}
-          disabled={requiresSupportedToolSelection}
+          disabled={requiresSupportedToolSelection || codexDisabled}
           onClick={handleSave}
         >
           {isEditing ? '保存' : '创建'}
         </Button>,
       ]}
     >
-      {requiresSupportedToolSelection && (
-        <Alert
-          type="warning"
-          showIcon
-          title="这个计划任务使用了已移除的执行工具"
-          description="原配置已保留，但当前无法运行。请选择受支持的工具并明确保存，以完成迁移。"
-          style={{ marginTop: 16 }}
-        />
+      {codexDisabled ? (
+        <Alert type="warning" showIcon title="当前工作区未启用 Codex" />
+      ) : (
+        requiresSupportedToolSelection && (
+          <Alert
+            type="warning"
+            showIcon
+            title="这个计划任务使用了已移除的执行工具"
+            description="原配置已保留。改用 Codex 后，请检查配置并保存。"
+            action={<Button onClick={selectCodex}>改用 Codex</Button>}
+            style={{ marginTop: 16 }}
+          />
+        )
       )}
       <Form form={form} layout="vertical" preserve={false} style={{ marginTop: 16 }}>
         <Form.Item name="enabled" label="启用" valuePropName="checked">
@@ -529,7 +477,7 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
           <Select
             disabled={isEditing}
             options={[
-              { value: null, label: '独立会话（无智能体人格、记忆与专属技能）' },
+              { value: '', label: '独立会话（无智能体人格、记忆与专属技能）' },
               ...agents
                 .filter((agent) => !agent.archived && agent.state === 'ready')
                 .map((agent) => ({
@@ -540,19 +488,9 @@ export const ScheduleModal: React.FC<ScheduleModalProps> = ({
           />
         </Form.Item>
 
-        <Form.Item label="执行工具">
-          <AgentSelectionGrid
-            agents={AVAILABLE_AGENTS}
-            selectedAgentId={requiresSupportedToolSelection ? null : agentTool}
-            onSelect={(id) => handleAgentToolChange(id as AgenticToolName)}
-            variant="select"
-            fallbackToFirstVisibleAgent={!isEditing}
-          />
-        </Form.Item>
-
         {!requiresSupportedToolSelection && (
           <AgenticToolConfigurationPicker
-            tool={agentTool}
+            tool={'codex'}
             mcpServerById={mcpServerById}
             client={client}
             modelCatalogClient={

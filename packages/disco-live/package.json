@@ -1,7 +1,7 @@
 {
   "name": "disco-live",
   "version": "0.25.2",
-  "description": "Team command center for all things agentic — shared canvas for coding agents and assistants on isolated git branches, with real-time multiplayer and an MCP surface agents drive themselves.",
+  "description": "Disco browser workspace for Codex.",
   "type": "module",
   "bin": {
     "disco": "./bin/disco.js",
@@ -22,14 +22,7 @@
     "node": ">=22.12.0"
   },
   "keywords": [
-    "ai",
-    "claude",
-    "codex",
-    "gemini",
-    "multiplayer",
-    "collaboration",
-    "git",
-    "workflow"
+    "codex"
   ],
   "author": "Maxime Beauchemin <maximebeauchemin@gmail.com>",
   "license": "BUSL-1.1",
@@ -42,9 +35,7 @@
     "url": "https://github.com/Reskip/Disco/issues"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.109.0",
     "@disco-live/client": "workspace:*",
-    "@disco/agentic-tool-opencode": "workspace:*",
     "@disco/agentic-tools": "workspace:*",
     "@disco/core": "workspace:*",
     "@disco/git": "workspace:*",
@@ -67,6 +58,8 @@
     "@oclif/core": "^4.13.3",
     "@oclif/plugin-help": "^6.2.56",
     "@socket.io/redis-adapter": "^8.3.0",
+    "@tootallnate/quickjs-emscripten": "0.23.0",
+    "archiver": "7.0.1",
     "bcryptjs": "^2.4.3",
     "chalk": "^5.6.2",
     "cli-table3": "^0.6.5",
@@ -77,7 +70,6 @@
     "diff": "^8.0.3",
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.2",
-    "emojibase-data": "^17.0.0",
     "express": "^5.2.0",
     "express-rate-limit": "^8.6.2",
     "express-static-gzip": "^3.0.1",
@@ -90,6 +82,7 @@
     "multer": "^2.2.0",
     "postgres": "^3.4.9",
     "proper-lockfile": "4.1.2",
+    "sharp": "0.34.5",
     "simple-git": "^3.36.0",
     "socket.io": "^4.8.3",
     "socket.io-client": "^4.8.3",

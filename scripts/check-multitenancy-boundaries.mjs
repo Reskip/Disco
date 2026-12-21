@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import ts from 'typescript';
 
 const ROOT = process.cwd();
 
@@ -16,8 +17,48 @@ function walk(dir) {
   return out;
 }
 
+// Scan each source tree once per check run. The checks below share the same snapshot.
+const roots = new Map();
 function filesUnder(prefix) {
-  return walk(join(ROOT, prefix)).map((file) => file.slice(ROOT.length + 1).replace(/\\/g, '/'));
+  if (!roots.has(prefix)) {
+    const files = walk(join(ROOT, prefix)).map((file) => [
+      file.slice(ROOT.length + 1).replace(/\\/g, '/'),
+      readFileSync(file, 'utf8'),
+    ]);
+    roots.set(prefix, files);
+  }
+  return roots.get(prefix);
+}
+
+// A regex over arbitrary lines can absorb the following response, or stop at
+// a nested call in the credential expression. Count arguments on the call itself.
+function missingAuthParams(source) {
+  if (!source.includes('authService') && !source.includes('authentication')) return 0;
+  let count = 0;
+  function visit(node) {
+    if (
+      ts.isCallExpression(node) &&
+      node.arguments.length < 2 &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'create'
+    ) {
+      const target = node.expression.expression;
+      if (
+        (ts.isIdentifier(target) && target.text === 'authService') ||
+        (ts.isCallExpression(target) &&
+          ts.isPropertyAccessExpression(target.expression) &&
+          target.expression.name.text === 'service' &&
+          target.arguments.length === 1 &&
+          ts.isStringLiteralLike(target.arguments[0]) &&
+          target.arguments[0].text === 'authentication')
+      ) {
+        count++;
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest));
+  return count;
 }
 
 const checks = [
@@ -37,12 +78,9 @@ const checks = [
     // Baseline of existing call sites. New occurrences should go through the
     // tenant-aware realtime facade instead of adding more raw emits/rooms.
     baseline: {
-      // OAuth HA hints use the audited native-event inventory; authorization
-      // URLs and standalone socket hints are explicitly local-only.
-      'apps/disco-daemon/src/register-services.ts': 5,
-      // HA fork/spawn now use the tenant-aware Feathers event helper instead
-      // of raw global Socket.IO broadcasts.
-      'apps/disco-daemon/src/register-routes.ts': 4,
+      // Only scoped OAuth room sends remain. Each matches both io.to and app.io.to.
+      'apps/disco-daemon/src/mcp-oauth-flows.ts': 2,
+      'apps/disco-daemon/src/register-mcp-services.ts': 2,
       'apps/disco-daemon/src/startup.ts': 1,
       // Facade tests inspect the tenant-aware channels directly to prove that
       // publish/leave operations do not materialize or leak session rooms.
@@ -100,17 +138,10 @@ const checks = [
     name: 'parameterless authentication service calls',
     roots: ['apps/disco-daemon/src'],
     excludeTests: true,
-    patterns: [
-      /\bauthService\.create\(\s*\{[^)]*\}\s*\)/gs,
-      /\bapp\.service\(\s*['"]authentication['"]\s*\)\.create\(\s*\{[\s\S]*?\}\s*\);/g,
-    ],
+    count: missingAuthParams,
     // Custom HTTP middleware must pass a mutable params object so verified
     // tenant context is available to authentication hooks and user loading.
-    baseline: {
-      // These executor-facing routes authenticate narrow service tokens and
-      // consume claims directly; they do not perform an authenticated user lookup.
-      'apps/disco-daemon/src/register-routes.ts': 1,
-    },
+    baseline: {},
   },
   {
     name: 'raw tenant database scope imports',
@@ -171,17 +202,12 @@ const checks = [
     name: 'raw Drizzle transactions',
     roots: ['packages/core/src', 'apps/disco-daemon/src'],
     patterns: [/\.transaction\s*\(/g],
-    // Baseline of existing raw transaction call sites. New work should use the
-    // Disco store/tenant transaction wrapper once introduced.
+    // Repositories share runDatabaseTransaction. Only tenant-scope setup uses native transactions.
     baseline: {
       // Tenant scopes use one transaction for disco.tenant_id. Narrow system
       // capabilities use a second transaction path so their RLS GUC is local
       // to one pooled connection checkout and cannot leak after discovery.
       'packages/core/src/db/tenant-scope.ts': 2,
-      // Session updates and archive cascades use raw repository transactions until
-      // the Disco store/tenant transaction wrapper covers both patterns.
-      'packages/core/src/db/repositories/sessions.ts': 2,
-      'packages/core/src/db/repositories/schedules.ts': 1,
     },
   },
 ];
@@ -196,9 +222,9 @@ let failed = false;
 for (const check of checks) {
   const observed = new Map();
   for (const root of check.roots) {
-    for (const file of filesUnder(root)) {
+    for (const [file, source] of filesUnder(root)) {
       if (check.excludeTests && file.endsWith('.test.ts')) continue;
-      const count = countMatches(readFileSync(file, 'utf8'), check.patterns);
+      const count = check.count ? check.count(source) : countMatches(source, check.patterns);
       if (count > 0) observed.set(file, count);
     }
   }

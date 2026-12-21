@@ -25,9 +25,9 @@ describe('agentic tool diagnostics', () => {
 
     const diagnostics = await diagnoseAgenticTools('0.24.0');
 
-    expect(diagnostics).toHaveLength(6);
+    expect(diagnostics).toHaveLength(1);
     expect(diagnostics.every((tool) => tool.status === 'missing')).toBe(true);
-    expect(diagnostics.find((tool) => tool.id === 'claude-code')?.detail).toBe(
+    expect(diagnostics.find((tool) => tool.id === 'codex')?.detail).toBe(
       'Run: disco install --sync'
     );
   });

@@ -7,11 +7,9 @@ import {
   clearEditFilesTurnBaseline,
   clearToolInvocationState,
   enrichContentBlocks,
-  enrichToolResults,
   refreshEditFilesTurnBaseline,
   registerEditFilesTurnBaseline,
   registerToolInvocationStart,
-  registerToolUses,
 } from './diff-enrichment.js';
 
 interface TestContentBlock {
@@ -994,39 +992,5 @@ describe('diff enrichment', () => {
 
     // Path resolves outside repo and should be ignored without enriching diff.
     expect(contentBlocks[1].diff).toBeUndefined();
-  });
-
-  it('preserves Claude split-message Edit enrichment behavior', () => {
-    const repoDir = createTempGitRepo();
-    const filePath = path.join(repoDir, 'claude-edit.txt');
-
-    // File is already in post-edit state when tool_result is enriched.
-    fs.writeFileSync(filePath, 'bar\n', 'utf-8');
-
-    registerToolUses([
-      {
-        id: 'tool-claude-edit-1',
-        name: 'Edit',
-        input: {
-          file_path: filePath,
-          old_string: 'foo\n',
-          new_string: 'bar\n',
-        },
-      },
-    ]);
-
-    const contentBlocks: TestContentBlock[] = [
-      {
-        type: 'tool_result',
-        tool_use_id: 'tool-claude-edit-1',
-        content: 'success',
-      },
-    ];
-
-    enrichToolResults(contentBlocks);
-
-    const lines = contentBlocks[0].diff?.structuredPatch?.[0]?.lines ?? [];
-    expect(lines.some((line) => line.includes('-foo'))).toBe(true);
-    expect(lines.some((line) => line.includes('+bar'))).toBe(true);
   });
 });

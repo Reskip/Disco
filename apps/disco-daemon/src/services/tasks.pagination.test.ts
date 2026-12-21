@@ -3,8 +3,6 @@ import { feathers } from '@disco/core/feathers';
 import type { Paginated, SessionID, Task, UUID } from '@disco/core/types';
 import { TaskStatus } from '@disco/core/types';
 import { describe, expect, vi } from 'vitest';
-import { BranchRepository } from '../../../../packages/core/src/db/repositories/branches';
-import { RepoRepository } from '../../../../packages/core/src/db/repositories/repos';
 import { SessionRepository } from '../../../../packages/core/src/db/repositories/sessions';
 import { TaskRepository } from '../../../../packages/core/src/db/repositories/tasks';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
@@ -12,24 +10,7 @@ import { generateId } from '../../../../packages/core/src/lib/ids';
 import { createTasksService } from './tasks';
 
 async function createTestSession(db: Parameters<typeof dbTest>[0]['db']): Promise<SessionID> {
-  const repo = await new RepoRepository(db).create({
-    slug: `tasks-page-${generateId()}`,
-    name: 'Tasks pagination test',
-    repo_type: 'remote',
-    remote_url: 'https://example.invalid/tasks.git',
-    local_path: `/tmp/tasks-page-${generateId()}`,
-    default_branch: 'main',
-  });
-  const branch = await new BranchRepository(db).create({
-    repo_id: repo.repo_id,
-    name: `tasks-page-${generateId()}`,
-    path: `/tmp/tasks-page-branch-${generateId()}`,
-    ref: 'main',
-    branch_unique_id: Math.floor(Math.random() * 1_000_000),
-    created_by: generateId() as UUID,
-  });
   const session = await new SessionRepository(db).create({
-    branch_id: branch.branch_id,
     title: 'Tasks pagination test',
     created_by: generateId() as UUID,
   });

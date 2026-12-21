@@ -75,7 +75,9 @@ export const VISUALIZATION_FRAME_HTML = `<!doctype html>
 export const serveVisualizationFrame: RequestHandler = (_req, res) => {
   res.setHeader('Content-Security-Policy', VISUALIZATION_FRAME_CSP);
   res.removeHeader('X-Frame-Options');
-  res.setHeader('Cache-Control', 'no-store');
+  // Only the constant, empty sandbox shell is cacheable. Per-visit content
+  // still arrives through postMessage under a new channel and the frame CSP.
+  res.setHeader('Cache-Control', 'private, max-age=3600');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.type('html').send(VISUALIZATION_FRAME_HTML);
 };

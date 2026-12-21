@@ -48,17 +48,6 @@ development, stdout and stderr appear in the terminal. The installed CLI's detac
 the same `~/.disco/logs/daemon.log` file for both streams. Containers, systemd, and other process
 managers may capture and route them differently.
 
-## Legacy raw SDK-message diagnostic
-
-The Claude SDK message processor currently checks `DEBUG_SDK_MESSAGES=true` and writes every full
-SDK message with `console.log()`. This check is independent of `LOG_LEVEL`, and the output is
-unredacted. Because `console.log()` maps to `info`, the dump is emitted whenever the configured
-threshold permits info output.
-
-This is a legacy unsafe diagnostic, not a pattern for operational logging. Under the
-[operational logging policy](../../../../context/guidelines/logging.md), it must not be enabled where
-process output is retained or shared, and new logging must not copy it.
-
 ## Implementation
 
 The daemon and executor each apply the patch at process startup from

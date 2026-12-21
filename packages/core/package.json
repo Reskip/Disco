@@ -58,12 +58,6 @@
       "import": "./dist/db/session-guard.js",
       "require": "./dist/db/session-guard.cjs"
     },
-    "./git": {
-      "source": "./src/git/index.ts",
-      "types": "./dist/git/index.d.ts",
-      "import": "./dist/git/index.js",
-      "require": "./dist/git/index.cjs"
-    },
     "./api": {
       "source": "./src/api/index.ts",
       "types": "./dist/api/index.d.ts",
@@ -238,12 +232,6 @@
       "import": "./dist/models/browser.js",
       "require": "./dist/models/browser.cjs"
     },
-    "./models/gemini-shared": {
-      "source": "./src/models/gemini-shared.ts",
-      "types": "./dist/models/gemini-shared.d.ts",
-      "import": "./dist/models/gemini-shared.js",
-      "require": "./dist/models/gemini-shared.cjs"
-    },
     "./sdk": {
       "source": "./src/sdk/index.ts",
       "types": "./dist/sdk/index.d.ts",
@@ -334,12 +322,6 @@
       "import": "./dist/git/pure.js",
       "require": "./dist/git/pure.cjs"
     },
-    "./git/exec": {
-      "source": "./src/git/exec.ts",
-      "types": "./dist/git/exec.d.ts",
-      "import": "./dist/git/exec.js",
-      "require": "./dist/git/exec.cjs"
-    },
     "./local-actions": {
       "source": "./src/local-actions/index.ts",
       "types": "./dist/local-actions/index.d.ts",
@@ -385,7 +367,6 @@
   },
   "dependencies": {
     "@disco/git": "workspace:*",
-    "@anthropic-ai/sdk": "^0.109.0",
     "@feathersjs/authentication": "^5.0.46",
     "@feathersjs/authentication-client": "^5.0.46",
     "@feathersjs/authentication-local": "^5.0.46",
@@ -402,19 +383,15 @@
     "cron-parser": "^5.7.0",
     "cronstrue": "^3.24.0",
     "drizzle-orm": "^0.45.2",
-    "emojibase-data": "^17.0.0",
     "js-yaml": "^5.2.3",
     "postgres": "^3.4.9",
-    "simple-git": "^3.36.0",
     "socket.io-client": "^4.8.3",
     "uuid": "^14.0.1",
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.197",
-    "@google/gemini-cli-core": "^0.40.0",
     "@google/genai": "^1.43.0",
-    "@openai/codex-sdk": "^0.161.0",
+    "@openai/codex-sdk": "^0.177.3",
     "@types/bcryptjs": "^2.4.6",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^24.6.0",

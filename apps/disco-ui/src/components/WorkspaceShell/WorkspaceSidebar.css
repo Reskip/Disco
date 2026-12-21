@@ -1,49 +1,82 @@
 /* biome-ignore-all lint/plugin/noFirstPartyCss: the two-pane workspace needs responsive media-query selectors. */
 /* biome-ignore-all lint/complexity/noImportantStyles: hover state must override the selected row's inline theme color. */
 
-.disco-workspace-sidebar {
+.disco-workspace-app {
+  --disco-drawer-width: min(calc(var(--disco-effective-vw, 100vw) * 0.88), 340px);
+}
+
+.disco-sidebar-rail {
+  box-sizing: border-box;
   width: clamp(264px, 21vw, 292px);
-  min-width: 252px;
 }
 
 .disco-workspace-sidebar-scroll {
   scrollbar-width: thin;
 }
 
+.disco-workspace-sidebar-header {
+  padding: 10px 12px 9px;
+  flex: none;
+  container: sidebar-heading / inline-size;
+}
+
+.disco-workspace-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
 .disco-workspace-brand-home {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   min-width: 0;
+  box-sizing: border-box;
   flex: 1;
   gap: 12px;
   padding: 2px;
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: inherit;
+  color: var(--ant-color-text);
   cursor: pointer;
+  font: inherit;
   text-align: left;
 }
 
-.disco-workspace-brand-home > .ant-typography {
+.disco-workspace-wordmark {
   min-width: 0;
-  margin: 0;
-  color: inherit;
   font-size: 28px;
+  font-weight: 600;
   line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
-.disco-workspace-brand-home:hover,
-.disco-workspace-brand-home:focus-visible {
-  background: var(--ant-color-fill-tertiary);
+@media (hover: hover) {
+  .disco-workspace-brand-home:hover {
+    background: var(--ant-color-fill-tertiary);
+  }
+}
+
+.disco-workspace-brand-home > svg {
+  margin-inline-start: auto;
+  margin-inline-end: 10px;
+  color: var(--ant-color-text-secondary);
+  flex: none;
+}
+
+.disco-workspace-brand-home:active {
+  background: var(--ant-color-fill);
 }
 
 .disco-workspace-brand-home:focus-visible {
-  outline: 1px solid var(--ant-color-primary-border);
+  outline: 2px solid var(--ant-color-primary-text);
   outline-offset: 1px;
 }
 
 .disco-workspace-new-chat.ant-btn {
+  min-height: 40px;
   border: 1px solid transparent !important;
   background: var(--ant-color-primary-bg);
   color: var(--ant-color-primary-text);
@@ -96,7 +129,7 @@
   background: var(--ant-color-bg-container);
   box-shadow: 0 0 0 1px var(--ant-color-primary-border);
   color: inherit;
-  font-size: 0.92rem;
+  font-size: var(--ant-font-size, 14px);
 }
 
 .disco-workspace-session-status {
@@ -127,7 +160,7 @@
   flex: 1;
   margin: 0;
   color: inherit;
-  font-size: 13px;
+  font-size: var(--ant-font-size);
 }
 
 .disco-workspace-session-row,
@@ -174,12 +207,12 @@
 
 .disco-workspace-section-toggle > span:first-child > .anticon {
   color: var(--ant-color-text-tertiary);
-  font-size: 10px;
+  font-size: var(--ant-font-size-sm, 12px);
 }
 
 .disco-workspace-section-toggle > .ant-typography {
   flex: 0 0 auto;
-  font-size: 10px;
+  font-size: var(--ant-font-size-sm, 12px);
 }
 
 .disco-workspace-section-heading.is-with-action {
@@ -191,7 +224,7 @@
 
 .disco-workspace-section-heading > .ant-typography {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--ant-font-size-sm, 12px);
   font-weight: 650;
   letter-spacing: 0.06em;
 }
@@ -282,7 +315,7 @@
 
 .disco-workspace-agent-toggle > .anticon:first-child {
   color: var(--ant-color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--ant-font-size-sm, 12px);
 }
 
 .disco-workspace-agent-toggle > .ant-typography {
@@ -290,31 +323,14 @@
   flex: 1;
   margin: 0;
   color: inherit;
-  font-size: 13px;
+  font-size: var(--ant-font-size);
   font-weight: 580;
 }
 
 .disco-workspace-agent-toggle > .disco-workspace-group-status {
   flex: 0 0 auto;
-  font-size: 10px;
+  font-size: var(--ant-font-size-sm, 12px);
   font-weight: 400;
-}
-
-.disco-workspace-agent-emoji,
-.disco-workspace-agent-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  font-size: 16px;
-}
-
-.disco-workspace-agent-avatar {
-  flex: 0 0 22px;
-  border: 1px solid var(--ant-color-border-secondary);
-  background: var(--ant-color-fill-secondary);
-  color: inherit;
-  font-size: 14px;
 }
 
 .disco-workspace-account {
@@ -335,7 +351,7 @@
 
 .disco-workspace-account-caption {
   display: block;
-  font-size: 0.78rem;
+  font-size: var(--ant-font-size-sm, 12px);
 }
 
 .disco-workspace-session-row:hover .disco-workspace-row-action,
@@ -353,8 +369,7 @@
        would be zoomed a second time and could push the settings button beyond
        the physical viewport at 125%/150%. Size against the effective viewport
        exposed by displayScale.ts instead. */
-    width: min(calc(var(--disco-effective-vw, 100vw) * 0.88), 340px);
-    min-width: min(calc(var(--disco-effective-vw, 100vw) * 0.88), 340px);
+    width: var(--disco-drawer-width, min(88vw, 340px));
     max-width: calc(var(--disco-effective-vw, 100vw) - 12px);
     height: calc(var(--disco-visible-viewport-height, 100dvh) / var(--disco-display-scale, 1));
     padding-top: env(safe-area-inset-top);
@@ -368,21 +383,48 @@
     transform: translateX(0);
   }
 
-  .disco-workspace-brand-home > .ant-typography {
-    overflow: hidden;
-    font-size: 24px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .disco-workspace-new-chat.ant-btn,
+  .knowledge-wiki .kw-index button.kw-home {
+    min-height: 44px;
   }
 
-  .disco-workspace-sidebar-header .ant-btn-circle {
+  .disco-workspace-wordmark {
+    font-size: 24px;
+  }
+
+  /* Keep the original mark size and all three touch targets when zoomed. */
+  @container sidebar-heading (max-width: 276px) {
+    .disco-workspace-brand-row {
+      gap: 2px;
+    }
+  }
+
+  @container sidebar-heading (max-width: 255px) {
+    .disco-workspace-brand-row {
+      margin-inline: -10px;
+      gap: 0;
+    }
+    .disco-workspace-brand-home {
+      gap: 6px;
+    }
+  }
+
+  @container sidebar-heading (max-width: 224px) {
+    .disco-workspace-brand-home:not(:only-child) .disco-workspace-wordmark {
+      display: none;
+    }
+  }
+
+  .disco-workspace-sidebar-header .ant-btn-circle,
+  .disco-agent-new-session.ant-btn {
     width: 44px;
     min-width: 44px;
     height: 44px;
     flex-shrink: 0;
   }
 
-  .disco-workspace-new-chat.ant-btn,
+  .disco-workspace-show-more,
+  .disco-workspace-section-heading,
   .disco-workspace-session-select,
   .disco-workspace-agent-toggle {
     min-height: 44px;
@@ -420,7 +462,7 @@
 }
 
 @media (min-width: 1800px) {
-  .disco-workspace-sidebar {
+  .disco-sidebar-rail {
     width: clamp(276px, 17vw, 312px);
   }
 }

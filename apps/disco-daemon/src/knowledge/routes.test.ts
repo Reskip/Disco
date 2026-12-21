@@ -491,6 +491,56 @@ describe('knowledge routes over authenticated HTTP', () => {
     ).toBe(false);
   }, 30_000);
 
+  it('scopes article thumbnails to their owner and validates edition filters', async () => {
+    const image = await create('示意图', '附件');
+    const attachment = await runtime.library.putAttachment(owner, image.entry.id, {
+      name: '示意图.png',
+      bytes: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64'
+      ),
+    });
+    const path = `/entries/${image.entry.id}/attachments/${attachment!.id}/preview`;
+    expect((await request(path, {}, 'beta')).status).toBe(404);
+    const picture = await request(path);
+    expect(picture.status).toBe(200);
+    expect(picture.headers.get('Content-Type')).toContain('image/webp');
+    expect(
+      Buffer.from(await picture.arrayBuffer())
+        .subarray(8, 12)
+        .toString()
+    ).toBe('WEBP');
+    expect((await request('/entries?edition=bad')).status).toBe(400);
+    expect((await (await request('/entries?edition=article')).json()).total).toBe(0);
+    await runtime.library.remove(owner, image.entry.id);
+  });
+
+  it('pins context to the authenticated owner and the source version, even with a known URL', async () => {
+    const title = '历史上下文';
+    const source = (await runtime.library.upsertSource(owner, {
+      kind: 'conversation',
+      source: 'codex',
+      title,
+      sourceId: 'known-passage',
+      markdown: '# 标题\n\n## user · 2026-09-12T01:02:03Z\n\n测试摘录',
+    }))!;
+    const end = source.markdown.length;
+    const path = `/entries/${source.entry.id}/passage?version=${source.contentHash}&start=${end - 2}&end=${end}`;
+    const ok = await request(path);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('cache-control')).toContain('no-store');
+    expect(await ok.json()).toMatchObject({
+      title,
+      mode: 'codex',
+      messages: [{ highlight: [2, 4] }],
+    });
+    expect((await request(path, {}, 'beta')).status).toBe(404);
+    expect((await request(path.replace(source.contentHash, 'a'.repeat(64)))).status).toBe(404);
+    expect((await request(path + '&cursor=-1')).status).toBe(404);
+    expect(
+      (await request('/conversations/missing/summarize', { method: 'POST' }, 'beta')).status
+    ).toBe(404);
+  });
   it('does not revive a deleted source on later synchronization and leaves the source outside the archive intact', async () => {
     const source: KnowledgeSourceInput = {
       source: 'disco',

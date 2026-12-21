@@ -11,14 +11,11 @@
  *   - `methods`         — allowed methods (optional)
  *   - `allowedHeaders`  — allowed request headers (optional; reflect when unset)
  *   - `maxAgeSeconds`   — preflight cache TTL (optional)
- *   - `allowSandpack`   — accept `https://*.codesandbox.io`
  *
  * Environment-derived inputs (not part of the config block) remain here:
  *   - UI port (for the localhost allow-list)
  *
- * Backcompat: the legacy `daemon.cors_origins`, `daemon.cors_allow_sandpack`,
- * and `CORS_ORIGIN` env var continue to work via `resolveSecurity()` — by the
- * time values reach this module, they've already been merged and warned on.
+ * resolveSecurity() applies the configured origins and CORS_ORIGIN precedence.
  */
 
 import type { ResolvedCors } from '@disco/core/config';
@@ -69,18 +66,6 @@ export interface CorsConfigResult {
   extraOptions: Pick<CorsOptions, 'methods' | 'allowedHeaders' | 'maxAge'>;
 }
 
-/** Matches hosted Sandpack bundler origins like https://2-19-8-sandpack.codesandbox.io */
-const SANDPACK_ORIGIN_PATTERN = /^https:\/\/[\w.-]+\.codesandbox\.io$/;
-
-/**
- * True when `origin` is a Sandpack/CodeSandbox bundler origin. Exported so
- * the daemon entrypoint can strip credentialed CORS responses on every
- * Sandpack request (including preflights) without redefining the regex.
- */
-export function isSandpackOrigin(origin: string): boolean {
-  return SANDPACK_ORIGIN_PATTERN.test(origin);
-}
-
 /**
  * Parse a string as a regex pattern if wrapped in /slashes/, otherwise return null.
  * Returns null and warns on invalid regex syntax rather than throwing.
@@ -102,7 +87,7 @@ function parseRegexPattern(entry: string): RegExp | null {
  *
  * The resolver (in @disco/core) has already:
  *   - applied CORS_ORIGIN env var precedence over config
- *   - merged legacy `daemon.cors_origins` / `daemon.cors_allow_sandpack`
+ *   - applied legacy `daemon.cors_origins` when needed
  *   - emitted deprecation warnings
  *   - rejected credentials:true + wildcard/reflect at load time
  *
@@ -170,7 +155,7 @@ export function buildCorsConfig(options: CorsConfigOptions): CorsConfigResult {
     };
   }
 
-  // --- List mode: localhost + sandpack + user-provided. ------
+  // List mode combines local UI addresses with configured origins.
   const exactOrigins = new Set(localhostOrigins);
   const patterns: RegExp[] = [];
 
@@ -180,14 +165,6 @@ export function buildCorsConfig(options: CorsConfigOptions): CorsConfigResult {
   const localhostPortRange = [daemonPort, uiPort, uiPort + 1, uiPort + 2, uiPort + 3].join('|');
   patterns.push(new RegExp(`^https?:\\/\\/localhost:(${localhostPortRange})$`));
 
-  // Sandpack/CodeSandbox bundler (on by default, configurable).
-  if (resolved.allowSandpack) {
-    patterns.push(SANDPACK_ORIGIN_PATTERN);
-  }
-
-  // Additional origins from resolved config (security.cors.origins merged
-  // with legacy daemon.cors_origins merged with CORS_ORIGIN env var — the
-  // resolver has already done precedence resolution).
   for (const raw of resolved.origins) {
     const entry = raw.trim();
     if (!entry) continue;
@@ -199,19 +176,12 @@ export function buildCorsConfig(options: CorsConfigOptions): CorsConfigResult {
     }
   }
 
-  if (resolved.allowSandpack) {
-    console.log('🔒 CORS allows Sandpack/CodeSandbox bundler origins (*.codesandbox.io)');
-  }
-
   const isAllowedOrigin = (requestOrigin: string): boolean => {
+    // A broad origin pattern must not grant credentials to the retired shared host.
+    if (/^https:\/\/[\w.-]+\.codesandbox\.io$/i.test(requestOrigin)) return false;
     if (exactOrigins.has(requestOrigin)) return true;
     return patterns.some((p) => p.test(requestOrigin));
   };
-
-  // Sandpack origins are third-party multi-tenant; we never allow credentials
-  // to be sent from them even though we accept the request.
-  const isSandpack = (requestOrigin: string): boolean =>
-    resolved.allowSandpack && SANDPACK_ORIGIN_PATTERN.test(requestOrigin);
 
   const origin: CorsOrigin = (requestOrigin, callback) => {
     // Allow requests with no origin (curl, Postman, mobile apps)
@@ -232,7 +202,7 @@ export function buildCorsConfig(options: CorsConfigOptions): CorsConfigResult {
     localhostOrigins,
     credentialsAllowed: resolved.credentials,
     isWildcard: false,
-    isAllowedOrigin: (o: string) => isAllowedOrigin(o) && !isSandpack(o),
+    isAllowedOrigin,
     extraOptions,
   };
 }

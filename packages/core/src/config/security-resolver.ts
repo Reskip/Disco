@@ -62,25 +62,11 @@ const KNOWN_CSP_DIRECTIVES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Origins a browser is allowed to embed Sandpack iframes/workers from.
- *
- * The hosted CodeSandbox bundler iframes are served from `*.codesandbox.io`.
- * Web workers in those iframes are spawned from `blob:` URLs.
- *
- * Keeping this exported so tests can assert on the exact string and the
- * daemon can reuse it for its CORS allow-list (the two need to stay in sync
- * or sandpack breaks in subtle ways — iframe loads but posts cross-origin
- * requests the daemon rejects).
- */
-export const SANDPACK_CSP_FRAME_SRC = 'https://*.codesandbox.io';
-export const SANDPACK_CSP_WORKER_SRC = 'blob:';
-
-/**
  * Built-in CSP defaults.
  *
  * These are designed to make every *bundled* Disco feature work out of the
  * box — notably authenticated Blob-backed attachments (`media-src`),
- * Sandpack-backed artifacts (`frame-src`, `worker-src`), and the FeathersJS
+ * same-origin interactive frames, Blob workers, and the FeathersJS
  * socket.io transport (`connect-src ws:/wss:`).
  *
  * `connect-src` is extended at resolve-time with the daemon's own URL and
@@ -89,19 +75,10 @@ export const SANDPACK_CSP_WORKER_SRC = 'blob:';
 function buildDefaultDirectives(opts: {
   daemonUrl?: string;
   extraConnectSrc?: string[];
-  allowSandpack: boolean;
 }): DiscoCspDirectives {
   const connectSrc = ["'self'", 'ws:', 'wss:'];
   if (opts.daemonUrl) connectSrc.push(opts.daemonUrl);
   if (opts.extraConnectSrc) connectSrc.push(...opts.extraConnectSrc);
-
-  const imgSrc = ["'self'", 'data:', 'blob:'];
-  const frameSrc = ["'self'"];
-  const workerSrc = ["'self'", SANDPACK_CSP_WORKER_SRC];
-  if (opts.allowSandpack) {
-    frameSrc.push(SANDPACK_CSP_FRAME_SRC);
-    imgSrc.push(SANDPACK_CSP_FRAME_SRC);
-  }
 
   return {
     'default-src': ["'self'"],
@@ -109,14 +86,14 @@ function buildDefaultDirectives(opts: {
     // TODO: drop 'unsafe-inline' once Ant Design supports CSP nonces.
     // fonts.bunny.net hosts the Inter font CSS imported by index.css.
     'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.bunny.net'],
-    'img-src': imgSrc,
+    'img-src': ["'self'", 'data:', 'blob:'],
     // Authenticated audio/video attachments are fetched as Blobs so the
     // browser never needs to put a bearer token in a media URL.
     'media-src': ["'self'", 'blob:'],
     'font-src': ["'self'", 'data:', 'https://fonts.bunny.net'],
     'connect-src': connectSrc,
-    'frame-src': frameSrc,
-    'worker-src': workerSrc,
+    'frame-src': ["'self'"],
+    'worker-src': ["'self'", 'blob:'],
     'frame-ancestors': ["'none'"],
     'object-src': ["'none'"],
     'base-uri': ["'self'"],
@@ -159,8 +136,6 @@ export interface ResolvedCors {
   allowedHeaders?: string[];
   /** Preflight cache TTL in seconds (undefined = cors() default). */
   maxAgeSeconds?: number;
-  /** Whether Sandpack origins are accepted. */
-  allowSandpack: boolean;
 }
 
 export interface ResolvedSecurity {
@@ -183,12 +158,6 @@ export interface ResolveSecurityOptions {
    * Merged with `security.cors.origins` when the new key is absent.
    */
   legacyCorsOrigins?: string[];
-  /**
-   * Legacy `daemon.cors_allow_sandpack` value. When `security.cors.allow_sandpack`
-   * is explicitly set (true OR false), that wins. When the new key is absent,
-   * this legacy value is used. Defaults to `true`.
-   */
-  legacyAllowSandpack?: boolean;
   /**
    * `CORS_ORIGIN` environment variable value. Takes precedence over all config.
    * Parsed as comma-separated origins (same semantics as #1027).
@@ -325,15 +294,11 @@ export function resolveSecurity(
   validateDirectives(csp.extras, 'extras');
   validateDirectives(csp.override, 'override');
 
-  // Sandpack allow decision (shared with CORS below) — new key wins, then
-  // legacy daemon.cors_allow_sandpack, defaulting to true.
   const corsSettings = security.cors ?? {};
-  const allowSandpack = corsSettings.allow_sandpack ?? opts.legacyAllowSandpack ?? true;
 
   const defaults = buildDefaultDirectives({
     daemonUrl: opts.daemonUrl,
     extraConnectSrc: opts.extraConnectSrc,
-    allowSandpack,
   });
 
   const merged = mergeDirectives(defaults, csp.extras, csp.override);
@@ -416,10 +381,6 @@ export function resolveSecurity(
     }
   }
 
-  if (opts.legacyAllowSandpack !== undefined && corsSettings.allow_sandpack === undefined) {
-    warn('daemon.cors_allow_sandpack is deprecated; migrate to security.cors.allow_sandpack.');
-  }
-
   // Credentials default: true, unless mode is wildcard/reflect (spec forbids).
   let credentials = corsSettings.credentials ?? true;
   if ((mode === 'wildcard' || mode === 'reflect') && credentials === true) {
@@ -442,7 +403,6 @@ export function resolveSecurity(
     methods: corsSettings.methods,
     allowedHeaders: corsSettings.allowed_headers,
     maxAgeSeconds: corsSettings.max_age_seconds,
-    allowSandpack,
   };
 
   return { csp: cspResult, cors: corsResult };

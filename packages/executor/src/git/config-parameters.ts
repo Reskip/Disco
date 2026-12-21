@@ -1,4 +1,4 @@
-import { buildGitConfigParameters } from './index.js';
+import { buildGitConfigParameters } from '@disco/git/pure';
 
 /** Append process-scoped Git configuration without mutating user gitconfig. */
 export function appendGitConfigParameterPairs(pairs: readonly string[]): void {

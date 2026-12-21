@@ -26,6 +26,10 @@ function NoteImage({ src, alt }: ComponentProps<'img'> & ExtraProps) {
 }
 
 const NOTE_COMPONENTS: Components = { a: NoteLink, img: NoteImage };
+const TEXT_ONLY_COMPONENTS: Components = {
+  a: ({ children }) => <span>{children}</span>,
+  img: ({ alt }) => <span>{alt}</span>,
+};
 const NOTE_ELEMENTS = [
   'p',
   'h1',
@@ -56,7 +60,13 @@ const NOTE_ELEMENTS = [
 ];
 
 /** Imported/generated notes are untrusted. Media always requires a click. */
-export function KnowledgeNoteContent({ markdown }: { markdown: string }) {
+export function KnowledgeNoteContent({
+  markdown,
+  disableLinks = false,
+}: {
+  markdown: string;
+  disableLinks?: boolean;
+}) {
   return (
     <Typography style={{ overflowWrap: 'anywhere' }}>
       <Streamdown
@@ -64,7 +74,7 @@ export function KnowledgeNoteContent({ markdown }: { markdown: string }) {
         parseIncompleteMarkdown={false}
         skipHtml
         allowedElements={NOTE_ELEMENTS}
-        components={NOTE_COMPONENTS}
+        components={disableLinks ? TEXT_ONLY_COMPONENTS : NOTE_COMPONENTS}
         controls={false}
         linkSafety={{ enabled: false }}
       >

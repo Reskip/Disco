@@ -1,5 +1,5 @@
+import type { TurnCompletedEvent as CodexSdkResponse } from '@openai/codex-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CodexSdkResponse } from '../../types/sdk-response.js';
 import * as models from './models.js';
 import { CodexNormalizer } from './normalizer.js';
 

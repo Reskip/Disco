@@ -49,12 +49,7 @@ const packageName = match[1];
 const version = match[2];
 const slug = packageName.slice('@disco-live/'.length);
 const vendors = {
-  claude: '@anthropic-ai/claude-agent-sdk',
   codex: '@openai/codex-sdk',
-  copilot: '@github/copilot-sdk',
-  gemini: '@google/gemini-cli-core',
-  opencode: '@opencode-ai/sdk',
-  cursor: '@cursor/sdk',
 };
 const writePackage = (name, source) => {
   const directory = path.join(prefix, 'node_modules', ...name.split('/'));
@@ -354,9 +349,10 @@ describe('headless admin bootstrap', () => {
 
 describe('initial agentic tool selection', () => {
   it('supports allowlisted lists and explicit all/none shorthands', () => {
-    expect(parseInitialAgenticTools('claude,codex,codex')).toEqual(['claude-code', 'codex']);
+    expect(parseInitialAgenticTools('codex,codex')).toEqual(['codex']);
+    expect(() => parseInitialAgenticTools('claude')).toThrow(/Unknown agentic tool/);
     expect(parseInitialAgenticTools('none')).toEqual([]);
-    expect(parseInitialAgenticTools('all')).toHaveLength(6);
+    expect(parseInitialAgenticTools('all')).toEqual(['codex']);
     expect(() => parseInitialAgenticTools('codex,arbitrary-package')).toThrow(
       /Unknown agentic tool/
     );
@@ -547,7 +543,7 @@ describe('initial agentic tool selection', () => {
     ]);
     expect(firstInit.exitCode, firstInit.output).toBe(0);
     await rm(join(home, '.disco', 'disco.db'), { force: true });
-    await rm(join(home, '.disco', 'worktrees'), { recursive: true, force: true });
+    await rm(join(home, '.disco', 'users'), { recursive: true, force: true });
 
     const result = await runInteractiveReinit(home, fixtureBin);
 

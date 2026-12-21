@@ -14,17 +14,26 @@ import {
 } from './sources';
 
 type SqlRow = Record<string, SQLOutputValue>;
-type ThreadWatermark = { signature: string; itemCount: number; updatedAtMs: number };
+const turnIsBusy = (status: unknown) =>
+  /^(in_?progress|running|active|pending|started)$/i.test(String(status));
+type ThreadWatermark = {
+  busy?: boolean;
+  signature: string;
+  itemCount: number;
+  updatedAtMs: number;
+};
 
 export interface HostSqliteThread {
   id: string;
   title: string;
   cwd: string;
   archived: boolean;
+  busy?: boolean;
   sourceUpdatedAt: string;
   signature: string;
   itemCount: number;
   sourceRemoved?: boolean;
+  subagent?: boolean;
 }
 
 export interface HostSqliteArchive {
@@ -166,6 +175,10 @@ function threadWatermarks(history: DatabaseSync, id?: string): Map<string, Threa
       });
     }
   }
+  for (const [id, rows] of turns) {
+    const stamp = result.get(id);
+    if (stamp && turnIsBusy(rows.at(-1)?.status)) stamp.busy = true;
+  }
   return result;
 }
 
@@ -180,6 +193,36 @@ function removedThreadMetadata(id: string, watermark: ThreadWatermark): SqlRow {
   };
 }
 
+function threadProjection(state: DatabaseSync): string {
+  const columns = requireColumns(state, 'threads', [
+    'id',
+    'title',
+    'cwd',
+    'archived',
+    'updated_at',
+  ]);
+  const updated = columns.has('updated_at_ms')
+    ? 'COALESCE(updated_at_ms, updated_at * 1000)'
+    : 'updated_at * 1000';
+  return `id, title, cwd, archived, ${updated} AS updated${columns.has('source') ? ', source' : ''}`;
+}
+
+// Codex also stores plain source names and older databases omit this column.
+// Only structured subagent metadata can exclude a thread from user progress.
+function isSubagent(source: SQLOutputValue | undefined): boolean {
+  if (typeof source !== 'string' || !source.trimStart().startsWith('{')) return false;
+  try {
+    const agent = JSON.parse(source)?.subagent;
+    const parent = agent?.thread_spawn?.parent_thread_id;
+    return (
+      (typeof parent === 'string' && !!parent.trim()) ||
+      (typeof agent?.other === 'string' && !!agent.other.trim())
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** New Codex versions migrate historical JSONL into a paginated SQLite projection. */
 export async function hostSqliteThreads(home: string): Promise<HostSqliteThread[]> {
   const db = await openDatabases(home);
@@ -187,38 +230,29 @@ export async function hostSqliteThreads(home: string): Promise<HostSqliteThread[
   try {
     db.history.exec('BEGIN');
     const watermarks = threadWatermarks(db.history);
-    const columns = requireColumns(db.state, 'threads', [
-      'id',
-      'title',
-      'cwd',
-      'archived',
-      'updated_at',
-    ]);
-    const updated = columns.has('updated_at_ms')
-      ? 'COALESCE(updated_at_ms, updated_at * 1000)'
-      : 'updated_at * 1000';
     const rows = db.state
-      .prepare(
-        `SELECT id, title, cwd, archived, ${updated} AS updated FROM threads ORDER BY updated_at, id`
-      )
+      .prepare(`SELECT ${threadProjection(db.state)} FROM threads ORDER BY updated_at, id`)
       .all();
     const known = new Set(rows.map((row) => String(row.id)));
     for (const [id, watermark] of watermarks)
       if (!known.has(id)) rows.push(removedThreadMetadata(id, watermark));
-    return rows.map((row) => {
+    // Source classification is separate from the original archive watermark.
+    return rows.map(({ source, ...row }) => {
       const id = String(row.id);
-      const watermark = watermarks.get(id) ?? { signature: 'empty', itemCount: 0 };
+      const watermark = watermarks.get(id) ?? { signature: 'empty', itemCount: 0, busy: false };
       return {
         id,
         title: String(row.title),
         cwd: String(row.cwd),
         archived: Boolean(row.archived),
+        ...(watermark.busy && { busy: true }),
         sourceUpdatedAt: iso(row.updated) ?? new Date(0).toISOString(),
         signature: createHash('sha256')
           .update(JSON.stringify([watermark.signature, row]))
           .digest('hex'),
         itemCount: watermark.itemCount,
         sourceRemoved: Boolean(row.sourceRemoved) || undefined,
+        ...(isSubagent(source) && { subagent: true }),
       };
     });
   } finally {
@@ -242,23 +276,12 @@ export async function exportHostSqliteThread(
   let file: Awaited<ReturnType<typeof open>> | undefined;
   try {
     db.history.exec('BEGIN');
-    const columns = requireColumns(db.state, 'threads', [
-      'id',
-      'title',
-      'cwd',
-      'archived',
-      'updated_at',
-    ]);
-    const updated = columns.has('updated_at_ms')
-      ? 'COALESCE(updated_at_ms, updated_at * 1000)'
-      : 'updated_at * 1000';
     const watermarks = threadWatermarks(db.history, id);
-    const metadata =
-      db.state
-        .prepare(`SELECT id, title, cwd, archived, ${updated} AS updated FROM threads WHERE id = ?`)
-        .get(id) ??
+    const thread =
+      db.state.prepare(`SELECT ${threadProjection(db.state)} FROM threads WHERE id = ?`).get(id) ??
       (watermarks.has(id) ? removedThreadMetadata(id, watermarks.get(id)!) : undefined);
-    if (!metadata) return null;
+    if (!thread) return null;
+    const { source, ...metadata } = thread;
     const watermark = watermarks.get(id) ?? {
       signature: 'empty',
       itemCount: 0,
@@ -293,10 +316,13 @@ export async function exportHostSqliteThread(
     await append(
       `${JSON.stringify({ type: 'session_meta', timestamp: sourceUpdatedAt, payload: { id, title: originalTitle, cwd, archived: Boolean(metadata.archived), sourceRemoved: Boolean(metadata.sourceRemoved), historySource: 'codex-sqlite' } })}\n`
     );
+    let busy = false;
     for (const row of db.history
       .prepare('SELECT * FROM thread_turns WHERE thread_id = ? ORDER BY rollout_ordinal, turn_id')
-      .iterate(id))
+      .iterate(id)) {
+      busy = turnIsBusy(row.status);
       await append(`${JSON.stringify({ type: 'thread_turn', payload: row })}\n`);
+    }
     const messages: string[] = [];
     let userTitle = '';
     let assistantTitle: string | undefined;
@@ -406,6 +432,11 @@ export async function exportHostSqliteThread(
         kind: 'conversation',
         sourceUrl: `codex://threads/${id}`,
         sourceUpdatedAt,
+        activity: {
+          archived: Boolean(metadata.archived),
+          removed: Boolean(metadata.sourceRemoved),
+          busy,
+        },
         markdown: `# ${title}\n\n来源：Codex 会话 ${id}${metadata.sourceRemoved ? '（来源会话已移除，保留恢复归档）' : metadata.archived ? '（已归档）' : ''}\n\n${transcript || '该会话暂无可整理的用户或助手消息。完整原始记录仍保留在资料库中。'}`,
         sourceVersion: {
           kind: 'codex-sqlite',
@@ -417,6 +448,7 @@ export async function exportHostSqliteThread(
           complete: malformedRecords === 0,
           malformedRecords,
           visibleMessages: messages.length,
+          ...(isSubagent(source) && { subagent: true }),
           signature,
         },
         sessionCwd: cwd,

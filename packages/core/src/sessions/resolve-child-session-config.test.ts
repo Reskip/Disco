@@ -97,26 +97,26 @@ describe('resolveChildSessionConfig', () => {
   // --------------------------------------------------------------
   describe('same-tool spawn (parent inheritance preserved)', () => {
     const parent = makeParent({
-      agentic_tool: 'claude-code',
+      agentic_tool: 'codex',
       model_config: {
         mode: 'alias',
-        model: 'claude-opus-4-7[1m]',
+        model: 'gpt-test',
         effort: 'high',
         advisorModel: 'opus',
         updated_at: '2026-05-01T00:00:00.000Z',
       },
-      permission_config: { mode: 'bypassPermissions' },
+      permission_config: { mode: 'allow-all' },
     });
 
     it('inherits parent model when child tool === parent tool', () => {
       const r = resolveChildSessionConfig({
         parent,
-        effectiveTool: 'claude-code',
-        user: makeUser({ 'claude-code': { modelConfig: { model: 'claude-sonnet-4-6' } } }),
+        effectiveTool: 'codex',
+        user: makeUser({ codex: { modelConfig: { model: 'gpt-basic' } } }),
         now,
       });
       // Parent wins over user default on same-tool spawns.
-      expect(r.model_config?.model).toBe('claude-opus-4-7[1m]');
+      expect(r.model_config?.model).toBe('gpt-test');
       expect(r.model_config?.effort).toBe('high');
       expect(r.model_config?.advisorModel).toBe('opus');
     });
@@ -124,31 +124,31 @@ describe('resolveChildSessionConfig', () => {
     it('inherits parent permission_config when child tool === parent tool', () => {
       const r = resolveChildSessionConfig({
         parent,
-        effectiveTool: 'claude-code',
+        effectiveTool: 'codex',
         user: makeUser({}),
         now,
       });
-      expect(r.permission_config.mode).toBe('bypassPermissions');
+      expect(r.permission_config.mode).toBe('allow-all');
     });
 
     it('explicit override beats parent inheritance', () => {
       const r = resolveChildSessionConfig({
         parent,
-        effectiveTool: 'claude-code',
+        effectiveTool: 'codex',
         overrides: {
-          modelConfig: { model: 'claude-haiku-4-5' },
-          permissionMode: 'plan',
+          modelConfig: { model: 'gpt-custom' },
+          permissionMode: 'ask',
         },
         now,
       });
-      expect(r.model_config?.model).toBe('claude-haiku-4-5');
-      expect(r.permission_config.mode).toBe('plan');
+      expect(r.model_config?.model).toBe('gpt-custom');
+      expect(r.permission_config.mode).toBe('ask');
     });
 
     it('merges advisor-only override onto inherited parent model config', () => {
       const r = resolveChildSessionConfig({
         parent,
-        effectiveTool: 'claude-code',
+        effectiveTool: 'codex',
         overrides: {
           modelConfig: { advisorModel: 'sonnet' },
         },
@@ -156,7 +156,7 @@ describe('resolveChildSessionConfig', () => {
       });
       expect(r.model_config).toEqual({
         mode: 'alias',
-        model: 'claude-opus-4-7[1m]',
+        model: 'gpt-test',
         effort: 'high',
         advisorModel: 'sonnet',
         updated_at: now.toISOString(),
@@ -170,8 +170,8 @@ describe('resolveChildSessionConfig', () => {
         now,
       });
       // Same-tool path → inherits parent.
-      expect(r.model_config?.model).toBe('claude-opus-4-7[1m]');
-      expect(r.permission_config.mode).toBe('bypassPermissions');
+      expect(r.model_config?.model).toBe('gpt-test');
+      expect(r.permission_config.mode).toBe('allow-all');
     });
   });
 
@@ -180,29 +180,6 @@ describe('resolveChildSessionConfig', () => {
   // we still don't inherit — model identity is tool-scoped by contract.
   // --------------------------------------------------------------
   describe('cross-tool spawn with no user default', () => {
-    it('falls back to the effective tool default when parent (gated off) and user default are absent', () => {
-      const parent = makeParent({
-        agentic_tool: 'claude-code',
-        model_config: {
-          mode: 'alias',
-          model: 'claude-opus-4-7',
-          updated_at: '2026-01-01T00:00:00.000Z',
-        },
-      });
-      const r = resolveChildSessionConfig({
-        parent,
-        effectiveTool: 'gemini',
-        user: null,
-        now,
-      });
-      expect(r.model_config).toEqual({
-        mode: 'alias',
-        model: 'gemini-2.0-flash',
-        updated_at: now.toISOString(),
-      });
-      expect(r.permission_config.mode).toBe('autoEdit'); // gemini system default
-    });
-
     it('returns mapped permission default when user is null', () => {
       const parent = makeParent({ agentic_tool: 'claude-code' });
       const r = resolveChildSessionConfig({
@@ -219,25 +196,6 @@ describe('resolveChildSessionConfig', () => {
   // Codex sub-config gating — sandboxMode/approvalPolicy cross-tool rules
   // --------------------------------------------------------------
   describe('codex sub-config (cross-tool gate)', () => {
-    it('cross-tool spawn does NOT inherit parent codex sub-config', () => {
-      // Parent is codex with full sub-config. Child is claude-code.
-      // The child must not carry codex sub-config (it would be meaningless on Claude).
-      const parent = makeParent({
-        agentic_tool: 'codex',
-        permission_config: {
-          mode: 'auto',
-          codex: { sandboxMode: 'workspace-write', approvalPolicy: 'on-request' },
-        },
-      });
-      const r = resolveChildSessionConfig({
-        parent,
-        effectiveTool: 'claude-code',
-        user: makeUser({}),
-        now,
-      });
-      expect(r.permission_config.codex).toBeUndefined();
-    });
-
     it('same-tool spawn from codex parent inherits parent codex sub-config', () => {
       const parent = makeParent({
         agentic_tool: 'codex',
@@ -338,18 +296,6 @@ describe('resolveChildSessionConfig', () => {
   // Permission-mode mapping across tools
   // --------------------------------------------------------------
   describe('permission_mode mapping', () => {
-    it('claude→gemini cross-tool maps user-default acceptEdits to autoEdit', () => {
-      const parent = makeParent({ agentic_tool: 'claude-code' });
-      const r = resolveChildSessionConfig({
-        parent,
-        effectiveTool: 'gemini',
-        // user has Gemini defaults stored as Claude mode (legacy/edge case).
-        user: makeUser({ gemini: { permissionMode: 'acceptEdits' } }),
-        now,
-      });
-      expect(r.permission_config.mode).toBe('autoEdit');
-    });
-
     it('claude→codex cross-tool with user default acceptEdits maps to auto', () => {
       const parent = makeParent({ agentic_tool: 'claude-code' });
       const r = resolveChildSessionConfig({
@@ -367,11 +313,11 @@ describe('resolveChildSessionConfig', () => {
 describe('resolveChildSessionConfig type compatibility', () => {
   it('accepts a full Session as parent', () => {
     const fakeSession = {
-      agentic_tool: 'claude-code' as const,
+      agentic_tool: 'codex' as const,
       permission_config: { mode: 'acceptEdits' as const },
       model_config: undefined,
     } satisfies Pick<Session, 'agentic_tool' | 'permission_config' | 'model_config'>;
     const r = resolveChildSessionConfig({ parent: fakeSession, now });
-    expect(r.permission_config.mode).toBe('acceptEdits');
+    expect(r.permission_config.mode).toBe('auto');
   });
 });

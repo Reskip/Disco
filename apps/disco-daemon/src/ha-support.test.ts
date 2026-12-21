@@ -58,67 +58,25 @@ describe('constrained HA support profile', () => {
     });
   });
 
-  it.each([
-    ['claude-code', { mode: 'bypassPermissions' }],
-    ['codex', { mode: 'allow-all', codex: { approvalPolicy: 'never' } }],
-    ['gemini', { mode: 'yolo' }],
-    ['copilot', { mode: 'bypassPermissions' }],
-    ['cursor', { mode: 'default' }],
-  ] as const)('admits noninteractive %s execution', (agenticTool, permission_config) => {
-    expect(
-      isHaNonInteractivePermission({
-        session: { agentic_tool: agenticTool, permission_config } as never,
-      })
-    ).toBe(true);
+  it('allows noninteractive Codex and rejects interactive execution in HA', () => {
+    const permissions = (approvalPolicy: string) => ({
+      session: {
+        agentic_tool: 'codex',
+        permission_config: { mode: 'allow-all', codex: { approvalPolicy } },
+      } as never,
+    });
+    expect(isHaNonInteractivePermission(permissions('never'))).toBe(true);
+    expect(isHaNonInteractivePermission(permissions('on-request'))).toBe(false);
+    expect(() => assertHaTaskPermissionSupported(ha, permissions('on-request'))).toThrow(
+      /provider-native interactive permission modes/
+    );
   });
-
-  it.each(['claude-code', 'copilot', 'opencode'] as const)(
-    'admits %s interactive execution through the task-private realtime route',
-    (agenticTool) => {
-      expect(() =>
-        assertHaTaskPermissionSupported(ha, {
-          session: { agentic_tool: agenticTool, permission_config: { mode: 'ask' } } as never,
-        })
-      ).not.toThrow();
-    }
-  );
-
-  it.each([
-    ['claude-code', { mode: 'dontAsk' }],
-    ['opencode', { mode: 'bypassPermissions' }],
-    ['codex', { mode: 'allow-all', codex: { approvalPolicy: 'on-request' } }],
-  ] as const)(
-    'rejects %s configurations that retain an interactive path',
-    (agenticTool, permission_config) => {
-      expect(
-        isHaNonInteractivePermission({
-          session: { agentic_tool: agenticTool, permission_config } as never,
-        })
-      ).toBe(false);
-    }
-  );
-
-  it.each([
-    ['gemini', { mode: 'default' }],
-    ['codex', { mode: 'allow-all', codex: { approvalPolicy: 'on-request' } }],
-  ] as const)(
-    'still rejects provider-native %s confirmation modes',
-    (agenticTool, permission_config) => {
-      expect(() =>
-        assertHaTaskPermissionSupported(ha, {
-          session: { agentic_tool: agenticTool, permission_config } as never,
-        })
-      ).toThrow(/provider-native interactive permission modes/);
-    }
-  );
-
   it('keeps the audited process-affine inventory explicit', () => {
     expect(Object.keys(HA_UNSUPPORTED_FEATURES)).toEqual([
       'providerNativeInteractivePermissions',
       'mcpOAuth',
       'codexAuth',
       'codexDeviceAuth',
-      'openCodeAuth',
       'artifactRuntime',
     ]);
   });

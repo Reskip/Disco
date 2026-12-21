@@ -4,7 +4,6 @@
 // databases, and APIs. Disco federates MCP configurations to enable users
 // to leverage existing MCP investments while adding orchestration value.
 //
-// See: apps/disco-docs/pages/guide/internal-mcp.mdx for the user-facing reference
 
 import type { SessionID, UserID, UUID } from './id';
 

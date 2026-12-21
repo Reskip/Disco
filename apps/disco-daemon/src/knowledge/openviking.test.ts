@@ -71,13 +71,36 @@ function setup(
 }
 
 describe('OpenViking derived index isolation', () => {
+  it('does not admit old vectors with the same conversation id after a rebuild', async () => {
+    const { client: legacy, fetcher, responder } = setup();
+    const rebuilt = new OpenVikingClient({
+      baseUrl: 'http://127.0.0.1:1933',
+      resolveIdentity: identity,
+      fetch: fetcher,
+      indexRoot: 'conversations-v2',
+    });
+    const id = 'kb_chat';
+    const uri = rebuilt.documentUri(owner, id);
+    expect(uri).toContain('/conversations-v2/');
+    responder.mockImplementation(() =>
+      ok({
+        resources: [
+          { uri: legacy.documentUri(owner, id), score: 1, content: 'stale' },
+          { uri, score: 0.85, content: 'current' },
+        ],
+      })
+    );
+    const hits = await rebuilt.search(owner, { query: 'example', limit: 1 });
+    expect(hits.map(h => h.uri)).toEqual([uri]);
+  });
+
   it('does not start a health request after cancellation during identity resolution', async () => {
     let resolveIdentity!: (value: ReturnType<typeof identity>) => void;
     const fetcher = vi.fn<typeof fetch>();
     const client = new OpenVikingClient({
       baseUrl: 'http://127.0.0.1:1933',
       resolveIdentity: () =>
-        new Promise((resolve) => {
+        new Promise(resolve => {
           resolveIdentity = resolve;
         }),
       fetch: fetcher,
@@ -267,7 +290,7 @@ describe('OpenViking derived index isolation', () => {
         })
       );
     const result = await client.search(owner, { query: '相关原文', limit: 2 });
-    expect(result.map((hit) => hit.id)).toEqual(['crowded', 'second']);
+    expect(result.map(hit => hit.id)).toEqual(['crowded', 'second']);
     const searches = fetcher.mock.calls.filter(
       ([url]) => new URL(String(url)).pathname === '/api/v1/search/find'
     );
@@ -344,7 +367,7 @@ describe('OpenViking derived index isolation', () => {
         { status: 500 }
       )
     );
-    const failure = await client.read(owner, 'doc').catch((error) => error);
+    const failure = await client.read(owner, 'doc').catch(error => error);
     expect(failure).toMatchObject({ code: 'UNAVAILABLE', httpStatus: 500 });
     expect(String(failure)).not.toMatch(/secret|key-private|full content/);
   });
@@ -382,7 +405,7 @@ describe('OpenViking derived index isolation', () => {
       fetcher
     );
     expect(result).toEqual({ ...identity(), apiKey: 'ordinary-user-key' });
-    expect(calls.every((call) => call.path.startsWith('/api/v1/admin/accounts'))).toBe(true);
+    expect(calls.every(call => call.path.startsWith('/api/v1/admin/accounts'))).toBe(true);
     expect(calls[1].body).toMatchObject({ user_id: 'library', role: 'user' });
     expect(calls[1].body.seed).toBe(calls[2].body.seed);
     expect(calls[1].body.seed).not.toBe('test-root-secret');
@@ -423,7 +446,7 @@ describe('OpenViking derived index isolation', () => {
     const source = `# 完整会话\n\n${'中文 English 🙂\n'.repeat(4000)}\nTAIL_ONLY_9281`;
     const chunks = splitOpenVikingContent(source);
     expect(chunks.length).toBeGreaterThan(10);
-    expect(chunks.every((chunk) => Buffer.byteLength(chunk, 'utf8') <= 3000)).toBe(true);
+    expect(chunks.every(chunk => Buffer.byteLength(chunk, 'utf8') <= 3000)).toBe(true);
     expect(chunks.join('')).toBe(source);
     const { client, fetcher } = setup();
     await client.index(owner, { id: 'long', content: source });
@@ -431,11 +454,11 @@ describe('OpenViking derived index isolation', () => {
       ([url]) => new URL(String(url)).pathname === '/api/v1/content/batch-write'
     );
     expect(calls.length).toBeGreaterThan(1);
-    const batches = calls.map((call) => JSON.parse(call[1]!.body as string));
-    expect(batches.every((batch) => batch.operations.length <= 16 && batch.wait === false)).toBe(
+    const batches = calls.map(call => JSON.parse(call[1]!.body as string));
+    expect(batches.every(batch => batch.operations.length <= 16 && batch.wait === false)).toBe(
       true
     );
-    const writes = batches.flatMap((batch) => batch.operations);
+    const writes = batches.flatMap(batch => batch.operations);
     expect(writes.map((part: { content: string }) => part.content).join('')).toBe(source);
     expect(writes.at(-1).content).toContain('TAIL_ONLY_9281');
   });
@@ -521,6 +544,9 @@ describe('OpenViking derived index isolation', () => {
     try {
       for (const [code, delay] of [
         ['SUMMARY_FORMAT_INVALID', 300_000],
+        ['SUMMARY_CITATION_INVALID', 300_000],
+        ['SUMMARY_TEXT_INVALID', 300_000],
+        ['SUMMARY_FIELDS_INVALID', 300_000],
         ['SUMMARY_INCOMPLETE', 300_000],
         ['SUMMARY_AUTH_REQUIRED', 3_600_000],
         ['SUMMARY_RATE_LIMITED', 1_800_000],
@@ -665,7 +691,18 @@ describe('OpenViking derived index isolation', () => {
   it('returns normal pending progress and forwards only validated counters, never stderr text', async () => {
     const base = await mkdtemp(join(tmpdir(), 'disco-summary-progress-'));
     const script = join(base, 'summary.cjs');
-    const progress = { phase: 'queued', stage: 'map', completed: 2, total: 5 };
+    const counters = { stage: 'map', completed: 2, total: 5 };
+    const progress = { phase: 'queued', ...counters, operation: 'review' };
+    const updates = [
+      { phase: 'processing', ...counters, operation: 'extract' },
+      { phase: 'processing', ...counters, operation: 'decide' },
+      {
+        phase: 'waiting_model',
+        ...counters,
+        operation: 'write',
+        requestStartedAt: new Date().toISOString(),
+      },
+    ];
     try {
       await writeFile(
         script,
@@ -673,6 +710,8 @@ describe('OpenViking derived index isolation', () => {
         const input=JSON.parse(body);if('onProgress' in input)process.exit(5);
         process.stderr.write('PRIVATE_PROVIDER_TEXT\\n'+ 'x'.repeat(6000)+'\\n');
         process.stderr.write(JSON.stringify({type:'summary_progress',progress:{phase:'processing',stage:'map',completed:-1,total:5,token:'SECRET'}})+'\\n');
+        for(const p of ${JSON.stringify(updates)}) process.stderr.write(JSON.stringify({type:'summary_progress',progress:p})+'\\n');
+        process.stderr.write(JSON.stringify({type:'summary_progress',progress:{...${JSON.stringify(progress)},operation:['write','SECRET']}})+'\\n');
         process.stderr.write(JSON.stringify({type:'summary_progress',progress:{...${JSON.stringify(progress)},token:'SECRET'}})+'\\n');
         process.stdout.write(JSON.stringify({pending:true,progress:{...${JSON.stringify(progress)},token:'SECRET'}}));
       });`
@@ -689,10 +728,12 @@ describe('OpenViking derived index isolation', () => {
         onProgress: observer,
       });
       expect(result).toEqual({ pending: true, progress });
-      expect(observer).toHaveBeenCalled();
-      expect(
-        observer.mock.calls.every(([value]) => JSON.stringify(value) === JSON.stringify(progress))
-      ).toBe(true);
+      expect(observer.mock.calls.map(([value]) => value)).toEqual([
+        ...updates,
+        { phase: 'queued', ...counters },
+        progress,
+        progress,
+      ]);
       expect(JSON.stringify(observer.mock.calls)).not.toContain('SECRET');
     } finally {
       await removeFixture(base);
@@ -722,6 +763,43 @@ describe('OpenViking derived index isolation', () => {
         ).rejects.toMatchObject({ code: 'SUMMARY_FORMAT_INVALID' });
       }
     } finally {
+      await removeFixture(base);
+    }
+  });
+
+  it('leaves long wiki model streams and helpers without a default deadline', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'disco-summary-wiki-'));
+    const script = join(base, 'summary.cjs');
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      await writeFile(
+        script,
+        `process.stdin.resume();process.stdin.on('end',()=>{
+          const progress = {phase:'waiting_model',stage:'map',completed:0,total:1,
+                            requestStartedAt:new Date().toISOString()};
+          process.stderr.write(JSON.stringify({type:'summary_progress',progress})+'\\n');
+          process.stdout.write(JSON.stringify({editorial:{cases:[]}}));
+        });`
+      );
+      const { client } = setup(undefined, {
+        pythonExecutable: process.execPath,
+        scriptPath: script,
+        configPath: join(base, 'config.json'),
+      });
+      const observer = vi.fn();
+      await expect(
+        client.summarizeContent(owner, {
+          id: 'synthetic',
+          content: 'body',
+          editorial: { kind: 'case', pipeline: 'wiki-v3', images: [], vocabulary: [] },
+          onProgress: observer,
+        })
+      ).resolves.toMatchObject({ editorial: { cases: [] } });
+      expect(observer).toHaveBeenCalledWith(expect.objectContaining({ phase: 'waiting_model' }));
+      expect(timers.mock.calls.map(([, delay]) => delay)).not.toContain(300_000);
+      expect(timers.mock.calls.map(([, delay]) => delay)).not.toContain(180_000);
+    } finally {
+      timers.mockRestore();
       await removeFixture(base);
     }
   });
@@ -846,9 +924,9 @@ describe('OpenViking derived index isolation', () => {
         pids.push(
           ...(JSON.parse(await readFile(join(base, 'summary.pids.json'), 'utf8')) as number[])
         );
-        expect(
-          pids.every((pid) => Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid)
-        ).toBe(true);
+        expect(pids.every(pid => Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid)).toBe(
+          true
+        );
         for (const pid of new Set(pids)) expect(() => process.kill(pid, 0)).not.toThrow();
         const rejected = expect(work).rejects.toMatchObject({ code: 'CANCELLED' });
         await client.cancelPending();
@@ -901,7 +979,7 @@ describe('OpenViking derived index isolation', () => {
           `require('fs').writeFileSync(${JSON.stringify(join(base, 'pid.json'))},JSON.stringify(process.pid));process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write(JSON.stringify({type:'summary_progress',progress:{phase:'waiting_model',stage:'map',completed:0,total:1,requestStartedAt:new Date().toISOString()}})+'\\n');setInterval(()=>{},100);});`
         );
         let ready!: () => void;
-        const started = new Promise<void>((resolve) => {
+        const started = new Promise<void>(resolve => {
           ready = resolve;
         });
         const work = client.summarizeContent(owner, {
@@ -989,7 +1067,7 @@ describe('OpenViking derived index isolation', () => {
     const { client, fetcher } = setup();
     const original = fetcher.getMockImplementation()!;
     let started!: () => void;
-    const ready = new Promise<void>((resolve) => {
+    const ready = new Promise<void>(resolve => {
       started = resolve;
     });
     fetcher.mockImplementationOnce(

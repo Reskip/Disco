@@ -22,6 +22,16 @@ export type CodexModelLifecycleMetadata = {
   replacement?: string;
 };
 
+function providerModel<const Name extends string>(name: Name) {
+  return {
+    name,
+    description: `${name} for Codex`,
+    status: 'current',
+    selectable: true,
+    availability: 'provider-dependent',
+  } as const;
+}
+
 /**
  * Lifecycle-aware model registry (single source of truth).
  *
@@ -30,7 +40,12 @@ export type CodexModelLifecycleMetadata = {
  * Uses `as const satisfies` to preserve literal key types for CodexModel.
  */
 const _CODEX_MODEL_REGISTRY = {
-  // GPT-6 models
+  // Offline options only. A successful runtime catalog controls visibility.
+  'gpt-6.3-astra': providerModel('GPT-6.3 Astra'),
+  'gpt-6.2-sol': providerModel('GPT-6.2 Sol'),
+  'gpt-6.2-astra': providerModel('GPT-6.2 Astra'),
+  'gpt-6.1-terra': providerModel('GPT-6.1 Terra'),
+  'gpt-6.1-sol': providerModel('GPT-6.1 Sol'),
   'gpt-6-astra': {
     name: 'GPT-6 Astra',
     description: 'Frontier Codex model with a 1.05M context window and advanced tool use',
@@ -40,6 +55,8 @@ const _CODEX_MODEL_REGISTRY = {
     // provider account is verified, but other installations may not be yet.
     availability: 'provider-dependent',
   },
+  'gpt-6-sol': providerModel('GPT-6 Sol'),
+  'gpt-6-luna': providerModel('GPT-6 Luna'),
   // GPT-5.6 models
   'gpt-5.6-sol': {
     name: 'GPT-5.6 Sol',
@@ -335,7 +352,14 @@ const DEFAULT_CODEX_CONTEXT_LIMIT = 200_000;
  */
 export const CODEX_CONTEXT_LIMITS: Record<string, number> = {
   // GPT-6 models
+  'gpt-6.3-astra': 1_050_000,
+  'gpt-6.2-sol': 1_050_000,
+  'gpt-6.2-astra': 1_050_000,
+  'gpt-6.1-terra': 1_050_000,
+  'gpt-6.1-sol': 1_050_000,
   'gpt-6-astra': 1_050_000,
+  'gpt-6-sol': 1_050_000,
+  'gpt-6-luna': 1_050_000,
   // GPT-5.6 models
   'gpt-5.6-sol': 1_050_000,
   'gpt-5.6-terra': 1_050_000,

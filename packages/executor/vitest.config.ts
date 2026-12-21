@@ -1,4 +1,4 @@
-import { configDefaults, defineConfig } from 'vitest/config';
+import { defineConfig } from 'vitest/config';
 
 const workspaceSourceConditions = ['source', 'module', 'node', 'development|production'];
 
@@ -13,6 +13,5 @@ export default defineConfig({
     environment: 'node',
     testTimeout: 10000,
     include: ['src/**/*.test.{ts,tsx}'],
-    exclude: [...configDefaults.exclude, 'test/**'],
   },
 });

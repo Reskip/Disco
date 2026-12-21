@@ -1,43 +1,6 @@
-/**
- * Shared suppression rules for noisy Claude Agent SDK `type:'system'` events.
- *
- * Blacklist philosophy: surface unknown subtypes by default so newly added
- * SDK events (e.g. `mirror_error`, `notification`, `api_retry`, `memory_recall`,
- * `plugin_install`) reach users without code changes. Only entries we have
- * confirmed are pure lifecycle/token telemetry belong in the suppress set.
- *
- * Two consumers:
- *   - executor (`message-processor.ts`): drops these before they ever become
- *     persisted sdk_event blocks. Forward-only.
- *   - UI (`RateLimitBlock`): defensive filter for sdk_event rows already in the
- *     DB from sessions created before a given suppression entry was added.
- *
- * History:
- *   - PR #1116 added `status='requesting'`.
- *   - PR #1172 added `task_updated` and lifted both rules into this shared
- *     module so the executor + UI no longer hardcode the same literals.
- *
- * This module is browser-safe: it imports types only from
- * `@anthropic-ai/claude-agent-sdk` (erased at runtime).
- */
-
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-
-/**
- * The exhaustive set of `subtype` values for SDK messages with `type:'system'`,
- * pulled from the SDK's discriminated union. A rename in the SDK turns into a
- * type error at the call site, rather than a silent miss.
- */
-export type ClaudeSystemSubtype = Extract<SDKMessage, { type: 'system' }>['subtype'];
-
-/**
- * The `status` values an `SDKStatusMessage` can carry, again derived from the
- * SDK union so an upstream rename trips typecheck instead of silently leaking.
- */
-export type ClaudeSystemStatus = Extract<
-  SDKMessage,
-  { type: 'system'; subtype: 'status' }
->['status'];
+// Read-only filtering for previously persisted activity, independent of any SDK.
+type ClaudeSystemSubtype = string;
+type ClaudeSystemStatus = string | null;
 
 /**
  * System subtypes we suppress on sight — pure lifecycle telemetry that has no

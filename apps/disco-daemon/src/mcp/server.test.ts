@@ -1367,6 +1367,60 @@ describe('POST /mcp with personal API keys', () => {
     });
   });
 
+  it.each([true, false])(
+    'adds widget tools to the ordinary owner catalog without leaking to other sessions (search=%s)',
+    async (progressive) => {
+      await mockPersonalApiKeyUser();
+      await withMcpServer(
+        {
+          users: {
+            get: async () => ({ user_id: 'user-1', role: 'member', email: 'alice@example.com' }),
+          },
+          sessions: {
+            get: async (sid: string) => ({
+              session_id: sid,
+              agentic_tool: 'codex',
+              created_by: 'user-1',
+              custom_context: sid === 'editor' ? { homeWidgetId: 'w-' + '1'.repeat(32) } : {},
+            }),
+          },
+        },
+        async (baseUrl) => {
+          const list = async (sid: string) => {
+            const result = await fetch(baseUrl + '/mcp', {
+              method: 'POST',
+              headers: {
+                Accept: 'application/json, text/event-stream',
+                'Content-Type': 'application/json',
+                'X-API-Key': 'disco_sk_valid',
+                'X-Disco-Session-Id': sid,
+              },
+              body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+            });
+            const parsed = parseMcpResponse(await result.text()) as {
+              result: { tools: Array<{ name: string }> };
+            };
+            return parsed.result.tools.map((t) => t.name).sort();
+          };
+          const ordinary = await list('ordinary');
+          expect(ordinary.length).toBeGreaterThan(2);
+          expect(await list('editor')).toEqual(
+            [
+              ...ordinary,
+              'disco_widget_confirm',
+              'disco_widget_current',
+              'disco_widget_find',
+              'disco_widget_preview',
+            ].sort()
+          );
+          expect(await list('ordinary')).toEqual(ordinary);
+        },
+        { multi_tenancy: undefined },
+        progressive
+      );
+    }
+  );
+
   it('rejects ambiguous credential carriers before key lookup', async () => {
     const { UserApiKeysRepository } = await import('@disco/core/db');
     const verifyKey = vi.spyOn(UserApiKeysRepository.prototype, 'verifyKey');

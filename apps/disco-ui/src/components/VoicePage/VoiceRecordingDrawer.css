@@ -1,0 +1,24 @@
+/* biome-ignore-all lint/plugin/noFirstPartyCss: transcript actions need hover/focus-within visibility, keyboard focus, and a no-hover media-query fallback. */
+
+.voice-chat-message-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.voice-chat-message:hover .voice-chat-message-actions,
+.voice-chat-message:focus-within .voice-chat-message-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.voice-chat-bubble:focus-visible {
+  outline: 2px solid var(--ant-color-primary-border);
+  outline-offset: 2px;
+}
+
+@media (hover: none) {
+  .voice-chat-message-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

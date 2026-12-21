@@ -12,9 +12,7 @@
  * The CSP is resolved from `~/.disco/config.yaml` (`security.csp.*`) via
  * `resolveSecurity()` in @disco/core, so operators can append per-directive
  * sources (`extras`) or replace them wholesale (`override`) without touching
- * code. Built-in defaults are chosen so every bundled Disco feature works out
- * of the box — notably Sandpack-backed artifacts, which need `frame-src` and
- * `worker-src` to be non-restrictive.
+ * code. Interactive content uses separate, sandboxed Disco document routes.
  *
  * The CSP intentionally allows `style-src 'unsafe-inline'` because Ant Design
  * still injects inline styles. TODO: migrate to nonces and tighten.

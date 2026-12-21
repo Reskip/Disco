@@ -9,41 +9,10 @@ import type { EffortLevel } from './session';
  * Lives in types (not config) so it is accessible to the browser bundle and
  * executor without creating a circular config→types dependency.
  */
-export type ApiKeyName =
-  | 'ANTHROPIC_API_KEY'
-  | 'ANTHROPIC_AUTH_TOKEN'
-  | 'CLAUDE_CODE_OAUTH_TOKEN'
-  | 'OPENAI_API_KEY'
-  | 'GEMINI_API_KEY'
-  | 'COPILOT_GITHUB_TOKEN'
-  | 'CURSOR_API_KEY';
+export type ApiKeyName = 'OPENAI_API_KEY';
 
-/**
- * Agentic coding tool names
- *
- * These are the external agentic CLI/IDE tools that connect to Disco:
- * - claude-code: Anthropic's Claude Code via the Agent SDK (API-key path).
- *   Renaming to 'claude-agent-sdk' is staged for a follow-up commit; the
- *   string value stays 'claude-code' for backward compatibility with
- *   existing DB rows until a coordinated DB+UI migration ships.
- * - codex: OpenAI's Codex CLI
- * - gemini: Google's Gemini Code Assist
- * - opencode: Open-source terminal-based AI assistant with 75+ LLM providers
- * - copilot: GitHub Copilot's agentic runtime via @github/copilot-sdk
- * - cursor: Cursor's agentic runtime via @cursor/sdk (experimental)
- *
- * Not to be confused with "execution tools" (Bash, Write, Read, etc.)
- * which are the primitives that agentic tools use to perform work.
- */
-export const AGENTIC_TOOL_NAMES = [
-  'claude-code',
-  'codex',
-  'gemini',
-  'opencode',
-  'copilot',
-  'cursor',
-] as const;
-
+/** The only runtime available for new sessions and task execution. */
+export const AGENTIC_TOOL_NAMES = ['codex'] as const;
 export type AgenticToolName = (typeof AGENTIC_TOOL_NAMES)[number];
 
 /**
@@ -54,7 +23,14 @@ export type AgenticToolName = (typeof AGENTIC_TOOL_NAMES)[number];
  * readers use {@link PersistedAgenticToolName} so history remains attributable
  * without reinterpreting it as another runtime.
  */
-export const LEGACY_AGENTIC_TOOL_NAMES = ['claude-code-cli'] as const;
+export const LEGACY_AGENTIC_TOOL_NAMES = [
+  'claude-code-cli',
+  'claude-code',
+  'gemini',
+  'opencode',
+  'copilot',
+  'cursor',
+] as const;
 export type LegacyAgenticToolName = (typeof LEGACY_AGENTIC_TOOL_NAMES)[number];
 
 /**

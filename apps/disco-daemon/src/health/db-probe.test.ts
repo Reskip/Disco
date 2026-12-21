@@ -8,15 +8,12 @@
  * plus dialect branching (SQLite `.run` vs Postgres `.execute`).
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import {
   createDatabase,
   createTenantScopedDatabaseProxy,
   type Database,
-  initializeDatabase,
   MissingTenantDatabaseScopeError,
+  runMigrations,
   sql,
 } from '@disco/core/db';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -95,18 +92,18 @@ describe('probePendingMigrations', () => {
 // DB as down (false 503 / degraded). These tests use a real guarded proxy so a
 // regression here fails loudly.
 describe('probes against a scope-guarded proxy (required_from_auth mode)', () => {
-  let dir: string;
+  let close: (() => void) | undefined;
   let scoped: Database;
 
   const setup = async () => {
-    dir = mkdtempSync(join(tmpdir(), 'disco-health-probe-'));
-    const base = createDatabase({ url: `file:${join(dir, 'test.db')}` });
-    await initializeDatabase(base);
+    const base = createDatabase({ url: ':memory:' });
+    close = () => (base as unknown as { $client: { close(): void } }).$client.close();
+    await runMigrations(base);
     scoped = createTenantScopedDatabaseProxy(base, { requireScope: true, label: 'disco.db' });
   };
 
   afterEach(() => {
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    close?.();
   });
 
   it('guard is active: touching the raw proxy without a scope throws (sanity)', async () => {

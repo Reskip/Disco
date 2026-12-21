@@ -15,7 +15,7 @@
 import { sql } from 'drizzle-orm';
 import { createDatabase, DEFAULT_DB_PATH } from '../client';
 import { isSQLiteDatabase } from '../database-wrapper';
-import { runMigrations, seedInitialData } from '../migrate';
+import { runMigrations } from '../migrate';
 import { sanitizeDbError } from '../sanitize-error';
 
 interface SetupOptions {
@@ -112,10 +112,6 @@ async function main() {
 
     // Initialize schema
     await runMigrations(db, { allowOfflineCutover: true });
-    console.log('');
-
-    // Seed initial data
-    await seedInitialData(db);
     console.log('');
 
     console.log('✅ Database setup complete!');

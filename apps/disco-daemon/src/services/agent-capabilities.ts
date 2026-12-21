@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -458,9 +459,13 @@ function safeMarkdownFiles(directory: string, maxDepth: number): string[] {
 
 export function discoverAgentCapabilityFiles(
   agentId: AgentID,
-  workspacePath: string
+  workspacePath: string,
+  skillsOnly = false
 ): DiscoveredCapability[] {
   const root = path.resolve(workspacePath);
+  for (const item of [root, path.join(root, '.disco'), settingsPath(root), path.join(root, 'skills')]) {
+    if (lstatSync(item, {throwIfNoEntry: false})?.isSymbolicLink()) return [];
+  }
   const settings = readAgentCapabilitySettings(root);
   const candidates: Array<{
     kind: AgentCapabilityKind;
@@ -468,7 +473,7 @@ export function discoverAgentCapabilityFiles(
     removable: boolean;
   }> = [];
 
-  for (const profileName of ['IDENTITY.md', 'RESPONSIBILITIES.md', 'SOUL.md', 'USER.md'] as const) {
+  if (!skillsOnly) for (const profileName of ['IDENTITY.md', 'RESPONSIBILITIES.md', 'SOUL.md', 'USER.md'] as const) {
     const profilePath = path.join(root, '.disco', profileName);
     if (existsSync(profilePath)) {
       candidates.push({ kind: 'profile', absolutePath: profilePath, removable: false });
@@ -480,11 +485,11 @@ export function discoverAgentCapabilityFiles(
     : []) {
     if (!skillDirectory.isDirectory()) continue;
     const skillPath = path.join(root, 'skills', skillDirectory.name, 'SKILL.md');
-    if (existsSync(skillPath))
+    if (lstatSync(skillPath, {throwIfNoEntry: false})?.isFile())
       candidates.push({ kind: 'skill', absolutePath: skillPath, removable: true });
   }
 
-  for (const memoryPath of safeMarkdownFiles(path.join(root, '.disco', 'memory'), 2)) {
+  if (!skillsOnly) for (const memoryPath of safeMarkdownFiles(path.join(root, '.disco', 'memory'), 2)) {
     candidates.push({ kind: 'memory', absolutePath: memoryPath, removable: true });
   }
 
@@ -557,6 +562,7 @@ async function capabilitiesWithLifecycle(
   const records = (await new SkillLifecycleRepository(db).findRecords()).filter(
     (record) =>
       record.scope === 'agent' &&
+      record.owner_user_id === agent.created_by &&
       record.agent_id === agent.agent_id &&
       record.status !== 'uninstalled'
   );

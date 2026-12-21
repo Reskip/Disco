@@ -40,7 +40,7 @@ function workspace(user: User) {
     <MemoryRouter>
       <LocaleProvider>
         <AntApp>
-          <App client={null} user={user} availableAgents={[]} workspaceLoading />
+          <App client={null} user={user} workspaceLoading />
         </AntApp>
       </LocaleProvider>
     </MemoryRouter>

@@ -1,27 +1,48 @@
 import type { LeaderboardEntry } from '@disco-live/client';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  aggregateTokenUsage,
-  aggregateTokenUsageInWindow,
-  aggregateUserLeaderboard,
-  buildDailyTokenCells,
   buildHourlyTokenSeries,
   buildMinuteTokenSeries,
   buildThirtySecondTokenSeries,
-  clearTokenDashboardCacheForTests,
-  estimateUserLeaderboardCostsCny,
-  rankingFlipKeyframes,
-  readCachedTokenDashboardData,
   resampleTokenSeries,
-  smoothTokenSeries,
+  smoothActivitySeries,
+} from './usage/activity';
+import {
+  buildDailyTokenCells,
+  heatmapMonthLabels,
   tokenIntensityLevel,
   weeksForHeatmapWidth,
-  writeCachedTokenDashboardData,
-} from './HomeTokenUsageCard';
+} from './usage/heatmap';
+import { discardLegacyUsage, loadUsageRows, usageKey } from './usage/tokenCache';
+import {
+  aggregateTokenUsage,
+  aggregateTokenUsageInWindow,
+  aggregateUserLeaderboard,
+  estimateUserLeaderboardCostsCny,
+} from './usage/tokenData';
+import { rankingFlipKeyframes } from './usage/UserRanking';
 
 beforeEach(() => {
-  clearTokenDashboardCacheForTests();
   window.localStorage.clear();
+});
+
+describe('smoothActivitySeries', () => {
+  it('rounds a burst without shifting it or extending tails across idle periods', () => {
+    const raw = [0, 0, 0, 0, 160, 0, 0, 0, 0];
+    expect(smoothActivitySeries(raw)).toEqual([0, 0, 10, 40, 60, 40, 10, 0, 0]);
+    expect(raw[4]).toBe(160);
+  });
+
+  it('keeps a constant rate at both ends and scales linearly', () => {
+    expect(smoothActivitySeries([])).toEqual([]);
+    expect(smoothActivitySeries([30])).toEqual([30]);
+    expect(smoothActivitySeries([30, 30, 30, 30])).toEqual([30, 30, 30, 30]);
+    const raw = [12, 8, 0, 2, 4, 5, 6];
+    const smooth = smoothActivitySeries(raw);
+    smoothActivitySeries(raw.map((v) => 10 * v)).forEach((v, i) => {
+      expect(v).toBeCloseTo(smooth[i] * 10);
+    });
+  });
 });
 
 describe('aggregateTokenUsage', () => {
@@ -228,13 +249,11 @@ describe('token dashboard time series', () => {
   it('reduces a full day to a render-efficient curve without dropping usage', () => {
     const raw = Array.from({ length: 2880 }, (_, index) => (index % 20 === 0 ? 5 : 0));
     const sampled = resampleTokenSeries(raw, 144);
-    const smoothed = smoothTokenSeries(sampled, 2);
 
     expect(sampled).toHaveLength(144);
     expect(sampled.reduce((sum, value) => sum + value, 0)).toBe(
       raw.reduce((sum, value) => sum + value, 0)
     );
-    expect(smoothed).toHaveLength(144);
   });
 
   it('uses four non-zero intensity bands', () => {
@@ -248,42 +267,89 @@ describe('token dashboard time series', () => {
     expect(weeksForHeatmapWidth(600)).toBe(40);
     expect(weeksForHeatmapWidth(2000)).toBe(52);
   });
+
+  it('centers month names on their visible weeks and includes the month before its first Monday', () => {
+    const days = buildDailyTokenCells([], 44, new Date('2026-12-13T12:00:00Z'));
+    const labels = heatmapMonthLabels(days, 657);
+    expect(labels.map(({ date }) => date.getUTCMonth() + 1)).toEqual([
+      2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+    ]);
+    const december = labels[10];
+    expect(december.date.getUTCDate()).toBe(1);
+    expect(december.left + december.width).toBeLessThanOrEqual(657);
+    const january = buildDailyTokenCells([], 8, new Date('2027-01-01T12:00:00Z'));
+    const firstDay = heatmapMonthLabels(
+      january.filter((cell) => !cell.future),
+      117
+    );
+    expect(firstDay.map(({ date }) => date.getUTCMonth() + 1)).toEqual([11, 12, 1]);
+    expect(firstDay[0].left).toBeGreaterThanOrEqual(0);
+    expect(firstDay[1].left + firstDay[1].width).toBeLessThanOrEqual(firstDay[2].left);
+    expect(firstDay[2].left + firstDay[2].width).toBeLessThanOrEqual(117);
+  });
 });
 
-describe('token dashboard cache', () => {
-  it('restores cached usage per user after the in-memory layer is cleared', () => {
-    const cached = {
-      users: [],
-      todayUsers: [],
-      weekUsers: [],
-      userModels: [],
-      todayUserModels: [],
-      weekUserModels: [],
-      self: null,
-      today: null,
-      week: null,
-      daily: [],
-      activity: [],
-      allModels: [],
-      todayModels: [],
-      weekModels: [],
-    };
+describe('dashboard request plan', () => {
+  const monday = new Date(2026, 11, 21, 16);
+  const tuesday = new Date(2026, 11, 22, 16);
+  const query = (
+    find: (params: { query: Record<string, unknown> }) => Promise<unknown>,
+    tiles: string,
+    date = monday
+  ) =>
+    loadUsageRows({ service: () => ({ find }) } as never, 'owner', date, tiles, () => true);
 
-    writeCachedTokenDashboardData('user-a', cached);
-    clearTokenDashboardCacheForTests();
-
-    expect(readCachedTokenDashboardData('user-a')).toEqual(cached);
-    expect(readCachedTokenDashboardData('user-b')).toBeNull();
+  it('only queries visible tiles and sums complete pages once per distinct period', async () => {
+    const calls: Record<string, unknown>[] = [];
+    async function find({ query }: { query: Record<string, unknown> }) {
+      calls.push(query);
+      return { total: 2, data: [{ totalTokens: query.offset ? 4 : 8 }] };
+    }
+    expect(await query(find, 'quota,custom')).toBeUndefined();
+    const data = await query(find, 'today,week');
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ userId: 'owner', groupBy: 'model' });
+    expect(calls[1].offset).toBe(1);
+    expect(data?.weekModels).toBe(data?.todayModels);
+    expect(data?.todayModels?.map((row) => row.totalTokens)).toEqual([8, 4]);
   });
-
-  it('removes the previous cache generation after an accounting reset', () => {
-    const legacyKey = 'disco:token-dashboard:v5:user-a';
-    window.localStorage.setItem(
-      legacyKey,
-      JSON.stringify({ savedAt: Date.now(), data: { users: [{ totalTokens: 999 }] } })
+  it('refreshes every ranking range together, shares activity and isolates failed groups', async () => {
+    const calls: Record<string, unknown>[] = [];
+    const data = await query(
+      async ({ query }) => {
+        calls.push(query);
+        if (query.bucket === 'day') throw Error('offline');
+        return { data: [] };
+      },
+      'today,week,all,models,history,activity,users',
+      tuesday
     );
-
-    expect(readCachedTokenDashboardData('user-a')).toBeNull();
-    expect(window.localStorage.getItem(legacyKey)).toBeNull();
+    expect(calls).toHaveLength(8);
+    expect(calls.filter((c) => c.groupBy === 'user,model')).toHaveLength(3);
+    expect(calls.filter((c) => c.bucket === '30s')).toHaveLength(1);
+    expect(data?.daily).toBeUndefined();
+    expect(data?.weekUserModels).toEqual([]);
+    expect(data?.todayUserModels).toEqual([]);
+    expect(data?.userModels).toEqual([]);
+    expect(usageKey(monday)).not.toBe(usageKey(tuesday));
+  });
+  it('reuses Monday totals and avoids ranking queries without a ranking card', async () => {
+    const calls: Record<string, unknown>[] = [];
+    const find = async ({ query }: { query: Record<string, unknown> }) => {
+      calls.push(query);
+      return { data: [] };
+    };
+    await query(find, 'activity');
+    expect(calls.some((q) => q.groupBy === 'user,model')).toBe(false);
+    const data = await query(find, 'users');
+    expect(calls.filter((q) => q.groupBy === 'user,model')).toHaveLength(2);
+    expect(data?.todayUserModels).toBe(data?.weekUserModels);
+    expect(data?.userModels).toEqual([]);
+  });
+  it('discards old unscoped storage for the signing-in user', () => {
+    const key = 'disco:token-dashboard:v7:user-a';
+    window.localStorage.setItem(key, '{}');
+    discardLegacyUsage('user-a');
+    expect(window.localStorage.getItem(key)).toBeNull();
   });
 });

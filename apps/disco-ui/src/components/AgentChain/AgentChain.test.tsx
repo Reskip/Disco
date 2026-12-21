@@ -94,7 +94,51 @@ describe('AgentChain', () => {
     expect(container.querySelector('pre')).toBeNull();
   });
 
-  it('keeps an intermediate failure neutral in the outer summary and local to its detail', () => {
+  it('keeps incidental errors in the details and preserves unconfirmed deliveries', () => {
+    const { rerender } = render(<AgentChain taskCompleted messages={failedSearchMessages()} />);
+    const summary = screen.getByRole('button');
+    expect(summary).not.toHaveTextContent('失败');
+    expect(summary.querySelector('.anticon-exclamation-circle')).toBeNull();
+    expect(summary.querySelector('.anticon-check-circle')).toBeNull();
+    fireEvent.click(summary);
+    expect(document.querySelector('.disco-tool-block-header')).not.toBeNull();
+    rerender(
+      <AgentChain
+        taskCompleted
+        messages={completedToolMessages('disco.disco_files_publish', {}, { error: true })}
+      />
+    );
+    expect(summary).toHaveTextContent('1 项失败');
+    rerender(
+      <AgentChain
+        taskCompleted
+        messages={completedToolMessages('disco.disco_widget_preview', {}, { error: true })}
+      />
+    );
+    expect(summary).toHaveTextContent('1 项失败');
+  });
+
+  it('does not warn during retries, even for preview and other non-search tools', () => {
+    const error = completedToolMessages('disco.disco_widget_preview', {}, { error: true });
+    const { rerender } = render(<AgentChain messages={error} isTaskRunning isLatest />);
+    const summary = screen.getByRole('button');
+    expect(summary).not.toHaveTextContent('失败');
+    expect(summary.querySelector('.anticon-check-circle')).toBeNull();
+    fireEvent.click(summary);
+    expect(document.querySelector('.disco-tool-block-header')).not.toBeNull();
+    rerender(<AgentChain messages={error} taskInProgress isLatest={false} />);
+    expect(summary.querySelector('.anticon-exclamation-circle')).toBeNull();
+    expect(summary).not.toHaveTextContent('失败');
+    rerender(<AgentChain messages={error} taskCompleted />);
+    expect(summary).toHaveTextContent('1 项失败');
+    const probe = completedToolMessages('node_repl.js', {}, { error: true });
+    rerender(<AgentChain messages={probe} taskCompleted />);
+    expect(summary).not.toHaveTextContent('失败');
+    rerender(<AgentChain messages={probe} />);
+    expect(summary).toHaveTextContent('1 项失败');
+  });
+
+  it('shows the tool failure count without calling the whole task failed', () => {
     render(
       <ConfigProvider>
         <AgentChain messages={failedSearchMessages()} isTaskRunning={false} isLatest={false} />
@@ -103,6 +147,7 @@ describe('AgentChain', () => {
 
     expect(screen.queryByText(/操作需要注意/)).not.toBeInTheDocument();
     expect(screen.getByRole('button')).toHaveTextContent('检索 example.com');
+    expect(screen.getByRole('button')).toHaveTextContent('1 项失败');
 
     fireEvent.click(screen.getByRole('button'));
     expect(

@@ -2,7 +2,7 @@
  * Security config resolver tests.
  *
  * Covers:
- *   - Defaults include sandpack frame-src/worker-src so artifacts work OOTB
+ *   - Default frames stay on the Disco origin and workers can use local blobs.
  *   - extras append to defaults (and de-duplicate)
  *   - override replaces defaults+extras per-directive
  *   - report_only / disabled flags are surfaced
@@ -21,29 +21,17 @@ import {
   renderGitConfigParametersForLog,
   resolveGitConfigParameters,
   resolveSecurity,
-  SANDPACK_CSP_FRAME_SRC,
-  SANDPACK_CSP_WORKER_SRC,
 } from './security-resolver';
 import type { DiscoConfig } from './types';
 
 const EMPTY: DiscoConfig = {};
 
 describe('resolveSecurity — CSP defaults', () => {
-  it('bakes in sandpack frame-src + worker-src so artifacts render out of the box', () => {
-    const { csp } = resolveSecurity(EMPTY, { daemonUrl: 'http://localhost:3030' });
-    expect(csp.directives['frame-src']).toContain("'self'");
-    expect(csp.directives['frame-src']).toContain(SANDPACK_CSP_FRAME_SRC);
-    expect(csp.directives['worker-src']).toContain(SANDPACK_CSP_WORKER_SRC);
-  });
-
-  it('honours allowSandpack=false by dropping *.codesandbox.io from frame-src', () => {
-    const { csp } = resolveSecurity(
-      { security: { cors: { allow_sandpack: false } } },
-      { daemonUrl: 'http://localhost:3030' }
-    );
-    expect(csp.directives['frame-src']).not.toContain(SANDPACK_CSP_FRAME_SRC);
-    // Worker-src still allows blob: because Disco itself may use workers.
-    expect(csp.directives['worker-src']).toContain(SANDPACK_CSP_WORKER_SRC);
+  it('keeps interactive frames local and allows blob workers', () => {
+    const { csp } = resolveSecurity(EMPTY);
+    expect(csp.directives['frame-src']).toEqual(["'self'"]);
+    expect(csp.directives['img-src']).toEqual(["'self'", 'data:', 'blob:']);
+    expect(csp.directives['worker-src']).toEqual(["'self'", 'blob:']);
   });
 
   it('injects the daemon URL into connect-src', () => {
@@ -195,7 +183,6 @@ describe('resolveSecurity — CORS', () => {
     expect(cors.mode).toBe('list');
     expect(cors.origins).toEqual([]);
     expect(cors.credentials).toBe(true);
-    expect(cors.allowSandpack).toBe(true);
   });
 
   it('mode=wildcard forces credentials=false with a warning when user left it default', () => {
@@ -275,27 +262,6 @@ describe('resolveSecurity — CORS', () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('daemon.cors_origins is deprecated AND ignored')
     );
-  });
-
-  it('legacy daemon.cors_allow_sandpack=false carries through with deprecation warning', () => {
-    const warn = vi.fn();
-    const { cors, csp } = resolveSecurity(EMPTY, {
-      legacyAllowSandpack: false,
-      onWarning: warn,
-    });
-    expect(cors.allowSandpack).toBe(false);
-    expect(csp.directives['frame-src']).not.toContain(SANDPACK_CSP_FRAME_SRC);
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('daemon.cors_allow_sandpack is deprecated')
-    );
-  });
-
-  it('security.cors.allow_sandpack explicitly set wins over legacy value', () => {
-    const { cors } = resolveSecurity(
-      { security: { cors: { allow_sandpack: true } } },
-      { legacyAllowSandpack: false, onWarning: vi.fn() }
-    );
-    expect(cors.allowSandpack).toBe(true);
   });
 
   it('passes methods, allowed_headers, max_age_seconds through verbatim', () => {

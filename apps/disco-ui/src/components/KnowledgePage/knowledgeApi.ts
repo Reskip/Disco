@@ -6,10 +6,12 @@ import type {
   KnowledgeListOptions,
   KnowledgeListResult,
   KnowledgeOverview,
+  KnowledgePassage,
   KnowledgeUploadResult,
 } from '@disco/core/types';
 import { getDaemonUrl } from '../../config/daemon';
 import { authenticatedFetch } from '../../utils/authenticatedFetch';
+import { type ImageTransfer, readImageBlob } from '../../utils/imageTransfer';
 
 type ArchiveSavePicker = (options: {
   suggestedName: string;
@@ -41,8 +43,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       );
     }
     const body = await response.json().catch(() => null);
-    throw new Error(
-      typeof body?.message === 'string' ? body.message : `知识库请求失败（${response.status}）`
+    throw Object.assign(
+      new Error(
+        typeof body?.message === 'string' ? body.message : `知识库请求失败（${response.status}）`
+      ),
+      { status: response.status }
     );
   }
   if (response.status === 204) return undefined as T;
@@ -113,6 +118,9 @@ type CatalogFilters = Pick<
   | 'reviewState'
   | 'includeHistory'
   | 'noteType'
+  | 'edition'
+  | 'domain'
+  | 'section'
   | 'sort'
   | 'processing'
 >;
@@ -127,6 +135,40 @@ function listParams(query: string, source: string, offset: number, filters?: Cat
 }
 
 export const knowledgeApi = {
+  summarize: (id: string) =>
+    request<{ state: 'queued' | 'current' | 'busy' }>(
+      '/conversations/' + encodeURIComponent(id) + '/summarize',
+      { method: 'POST' }
+    ),
+  passage: (
+    source: string,
+    version: string,
+    start: number,
+    end: number,
+    signal: AbortSignal,
+    cursor?: number
+  ) => {
+    const query = new URLSearchParams({ version, start: String(start), end: String(end) });
+    if (cursor !== undefined) query.set('cursor', String(cursor));
+    return request<KnowledgePassage>(
+      '/entries/' + encodeURIComponent(source) + '/passage?' + query,
+      { signal, cache: 'no-store' }
+    );
+  },
+  preview: async (id: string, attachmentId: string, signal: AbortSignal, large = false, onProgress?: (value: ImageTransfer) => void) => {
+    const response = await authenticatedFetch(
+      getDaemonUrl().replace(/\/$/u, '') +
+        '/knowledge/entries/' +
+        encodeURIComponent(id) +
+        '/attachments/' +
+        encodeURIComponent(attachmentId) +
+        (large ? '/preview?large=1' : '/preview'),
+      { signal }
+    );
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('image/webp'))
+      throw Object.assign(new Error('图片暂不可用'), { status: response.status });
+    return readImageBlob(response, onProgress);
+  },
   status: (signal?: AbortSignal) => request<KnowledgeLibraryStatus>('/status', { signal }),
   overview: (signal?: AbortSignal) => request<KnowledgeOverview>('/overview', { signal }),
   list: (

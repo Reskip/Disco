@@ -2,8 +2,8 @@ import {
   createDatabase,
   createTenantScopedDatabaseProxy,
   type Database,
-  initializeDatabase,
   isPostgresDatabase,
+  runMigrations,
   runWithTenantDatabaseScope,
   TenantAgenticToolSettingsRepository,
 } from '@disco/core/db';
@@ -25,7 +25,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
 
     beforeAll(async () => {
       rawDb = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-      await initializeDatabase(rawDb);
+      await runMigrations(rawDb);
       if (!isPostgresDatabase(rawDb)) throw new Error('PostgreSQL test requires PostgreSQL');
       guardedDb = createTenantScopedDatabaseProxy(rawDb, {
         requireScope: true,

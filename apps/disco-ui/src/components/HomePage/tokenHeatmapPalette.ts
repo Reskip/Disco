@@ -1,7 +1,16 @@
-// biome-ignore-all lint/plugin/noHardcodedColorLiteral: user-approved sequential palette for token-usage data visualization
+import type { GlobalToken } from 'antd';
 
-// Soft gold (option A): intensity increases in order, independently of button states.
-export const TOKEN_HEATMAP_PALETTE = {
-  dark: ['#303138', '#4c4434', '#726044', '#99835b', '#bba475'],
-  light: ['#f0f0ed', '#eee5d4', '#d8c39b', '#b79a63', '#876a33'],
-} as const;
+// Derive every stop from the current card, including user-selected themes.
+export function tokenHeatmapPalette(
+  token: Pick<GlobalToken, 'colorPrimary' | 'colorBgContainer' | 'colorFillTertiary'>,
+  dark: boolean
+) {
+  const stops = dark ? [25, 52, 76] : [18, 40, 68];
+  return [
+    token.colorFillTertiary,
+    ...stops.map(
+      (amount) => `color-mix(in srgb, ${token.colorPrimary} ${amount}%, ${token.colorBgContainer})`
+    ),
+    token.colorPrimary,
+  ];
+}

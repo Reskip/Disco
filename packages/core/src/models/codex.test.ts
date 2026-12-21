@@ -5,6 +5,7 @@ import {
   CODEX_MODEL_REGISTRY,
   DEFAULT_CODEX_MODEL,
   formatUnsupportedDiscoCodexModelMessage,
+  getCodexContextWindowLimit,
   getCodexModelLifecycle,
   getCodexModelSelectionError,
   isUnsupportedDiscoCodexModel,
@@ -19,13 +20,23 @@ describe('Codex model registry', () => {
   it('surfaces supported and provider-dependent models newest-first', () => {
     const selectableIds = Object.keys(CODEX_MODEL_METADATA);
 
-    expect(selectableIds.slice(0, 4)).toEqual([
+    expect(selectableIds.slice(0, 11)).toEqual([
+      'gpt-6.3-astra',
+      'gpt-6.2-sol',
+      'gpt-6.2-astra',
+      'gpt-6.1-terra',
+      'gpt-6.1-sol',
       'gpt-6-astra',
+      'gpt-6-sol',
+      'gpt-6-luna',
       'gpt-5.6-sol',
       'gpt-5.6-terra',
       'gpt-5.6-luna',
     ]);
-    expect(CODEX_MODEL_METADATA['gpt-6-astra'].availability).toBe('provider-dependent');
+    for (const id of selectableIds.filter((id) => id.startsWith('gpt-6'))) {
+      expect(getCodexModelLifecycle(id)?.availability).toBe('provider-dependent');
+      expect(getCodexContextWindowLimit(id)).toBe(1_050_000);
+    }
     expect(selectableIds).toContain('gpt-5.5');
     expect(selectableIds).toContain('gpt-5.4-mini');
     expect(selectableIds).toContain('gpt-5.4');

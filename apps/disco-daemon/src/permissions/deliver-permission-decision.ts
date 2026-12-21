@@ -30,8 +30,6 @@ export type PermissionDecisionResult =
       message: string;
     };
 
-export interface PermissionDecisionAuthorization {}
-
 function normalizeScope(data: PermissionDecisionSubmission): {
   remember: boolean;
   scope: PermissionScope;
@@ -63,7 +61,6 @@ export async function deliverPermissionDecision(options: {
   sessionId: SessionID;
   data: PermissionDecisionSubmission;
   params: HookContext['params'];
-  authorization: PermissionDecisionAuthorization;
 }): Promise<PermissionDecisionResult> {
   const { app, sessionId, data, params } = options;
   if (!data.requestId) throw new BadRequest('requestId required');
@@ -73,7 +70,7 @@ export async function deliverPermissionDecision(options: {
   const decidedBy = params.user?.user_id;
   if (!decidedBy) throw new NotAuthenticated('Authentication required');
 
-  // This hooked external read is load-bearing for branch/user authorization,
+  // This hooked external read is required for session authorization,
   // while the route's tenant around-hook and PostgreSQL RLS own tenant
   // isolation. Do not replace it with an unscoped repository lookup.
   const session = (await app.service('sessions').get(sessionId, params)) as Session;

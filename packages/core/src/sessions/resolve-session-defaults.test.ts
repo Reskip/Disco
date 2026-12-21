@@ -24,34 +24,33 @@ function makeUser(
 describe('resolveSessionDefaults', () => {
   describe('permission_config', () => {
     it('falls back to system default when nothing else is set', () => {
-      const r = resolveSessionDefaults({ agenticTool: 'claude-code' });
-      expect(r.permission_config).toEqual({ mode: 'auto' });
+      const r = resolveSessionDefaults({ agenticTool: 'codex' });
+      expect(r.permission_config.mode).toBe('allow-all');
     });
 
     it("uses the user's tool default when present", () => {
       const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
-        user: makeUser({ 'claude-code': { permissionMode: 'bypassPermissions' } }),
+        agenticTool: 'codex',
+        user: makeUser({ codex: { permissionMode: 'bypassPermissions' } }),
       });
-      expect(r.permission_config.mode).toBe('bypassPermissions');
+      expect(r.permission_config.mode).toBe('allow-all');
     });
 
     it('explicit override wins over user default', () => {
       const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
-        user: makeUser({ 'claude-code': { permissionMode: 'bypassPermissions' } }),
+        agenticTool: 'codex',
+        user: makeUser({ codex: { permissionMode: 'bypassPermissions' } }),
         overrides: { permissionMode: 'plan' },
       });
-      expect(r.permission_config.mode).toBe('plan');
+      expect(r.permission_config.mode).toBe('ask');
     });
 
     it('maps cross-agent modes through mapPermissionMode', () => {
-      // User stored a Claude mode but the target tool is Gemini → must map.
       const r = resolveSessionDefaults({
-        agenticTool: 'gemini',
-        user: makeUser({ gemini: { permissionMode: 'bypassPermissions' } }),
+        agenticTool: 'codex',
+        user: makeUser({ codex: { permissionMode: 'acceptEdits' } }),
       });
-      expect(r.permission_config.mode).toBe('yolo');
+      expect(r.permission_config.mode).toBe('auto');
     });
 
     it('emits full codex sub-config from user defaults', () => {
@@ -144,29 +143,16 @@ describe('resolveSessionDefaults', () => {
         networkAccess: true,
       });
     });
-
-    it('omits codex sub-config for non-codex tools', () => {
-      const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
-        overrides: { codexSandboxMode: 'read-only', codexApprovalPolicy: 'untrusted' },
-      });
-      expect(r.permission_config.codex).toBeUndefined();
-    });
   });
 
   describe('model_config', () => {
     it('falls back to the tool default when no model is configured anywhere', () => {
-      const r = resolveSessionDefaults({ agenticTool: 'claude-code', now });
+      const r = resolveSessionDefaults({ agenticTool: 'codex', now });
       expect(r.model_config).toEqual({
         mode: 'alias',
-        model: 'claude-sonnet-5',
+        model: 'gpt-5.6-sol',
         updated_at: now.toISOString(),
       });
-    });
-
-    it('still returns undefined for tools without a static default (cursor)', () => {
-      const r = resolveSessionDefaults({ agenticTool: 'cursor', now });
-      expect(r.model_config).toBeUndefined();
     });
 
     it('leaves Codex effort unset when no Disco override is configured', () => {
@@ -204,25 +190,25 @@ describe('resolveSessionDefaults', () => {
 
     it("uses the user's tool default model when present", () => {
       const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
-        user: makeUser({ 'claude-code': { modelConfig: { model: 'claude-sonnet-5' } } }),
+        agenticTool: 'codex',
+        user: makeUser({ codex: { modelConfig: { model: 'gpt-5.6-sol' } } }),
         now,
       });
-      expect(r.model_config?.model).toBe('claude-sonnet-5');
+      expect(r.model_config?.model).toBe('gpt-5.6-sol');
       expect(r.model_config?.updated_at).toBe(now.toISOString());
     });
 
     it("preserves advisorModel from the user's tool default", () => {
       const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
+        agenticTool: 'codex',
         user: makeUser({
-          'claude-code': { modelConfig: { model: 'claude-sonnet-5', advisorModel: 'opus' } },
+          codex: { modelConfig: { model: 'gpt-5.6-sol', advisorModel: 'opus' } },
         }),
         now,
       });
       expect(r.model_config).toEqual({
         mode: 'alias',
-        model: 'claude-sonnet-5',
+        model: 'gpt-5.6-sol',
         advisorModel: 'opus',
         updated_at: now.toISOString(),
       });
@@ -230,13 +216,13 @@ describe('resolveSessionDefaults', () => {
 
     it('merges an effort-only override onto the tool default model', () => {
       const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
+        agenticTool: 'codex',
         overrides: { modelConfig: { effort: 'max' } },
         now,
       });
       expect(r.model_config).toEqual({
         mode: 'alias',
-        model: 'claude-sonnet-5',
+        model: 'gpt-5.6-sol',
         effort: 'max',
         updated_at: now.toISOString(),
       });
@@ -244,14 +230,14 @@ describe('resolveSessionDefaults', () => {
 
     it('merges an effort-only override onto the user default model', () => {
       const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
-        user: makeUser({ 'claude-code': { modelConfig: { model: 'claude-opus-4-6' } } }),
+        agenticTool: 'codex',
+        user: makeUser({ codex: { modelConfig: { model: 'gpt-for-test' } } }),
         overrides: { modelConfig: { effort: 'max' } },
         now,
       });
       expect(r.model_config).toEqual({
         mode: 'alias',
-        model: 'claude-opus-4-6',
+        model: 'gpt-for-test',
         effort: 'max',
         updated_at: now.toISOString(),
       });
@@ -259,16 +245,16 @@ describe('resolveSessionDefaults', () => {
 
     it('merges split advisor/effort overrides onto the user default model', () => {
       const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
+        agenticTool: 'codex',
         user: makeUser({
-          'claude-code': { modelConfig: { model: 'claude-opus-4-6', effort: 'high' } },
+          codex: { modelConfig: { model: 'gpt-for-test', effort: 'high' } },
         }),
         overrides: { modelConfig: { advisorModel: 'sonnet' } },
         now,
       });
       expect(r.model_config).toEqual({
         mode: 'alias',
-        model: 'claude-opus-4-6',
+        model: 'gpt-for-test',
         effort: 'high',
         advisorModel: 'sonnet',
         updated_at: now.toISOString(),
@@ -277,14 +263,14 @@ describe('resolveSessionDefaults', () => {
 
     it('explicit override wins over user default (no field merging)', () => {
       const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
+        agenticTool: 'codex',
         user: makeUser({
-          'claude-code': { modelConfig: { model: 'claude-sonnet-5', effort: 'high' } },
+          codex: { modelConfig: { model: 'gpt-5.6-sol', effort: 'high' } },
         }),
-        overrides: { modelConfig: { model: 'claude-opus-4-6' } },
+        overrides: { modelConfig: { model: 'gpt-for-test' } },
         now,
       });
-      expect(r.model_config?.model).toBe('claude-opus-4-6');
+      expect(r.model_config?.model).toBe('gpt-for-test');
       // first-wins, not merge — must NOT inherit effort from user default
       expect(r.model_config).not.toHaveProperty('effort');
     });
@@ -293,7 +279,7 @@ describe('resolveSessionDefaults', () => {
   describe('mcp_server_ids', () => {
     it('explicit override wins, including empty array (= "no MCPs")', () => {
       const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
+        agenticTool: 'codex',
         user: makeUser({}, ['user-1', 'user-2']),
         overrides: { mcpServerIds: [] },
       });
@@ -302,63 +288,15 @@ describe('resolveSessionDefaults', () => {
 
     it('uses user defaults when no override is supplied', () => {
       const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
+        agenticTool: 'codex',
         user: makeUser({}, ['user-1']),
       });
       expect(r.mcp_server_ids).toEqual(['user-1']);
     });
 
     it('returns empty array when nothing is configured anywhere', () => {
-      const r = resolveSessionDefaults({ agenticTool: 'claude-code' });
-      expect(r.mcp_server_ids).toEqual([]);
-    });
-  });
-
-  describe('regression: issue #1064', () => {
-    it("a Claude session with user default 'bypassPermissions' resolves to bypassPermissions, not the most restrictive default", () => {
-      // Previously the UI drag-into-zone path created sessions with
-      // permission_config: null, which Claude Code interprets as "ask for
-      // every tool". With the helper + before:create hook, the user's
-      // saved default is honored.
-      const r = resolveSessionDefaults({
-        agenticTool: 'claude-code',
-        user: makeUser({ 'claude-code': { permissionMode: 'bypassPermissions' } }),
-      });
-      expect(r.permission_config.mode).toBe('bypassPermissions');
-    });
-  });
-
-  describe('cross-tool spawn fallback (covers SessionsService.spawn)', () => {
-    // Regression coverage for the spawn() cross-tool change in 7992a712:
-    // when the user has NO default for the target tool, the spawn path now
-    // adopts the helper's resolved values instead of partially keeping the
-    // parent's. Verify the helper produces sensible output for that case.
-
-    it('cross-tool spawn with no user default for target tool: returns mapped system default permission mode', () => {
-      // User has Claude defaults but is spawning a Codex child. There's no
-      // codex entry in default_agentic_config, so we should fall back to
-      // codex's system default ('allow-all'), not to whatever the parent had.
-      const r = resolveSessionDefaults({
-        agenticTool: 'codex',
-        user: makeUser({ 'claude-code': { permissionMode: 'bypassPermissions' } }),
-      });
-      expect(r.permission_config.mode).toBe('allow-all');
-    });
-
-    it('cross-tool spawn from Claude → Gemini with no user default: returns gemini system default', () => {
-      const r = resolveSessionDefaults({
-        agenticTool: 'gemini',
-        user: makeUser({ 'claude-code': { permissionMode: 'acceptEdits' } }),
-      });
-      expect(r.permission_config.mode).toBe('autoEdit');
-    });
-
-    it('cross-tool spawn with no user at all: returns system default and is non-null', () => {
-      // The helper is called from the catch branch in spawn() when the user
-      // lookup fails. Ensure it still returns a populated permission_config.
       const r = resolveSessionDefaults({ agenticTool: 'codex' });
-      expect(r.permission_config).toBeDefined();
-      expect(r.permission_config.mode).toBe('allow-all');
+      expect(r.mcp_server_ids).toEqual([]);
     });
   });
 

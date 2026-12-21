@@ -21,16 +21,18 @@ import { generateId } from '../lib/ids';
 import type { MCPServerID } from '../types/mcp';
 import { createDatabase, type Database } from './client';
 import { executeRaw, insert, isPostgresDatabase, select } from './database-wrapper';
-import { initializeDatabase } from './migrate';
+import { runMigrations } from './migrate';
 import { SessionRepository } from './repositories/sessions';
 import { UserMCPOAuthTokenRepository } from './repositories/user-mcp-oauth-tokens';
 import * as pg from './schema.postgres';
 import { readManifest, tableJsonlPath } from './tenant-archive';
 import { deleteTenantData } from './tenant-deletion';
+import { isImmediateTenantReference } from './tenant-deletion-manifest';
 import { exportTenant } from './tenant-export';
 import { importTenant } from './tenant-import';
 import { inspectTenant } from './tenant-inspect';
 import {
+  buildTenantInsertOrder,
   tenantPortabilityForeignKeys,
   tenantPortabilityTableNames,
 } from './tenant-portability-manifest';
@@ -56,18 +58,7 @@ async function seedTenant(db: Database, tenantId: string): Promise<void> {
   await runWithTenantDatabaseScope(db, tenantId, async (scoped) => {
     await new SessionRepository(scoped).create({
       session_id: generateId(),
-      agentic_tool: 'claude-code',
-      created_by: 'tenant-portability-test-user',
-      working_directory: `/tmp/tenant-portability/${tenantId}/${generateId()}`,
-    });
-  });
-}
-
-async function addSession(db: Database, tenantId: string): Promise<void> {
-  await runWithTenantDatabaseScope(db, tenantId, async (scoped) => {
-    await new SessionRepository(scoped).create({
-      session_id: generateId(),
-      agentic_tool: 'claude-code',
+      agentic_tool: 'codex',
       created_by: 'tenant-portability-test-user',
       working_directory: `/tmp/tenant-portability/${tenantId}/${generateId()}`,
     });
@@ -161,8 +152,8 @@ async function closePostgresDatabase(db: Database): Promise<void> {
 }
 
 async function seedFilesystem(root: string): Promise<void> {
-  await mkdir(join(root, 'worktrees', 'session-a'), { recursive: true });
-  await writeFile(join(root, 'worktrees', 'session-a', 'file-a.txt'), 'alpha');
+  await mkdir(join(root, 'users', 'session-a'), { recursive: true });
+  await writeFile(join(root, 'users', 'session-a', 'file-a.txt'), 'alpha');
   await mkdir(join(root, 'uploads'), { recursive: true });
   await writeFile(join(root, 'uploads', 'note.md'), '# note');
 }
@@ -174,7 +165,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant portability (Postgr
   beforeAll(async () => {
     db = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
     scratch = await mkdtemp(join(tmpdir(), 'disco-tenant-portability-'));
-    await initializeDatabase(db);
+    await runMigrations(db);
     if (!isPostgresDatabase(db)) throw new Error('PostgreSQL test requires PostgreSQL');
   });
 
@@ -183,7 +174,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant portability (Postgr
     await closePostgresDatabase(db);
   });
 
-  it('keeps exactly every manifest-to-manifest FK deferrable and initially immediate', async () => {
+  it('matches every tenant FK and restores parents before non-deferrable references', async () => {
     const result = await executeRaw(
       db,
       sql`
@@ -230,12 +221,17 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant portability (Postgr
       n: 'set null',
       d: 'set default',
     };
+    const order = buildTenantInsertOrder().map(({ name }) => name);
     const actual = rowsOf(result)
       .filter(
         (row) => movable.has(String(row.child_table)) && movable.has(String(row.parent_table))
       )
       .map((row) => {
-        expect(row.is_deferrable).toBe(true);
+        const child = String(row.child_table);
+        const parent = String(row.parent_table);
+        const immediate = isImmediateTenantReference(child, parent);
+        expect(row.is_deferrable, `${child} -> ${parent}`).toBe(!immediate);
+        if (immediate) expect(order.indexOf(parent)).toBeLessThan(order.indexOf(child));
         expect(row.is_initially_deferred).toBe(false);
         return {
           childTable: String(row.child_table),
@@ -302,7 +298,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant portability (Postgr
     expect(verifyBefore.match).toBe(true);
 
     // Mutating the tenant makes verification fail.
-    await addSession(db, tenantA);
+    await seedTenant(db, tenantA);
     const verifyMutated = await verifyTenant(db, { archivePath: archive, filesystemRoot: fsRoot });
     expect(verifyMutated.match).toBe(false);
     expect(verifyMutated.database.matched).toBe(false);
@@ -319,7 +315,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant portability (Postgr
     // The restored tenant matches the proof again, and files are byte-identical.
     const verifyAfter = await verifyTenant(db, { archivePath: archive, filesystemRoot: fsRoot });
     expect(verifyAfter.match).toBe(true);
-    expect(await readFile(join(fsRoot, 'worktrees', 'session-a', 'file-a.txt'), 'utf8')).toBe(
+    expect(await readFile(join(fsRoot, 'users', 'session-a', 'file-a.txt'), 'utf8')).toBe(
       'alpha'
     );
 
@@ -373,7 +369,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant portability (Postgr
 
     // Destination still holds the original rows, which differ from the archive
     // only if mutated — mutate so it is a genuine conflict.
-    await addSession(db, tenant);
+    await seedTenant(db, tenant);
     await expect(importTenant(db, { archivePath: archive })).rejects.toThrow(
       /destination database is not empty/i
     );
@@ -407,13 +403,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant portability (Postgr
     // Remove one already-verified filesystem payload from the archive while the
     // database restore is in flight. Staging runs only after that transaction
     // commits, so the missing file deterministically faults the filesystem tail.
-    const archivedPayloadPath = join(
-      archive,
-      'files',
-      'worktrees',
-      'session-a',
-      'file-a.txt'
-    );
+    const archivedPayloadPath = join(archive, 'files', 'users', 'session-a', 'file-a.txt');
     const archivedPayload = await readFile(archivedPayloadPath);
     let faultInjected = false;
     const goodFsRoot = join(scratch, `${rehomed}-fs`);
@@ -446,7 +436,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant portability (Postgr
     expect(retried.database.restored).toBe(false);
     expect(retried.database.totalRows).toBe(expectedRows);
     expect(retried.filesystem.restored).toBe(true);
-    expect(await readFile(join(goodFsRoot, 'worktrees', 'session-a', 'file-a.txt'), 'utf8')).toBe(
+    expect(await readFile(join(goodFsRoot, 'users', 'session-a', 'file-a.txt'), 'utf8')).toBe(
       'alpha'
     );
 
@@ -506,7 +496,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant portability (Postgr
 
     // Mutating the re-homed destination makes it diverge from the archive-derived
     // expected snapshot — a fail-closed conflict, never a false match.
-    await addSession(db, rehomed);
+    await seedTenant(db, rehomed);
     await expect(importTenant(db, { archivePath: archive, tenantId: rehomed })).rejects.toThrow(
       /destination database is not empty/i
     );

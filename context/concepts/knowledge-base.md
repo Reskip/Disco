@@ -22,8 +22,9 @@ hold up the next archive scan. The archive worker starts three seconds after
 startup, then schedules its next scan thirty seconds after the current scan
 finishes. This is a polling interval, not a promise that a large first import
 finishes within thirty seconds. Index work resumes three seconds after its pass;
-the summary scheduler checks every fifteen seconds and starts jobs at least one
-minute apart, rotating owners. Shutdown cancels owned index/model operations.
+the model dispatcher polls active queues every fifteen seconds and starts model
+jobs at least one minute apart, rotating owners. Shutdown cancels owned
+index/model operations.
 
 For current host Codex versions, the archive reader uses the explicitly selected
 home's `state_N.sqlite` and `thread_history_N.sqlite` in read-only/query-only mode.
@@ -36,9 +37,25 @@ still imported, and pre-migration copies are retained as revisions. No host
 authentication/configuration data is imported. Owned Disco sessions and retained
 uploads continue to import under their respective authenticated users.
 
-Automatic summaries start after that owner's first archive pass and only for
-eligible indexed sources. A failed file or another user's backlog does not block
-all summaries indefinitely. Manual synthesis requests can run before semantic
+The production rebuild uses `conversationsOnly: true` in the operator config.
+In this mode automatic sources are the user's own Disco conversations and,
+only for the mapped owner, Codex transcripts. Uploads and host files remain
+with their original applications. Explicit imports still work. The new
+OpenViking subtree is `user/library/resources/conversations-v2/<account>/entries`.
+Switching the config changes the index namespace, so reindex when switching.
+Rebuilds start from original transcripts, with all summary watermarks cleared.
+Keep the earlier transcript revisions as history and skip duplicate variants.
+
+
+After the first archive pass each owner gets a batch of new or changed
+conversation versions plus unfinished publications. On completion or an empty
+check, the next check runs on the first archive pass at least one hour later.
+Each active batch freezes its source hashes and initial article versions in
+`.library/summary-batch.json` so it survives restarts. Later edits wait for
+the next batch. A queue waiting only for retries or indexing can admit fresh
+work after an hour without resetting individual retry deadlines. The progress
+unit is a conversation, including its remaining publication work. The finished
+record retains only aggregate counts and timestamps. Manual synthesis requests can run before semantic
 indexing and are persisted as queued draft notes. Failed index and summary jobs
 store a clear message, attempt count and retry time; exponential backoff starts
 at thirty seconds and caps at thirty minutes. Other entries remain eligible.
@@ -66,7 +83,7 @@ The library distinguishes source archives, summary drafts, and reusable knowledg
 notes. Format filters distinguish conversations, text documents, images, files,
 and notes independently of processing success. Topic, tags, provenance and
 draft/reviewed state accompany each entry. Generated titles are short subject
-names. Automatic topic classification uses a small stable set: 软件与系统、工作与项目、
+names. Legacy topic classification uses a small stable set: 软件与系统、工作与项目、
 学习与研究、硬件与设备、健康与运动、旅行与生活、创作与设计、财务与消费、其他.
 Project names and narrower terms belong in tags; users may choose their own topic.
 
@@ -106,10 +123,71 @@ summary error is current only while it has no completed summary disposition;
 a note uses its explicit failed generation state. These filters never move raw
 materials into the knowledge-note collection or hide their download links.
 
+## Encyclopedia and supporting evidence
+
+Deploy `scripts/knowledge_editorial.py`, `scripts/knowledge-summarize.py`,
+`scripts/knowledge_decisions.py` and `scripts/knowledge_wiki.py` together
+with the daemon and UI. The host MCP bridge reads the same portable library.
+Keep the entire library for backups.
+
+- The original Markdown remains the source of truth. A citation stores its
+  owner-scoped entry id, the hash recorded in `sourceReferences` and a half-open
+  UTF-16 range. The worker caches line numbers and resolves them against the
+  current chunk on each pass. Article paragraphs select individual passages from
+  the supporting facts. The reader assigns one number per distinct passage,
+  groups the source list by conversation and fetches excerpts on demand.
+  For the mapped host owner, full article reads can also resolve local figures
+  referenced by an assistant message in a verified Codex archive. A configured
+  migration junction must resolve inside that session's working directory.
+  The reader requests previews near the viewport and large images on click.
+- The encyclopedia catalog, search, and latest-result link expose articles.
+  Expand a specific article to read its independent case studies. Illustrations
+  and legacy unreviewed examples remain internal evidence. The directory
+  groups articles by their entire ordered path. For example, 数学 → 统计学 →
+  描述统计 contains L2 articles such as 中位数. Directory depth has no effect
+  on editorial level. Legacy entries fall back to domain and section.
+  The progress panel floats over the root view
+  during work and can be minimized.
+- After an archive pass, an indexed conversation or parsed narrative document
+  can yield zero or more cases. Unrelated subjects split even within one
+  conversation. Structured inventories still use local extraction. Existing
+  single-source machine drafts are eligible for replacement. User-authored or
+  confirmed notes stay under manual control.
+- Explicit jobs retain priority. The background scheduler alternates source
+  extraction and article writing. A standalone explanation or two distinct
+  supporting cases from different originals can support a concept.
+  For wiki-v3, GPT-6.1 Sol at max extracts independent evidence. GPT-6.3 Astra
+  at max compares it with the owner's concept directory, assigns paths, splits
+  topics, reuses concept IDs, and decides which earlier evidence has been
+  superseded. The validator checks membership and owner-scoped references.
+  Vector search serves retrieval and supplies no classification decisions.
+  GPT-6.1 Sol at max writes the E edition and reviews the complete article.
+  The scheduler can yield between model calls. Wiki generation has no fixed
+  request or job duration limit. Connection failures and shutdown cancellation
+  still apply. Per-stage usage is recorded in the scoped summary work area.
+  Evidence in the main text must meet the same threshold. Insufficient support
+  defers composition until the inputs change.
+  Transient failures leave valid versions intact and retry after a cooldown.
+- Articles introduce a concept, explain the mechanism, and use a grounded
+  example with its limits. Supplementary details, quotations and related cases
+  are folded. The daemon resolves numbered evidence and binds images to
+  archived attachments. The reader renders the offline article in a sandbox.
+  Markdown remains available to search and export. Model review and citation
+  validation can still miss errors in interpretation or arithmetic.
+- Deleting a chat retains its independent archive. A completed Disco scan
+  removes the obsolete live link. Appending new messages to a wiki-v3 source
+  triggers reevaluation of the original claims and their citations. Deleting a library
+  source or rewriting its existing transcript
+  withdraws dependent machine drafts from browsing and retrieval until a
+  supported replacement can be written. Manually maintained text remains
+  visible in the management view with a review warning. Editing Markdown
+  invalidates generated paragraph offsets. Deleted case and article identifiers
+  are suppressed on future passes. Existing exports remain independent.
+
 ## Executor trust boundary
 
 Knowledge files belong inside their owner's existing tenant-aware
-`worktrees/user-*/.disco/knowledge/library` directory. HTTP, MCP, retrieval,
+`users/user-*/.disco/knowledge/library` directory. HTTP, MCP, retrieval,
 exports and background workers must all resolve that owner from trusted server
 context. A central registry must not become a second readable copy of users'
 private content.

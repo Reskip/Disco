@@ -29,8 +29,11 @@ import {
 } from 'express';
 import multer from 'multer';
 import { isExecutorSessionTokenPayload } from '../auth/executor-session-token.js';
+import { createUploadThumbnail } from '../utils/upload-thumbnail.js';
 import { extractKnowledgeDocument } from './documents.js';
 import { KnowledgeConflictError } from './library.js';
+import { attachLinkedFigures, linkedFigurePreview } from './linked-figures.js';
+import { photoPreview } from './photo-illustration.js';
 import { KnowledgeRuntime, readKnowledgeConfig } from './runtime.js';
 
 interface KnowledgeRequest extends Request {
@@ -127,7 +130,14 @@ function listOptions(query: Request['query']): KnowledgeListOptions {
       '文件类型'
     ),
     level: choice(query.level, ['source', 'summary', 'knowledge'] as const, '知识层级'),
-    noteType: choice(query.noteType, ['knowledge', 'summary', 'overview'] as const, '笔记类型'),
+    edition: choice(query.edition, ['case', 'article', 'wiki'] as const, '百科类型'),
+    domain: scalar(query.domain),
+    section: scalar(query.section),
+    noteType: choice(
+      query.noteType,
+      ['knowledge', 'summary', 'overview', 'personal'] as const,
+      '笔记类型'
+    ),
     processing: choice(
       query.processing,
       ['index_error', 'parse_error', 'metadata_only', 'summary_error'] as const,
@@ -218,11 +228,36 @@ export async function registerKnowledgeRoutes(input: {
       })
     );
   });
+  router.post('/conversations/:id/summarize', async (req, res) => {
+    const result = await runtime.requestConversation(ownerOf(req), String(req.params.id));
+    if (result === 'unavailable') throw missing();
+    res.json({ state: result });
+  });
+  router.get('/entries/:id/passage', async (req, res) => {
+    const { version, start, end, cursor } = req.query;
+    const context = await runtime.passage(
+      ownerOf(req),
+      String(req.params.id),
+      String(version),
+      Number(start),
+      Number(end),
+      cursor === undefined ? undefined : Number(cursor)
+    );
+    if (!context) throw missing();
+    res.set('Cache-Control', 'private, no-store').json(context);
+  });
   router.get('/entries/:id', async (req, res) => {
-    const detail = await runtime.library.get(ownerOf(req), String(req.params.id));
+    const detail = await runtime.library.get(ownerOf(req), String(req.params.id), true);
     if (!detail) throw missing();
     if (req.query.contentHash !== undefined && req.query.contentHash !== detail.contentHash)
       throw new KnowledgeConflictError();
+    if (
+      detail.entry.edition &&
+      !numberField(req.query.offset, 0, Number.MAX_SAFE_INTEGER) &&
+      (req.query.limit === undefined ||
+        numberField(req.query.limit, 40000, 100000) >= detail.markdown.length)
+    )
+      await attachLinkedFigures(runtime, ownerOf(req), detail);
     if (req.query.offset !== undefined || req.query.limit !== undefined) {
       let offset = Math.min(
         detail.markdown.length,
@@ -317,6 +352,48 @@ export async function registerKnowledgeRoutes(input: {
   router.delete('/entries/:id', async (req, res) => {
     if (!(await runtime.remove(ownerOf(req), String(req.params.id)))) throw missing();
     res.json({ deleted: true });
+  });
+  router.get('/entries/:id/attachments/:attachmentId/preview', async (req, res) => {
+    const attachmentId = String(req.params.attachmentId);
+    if (attachmentId.startsWith('report-')) {
+      const preview = await runtime.reportPreview(
+        ownerOf(req),
+        String(req.params.id),
+        attachmentId,
+        req.query.large === '1'
+      );
+      if (!preview) throw missing();
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.type('image/webp').send(preview);
+      return;
+    }
+    if (attachmentId.startsWith('figure-') || attachmentId.startsWith('photo-')) {
+      const render = attachmentId.startsWith('photo-') ? photoPreview : linkedFigurePreview;
+      const preview = await render(
+        runtime,
+        ownerOf(req),
+        String(req.params.id),
+        attachmentId,
+        req.query.large === '1'
+      ).catch(() => undefined);
+      if (!preview) throw missing();
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.type('image/webp').send(preview);
+      return;
+    }
+    const result = await runtime.library.openAttachment(
+      ownerOf(req),
+      String(req.params.id),
+      String(req.params.attachmentId)
+    );
+    if (!result) throw missing();
+    if (!/\.(?:png|jpe?g|webp|gif)$/i.test(result.attachment.name)) {
+      result.body.destroy();
+      throw missing();
+    }
+    const image = await createUploadThumbnail(result.body, req.query.large === '1' ? 2800 : 1440);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.type('image/webp').send(image);
   });
   router.get('/entries/:id/attachments/:attachmentId/content', async (req, res) => {
     const result = await runtime.library.openAttachment(

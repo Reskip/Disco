@@ -39,23 +39,8 @@ describe('surface route registry', () => {
     }
   );
 
-  it.each(['/a/artifact/fullscreen'])('classifies %s as Artifact fullscreen', (path) => {
-    expect(getRouteSurface(path).id).toBe('artifact-fullscreen');
-    expect(isWorkspaceRoutePath(path)).toBe(false);
-    expect(routeStartsWorkspaceRuntime(path)).toBe(false);
-    expect(routeUsesDeviceRouter(path)).toBe(false);
-    expect(routeUsesSharedUserSettings(path)).toBe(true);
-  });
-
-  it('keeps the registered standalone demo route lightweight', () => {
-    expect(getRouteSurface('/demo/streamdown').id).toBe('demo');
-    expect(routeStartsWorkspaceRuntime('/demo/streamdown')).toBe(false);
-    expect(routeUsesDeviceRouter('/demo/streamdown')).toBe(false);
-    expect(routeUsesSharedUserSettings('/demo/streamdown')).toBe(false);
-  });
-
-  it.each(['/demo', '/demo/', '/demo/anything-else'])(
-    'falls back to Workspace for unregistered demo path %s',
+  it.each(['/demo', '/demo/', '/demo/anything-else', '/demo/streamdown', '/a/artifact/fullscreen'])(
+    'falls back to Workspace for unregistered path %s',
     (path) => {
       expect(getRouteSurface(path).id).toBe('workspace');
       expect(routeStartsWorkspaceRuntime(path)).toBe(true);

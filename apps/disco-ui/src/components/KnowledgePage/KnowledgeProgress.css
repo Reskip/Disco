@@ -1,0 +1,225 @@
+/* biome-ignore-all lint/plugin/noFirstPartyCss: The responsive header and its portal use media queries, attribute selectors and a proportional three-part track. */
+.knowledge-wiki .kw-head .kw-actions .knowledge-batch-trigger {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  height: 40px;
+  padding-inline: 12px;
+  gap: 8px;
+}
+
+.knowledge-wiki .knowledge-batch-trigger[aria-expanded="true"] {
+  background: var(--ant-color-fill-secondary);
+}
+
+.knowledge-batch-trigger .knowledge-batch-icon,
+.knowledge-batch-trigger strong {
+  color: var(--knowledge-gold);
+}
+
+.knowledge-batch-trigger strong {
+  font-weight: 600;
+}
+
+.knowledge-batch-trigger .knowledge-batch-icon {
+  font-size: 16px;
+}
+
+.knowledge-batch-trigger .knowledge-batch-arrow {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
+.knowledge-batch-panel {
+  width: min(324px, calc(100vw - 26px));
+  max-height: calc(100dvh - 88px);
+  box-sizing: border-box;
+  padding: 11px 19px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ant-color-text-base);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+}
+
+.knowledge-batch-panel[data-mode="running"] {
+  width: min(380px, calc(100vw - 26px));
+  padding: 19px 20px 14px;
+}
+
+.knowledge-batch-pair,
+.knowledge-batch-counts,
+.knowledge-batch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ant-color-text-secondary);
+}
+
+.knowledge-batch-pair {
+  padding-top: 4px;
+}
+
+.knowledge-batch-pair b {
+  font-size: 16px;
+}
+
+.knowledge-batch-panel b {
+  font-weight: 600;
+  color: var(--ant-color-text-base);
+}
+
+.knowledge-batch-row {
+  min-height: 40px;
+}
+
+.knowledge-batch-row time {
+  font-weight: 500;
+  color: var(--ant-color-text-base);
+}
+
+.knowledge-batch-row + .knowledge-batch-row {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ant-color-border);
+}
+
+.knowledge-batch-updates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 12px 0 3px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--ant-color-border);
+  color: var(--ant-color-text-secondary);
+}
+
+.knowledge-batch-counts,
+.knowledge-batch-counts span {
+  align-items: baseline;
+}
+
+.knowledge-batch-counts span {
+  white-space: nowrap;
+  display: flex;
+  gap: 7px;
+}
+
+.knowledge-batch-counts b {
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.knowledge-batch-counts > span:first-child b {
+  color: var(--knowledge-gold);
+}
+
+.knowledge-batch-counts span:nth-child(2) b {
+  color: var(--knowledge-active);
+}
+
+.knowledge-batch-track {
+  display: flex;
+  height: 7px;
+  border-radius: 6px;
+  margin: 11px 0 14px;
+  background: var(--ant-color-border);
+  overflow: hidden;
+}
+
+.knowledge-batch-track i {
+  background: var(--knowledge-gold);
+}
+
+.knowledge-batch-track i + i {
+  background: var(--knowledge-active);
+}
+
+.knowledge-batch-job,
+.knowledge-batch-wait {
+  padding-block: 6px;
+}
+
+.knowledge-batch-job {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+
+.knowledge-batch-job > span:first-child {
+  min-width: 4em;
+  color: var(--ant-color-text-secondary);
+}
+
+.knowledge-batch-job > span:last-child {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.knowledge-batch-job[data-active] > span:first-child {
+  color: var(--knowledge-gold);
+}
+
+.knowledge-batch-job[data-active] > span:last-child {
+  font-weight: 550;
+}
+
+@container (max-width: 600px) {
+  .knowledge-wiki .kw-head .kw-actions .knowledge-batch-trigger {
+    font-size: 14px;
+    height: 42px;
+    padding-inline: 9px;
+  }
+}
+
+@media (max-width: 600px) {
+  .knowledge-batch-panel {
+    width: min(328px, calc(100vw - 26px));
+  }
+
+  .knowledge-batch-panel[data-mode="running"] {
+    padding: 17px 15px 10px;
+  }
+
+  .knowledge-batch-counts b {
+    font-size: 18px;
+  }
+}
+
+@media (max-width: 375px) {
+  .knowledge-wiki .kw-head .kw-actions .knowledge-batch-trigger {
+    padding-inline: 3px;
+    gap: 5px;
+  }
+
+  .knowledge-batch-trigger .knowledge-batch-arrow {
+    display: none;
+  }
+
+  .knowledge-batch-panel[data-mode="running"] {
+    padding-inline: 13px;
+  }
+
+  .knowledge-batch-counts span {
+    gap: 4px;
+  }
+
+  .knowledge-batch-job {
+    font-size: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .knowledge-batch-trigger .knowledge-batch-icon,
+  .knowledge-batch-trigger .knowledge-batch-icon svg {
+    animation: none;
+  }
+}

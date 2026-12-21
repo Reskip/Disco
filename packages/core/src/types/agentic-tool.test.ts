@@ -13,10 +13,22 @@ describe('agentic tool runtime identifiers', () => {
     expect(isAgenticToolName('claude-code-cli')).toBe(false);
   });
 
-  it('recognizes the removed identifier only as historical metadata', () => {
-    expect(LEGACY_AGENTIC_TOOL_NAMES).toEqual(['claude-code-cli']);
-    expect(PERSISTED_AGENTIC_TOOL_NAMES).toEqual([...AGENTIC_TOOL_NAMES, 'claude-code-cli']);
-    expect(isLegacyAgenticToolName('claude-code-cli')).toBe(true);
-    expect(isLegacyAgenticToolName('claude-code')).toBe(false);
+  it('preserves historical identifiers without enabling them', () => {
+    expect(AGENTIC_TOOL_NAMES).toEqual(['codex']);
+    expect(PERSISTED_AGENTIC_TOOL_NAMES).toEqual([
+      ...AGENTIC_TOOL_NAMES,
+      ...LEGACY_AGENTIC_TOOL_NAMES,
+    ]);
+    for (const id of [
+      'claude-code-cli',
+      'claude-code',
+      'opencode',
+      'gemini',
+      'copilot',
+      'cursor',
+    ]) {
+      expect(isLegacyAgenticToolName(id)).toBe(true);
+      expect(isAgenticToolName(id)).toBe(false);
+    }
   });
 });

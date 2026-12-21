@@ -18,13 +18,13 @@ import {
   getDaemonUrl,
   getDefaultConfig,
   loadConfig,
+  userWorkspacesDirectory,
 } from '@disco/core/config';
 import {
   createDatabaseAsync,
   createUser,
   DEVELOPMENT_DEFAULT_ADMIN_USER,
   runMigrations,
-  seedInitialData,
 } from '@disco/core/db';
 import {
   DISCO_TELEMETRY_DOCS_URL,
@@ -46,6 +46,7 @@ import {
   validateInteractiveAgenticToolSelection,
   writeAgenticToolSelectionManifest,
 } from '../lib/agentic-tool-integrations.js';
+import { closeCommandDatabase } from '../lib/close-database.js';
 import { getDaemonPid, getManagedDaemonIdentity } from '../lib/daemon-manager.js';
 import { probeDiscoDaemon } from '../lib/daemon-probe.js';
 import { assertLocalContextUnlockedWhenIdentified } from '../lib/local-context.js';
@@ -57,8 +58,7 @@ export function isFreshInitState(state: {
   workspacesExist: boolean;
 }): boolean {
   return (
-    !state.baseExists ||
-    (!state.configExists && !state.databaseExists && !state.workspacesExist)
+    !state.baseExists || (!state.configExists && !state.databaseExists && !state.workspacesExist)
   );
 }
 
@@ -204,10 +204,6 @@ export default class Init extends Command {
     return path;
   }
 
-  private closeSQLiteDatabase(db: unknown): void {
-    (db as { $client?: { close?: () => void } }).$client?.close?.();
-  }
-
   private async assertDaemonStoppedBeforeReinit(): Promise<void> {
     // Use the same environment/config resolution and health probe as
     // `disco daemon status` so re-init cannot drift from the CLI's canonical
@@ -333,7 +329,7 @@ export default class Init extends Command {
 
     try {
       const dbPath = join(baseDir, 'disco.db');
-      const workspacesDir = join(baseDir, 'worktrees');
+      const workspacesDir = userWorkspacesDirectory(baseDir);
 
       // Check if already initialized
       const alreadyExists = await this.pathExists(baseDir);
@@ -492,11 +488,7 @@ export default class Init extends Command {
     // Create directory structure
     this.log('');
     this.log('📁 Creating directory structure...');
-    const dirs = [
-      baseDir,
-      join(baseDir, 'worktrees'),
-      join(baseDir, 'logs'),
-    ];
+    const dirs = [baseDir, userWorkspacesDirectory(baseDir), join(baseDir, 'logs')];
 
     for (const dir of dirs) {
       await mkdir(dir, { recursive: true });
@@ -512,12 +504,9 @@ export default class Init extends Command {
       this.log(`${chalk.green('   ✓')} Created ${dbPath}`);
 
       // Seed initial data
-      this.log('');
-      this.log('🌱 Seeding initial data...');
-      await seedInitialData(db);
       this.log(`${chalk.green('   ✓')} Database schema is ready`);
     } finally {
-      this.closeSQLiteDatabase(db);
+      await closeCommandDatabase(db);
     }
 
     // Create the admin user (auth is always required — anonymous mode was removed).
@@ -546,7 +535,7 @@ export default class Init extends Command {
               role: 'admin',
             });
           } finally {
-            this.closeSQLiteDatabase(db);
+            await closeCommandDatabase(db);
           }
 
           this.log(`${chalk.green('   ✓')} Development admin user created`);
@@ -588,7 +577,7 @@ export default class Init extends Command {
     this.log(chalk.green.bold('✅ Disco initialized successfully!'));
     this.log('');
     this.log(`   Database: ${chalk.cyan(dbPath)}`);
-    this.log(`   User workspaces: ${chalk.cyan(join(baseDir, 'worktrees'))}`);
+    this.log(`   User workspaces: ${chalk.cyan(userWorkspacesDirectory(baseDir))}`);
     this.log(`   Logs: ${chalk.cyan(join(baseDir, 'logs'))}`);
     this.log('');
 
@@ -962,7 +951,7 @@ export default class Init extends Command {
         role: 'admin',
       });
     } finally {
-      this.closeSQLiteDatabase(db);
+      await closeCommandDatabase(db);
     }
 
     this.log(`${chalk.green('   ✓')} Admin user created (${chalk.gray(username)})`);

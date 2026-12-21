@@ -21,7 +21,7 @@ export interface AppActionsContextValue {
     sessionId: string,
     prompt: string,
     permissionMode?: PermissionMode,
-    options?: { steer?: boolean }
+    options?: { steer?: boolean; widgetPlanId?: string }
   ) =>
     | boolean
     | SessionPromptResult
@@ -30,7 +30,7 @@ export interface AppActionsContextValue {
   onFork?: (sessionId: string, prompt: string) => Promise<void>;
   onBtwFork?: (sessionId: string, prompt: string) => Promise<void>;
   onSubsession?: (sessionId: string, config: string | Partial<SpawnConfig>) => Promise<void>;
-  onUpdateSession?: (sessionId: string, updates: Partial<Session>) => void;
+  onUpdateSession?: (sessionId: string, updates: Partial<Session>) => void | Promise<void>;
   onDeleteSession?: (sessionId: string) => void;
   onPermissionDecision?: (
     sessionId: string,

@@ -11,13 +11,11 @@ import type {
 import { Alert, ConfigProvider } from 'antd';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { AVAILABLE_AGENTS } from './components/AgentSelectionGrid';
 import { ErrorBoundary, setCrashContext } from './components/ErrorBoundary';
 import { uploadFilesToSession } from './components/FileUpload/upload';
 import { ForcePasswordChangeModal } from './components/ForcePasswordChangeModal';
 import { InitialLoadingScreen } from './components/InitialLoadingScreen';
 import { LoginPage } from './components/LoginPage';
-import type { NewSessionConfig } from './types/sessionCreation';
 import { buildPromptWithAttachments } from './components/SessionPanel/composerAttachments';
 import { StreamdownPortalApp } from './components/StreamdownPortalApp';
 import { getDaemonUrl } from './config/daemon';
@@ -32,11 +30,12 @@ import {
   useSessionActions,
 } from './hooks';
 import { useConversationData } from './hooks/useConversationData';
+import { useSurfaceBranding } from './hooks/useSurfaceBranding';
 import { sessionCreated } from './store/discoRealtimeActions';
 import { useDiscoStore } from './store/discoStore';
 import { SharedUserSettingsModal } from './surfaces/SharedUserSettingsModal';
 import { getRouteSurface } from './surfaces/surfaceRegistry';
-import { useSurfaceBranding } from './hooks/useSurfaceBranding';
+import type { NewSessionConfig } from './types/sessionCreation';
 import { completeForcedPasswordChange } from './utils/forcePasswordChange';
 import { useThemedMessage } from './utils/message';
 import { getDiscoPortalContainer } from './utils/portalContainer';
@@ -62,11 +61,7 @@ function AppContent() {
   const marketplaceOpen = location.pathname.startsWith('/marketplace');
   const [userSettingsOpen, setUserSettingsOpen] = useState(false);
 
-  const {
-    config: authConfig,
-    featuresConfig,
-    error: authConfigError,
-  } = useAuthConfig();
+  const { config: authConfig, featuresConfig, error: authConfigError } = useAuthConfig();
   const {
     user,
     authenticated,
@@ -77,7 +72,12 @@ function AppContent() {
     logout,
     reAuthenticate,
   } = useAuth();
-  const { client, connected, connecting, error: connectionError } = useDiscoClient({
+  const {
+    client,
+    connected,
+    connecting,
+    error: connectionError,
+  } = useDiscoClient({
     accessToken: authenticated ? accessToken : null,
   });
   const { capturedSha, currentSha, outOfSync } = useServerVersion(client);
@@ -87,17 +87,24 @@ function AppContent() {
   );
 
   const directSessionIdFromPath = location.pathname.match(/^\/s\/([^/]+)\/?$/)?.[1] ?? null;
-  const { initialSyncComplete, error: dataError } = useConversationData(client, {
-    enabled: workspaceShouldRun && authenticated && !user?.must_change_password,
-    directSessionId: directSessionIdFromPath,
-  });
-  const { createSession, forkSession, btwForkSession, spawnSession, updateSession, deleteSession } =
-    useSessionActions(client);
-
   const storedCurrentUser = useDiscoStore((state) =>
     user ? (state.userById.get(user.user_id) ?? null) : null
   );
   const currentUser = user ? storedCurrentUser || user : null;
+  const mustChangePassword = Boolean(
+    user?.must_change_password || currentUser?.must_change_password
+  );
+  const {
+    initialSyncComplete,
+    restoredFromCache,
+    error: dataError,
+  } = useConversationData(client, {
+    enabled: workspaceShouldRun && authenticated && !mustChangePassword,
+    userId: user?.user_id,
+    directSessionId: directSessionIdFromPath,
+  });
+  const { createSession, forkSession, btwForkSession, spawnSession, updateSession, deleteSession } =
+    useSessionActions(client);
 
   useEffect(() => {
     setCrashContext({
@@ -111,13 +118,13 @@ function AppContent() {
       sessionId: string,
       prompt: string,
       permissionMode?: PermissionMode,
-      options?: { steer?: boolean }
+      options?: { steer?: boolean; widgetPlanId?: string }
     ): Promise<SessionPromptResult | false> => {
       if (!client) return false;
       try {
         return await client.sessions.prompt(sessionId, prompt, {
           permissionMode,
-          ...(options?.steer ? { steer: true } : {}),
+          ...options,
         });
       } catch (error) {
         showError(`发送消息失败：${error instanceof Error ? error.message : String(error)}`);
@@ -143,7 +150,9 @@ function AppContent() {
         sessionCreated(session);
 
         for (const mcpServerId of config.mcpServerIds ?? []) {
-          await client?.service(`sessions/${session.session_id}/mcp-servers`).create({ mcpServerId });
+          await client
+            ?.service(`sessions/${session.session_id}/mcp-servers`)
+            .create({ mcpServerId });
         }
         await handleUpdateSessionEnvSelections(session.session_id, config.envVarNames ?? []);
 
@@ -317,13 +326,18 @@ function AppContent() {
       </div>
     );
   }
-  if (
-    workspaceShouldRun &&
-    connected &&
-    !initialSyncComplete &&
-    dataError &&
-    !user?.must_change_password
-  ) {
+  if (mustChangePassword) {
+    return client ? (
+      <ForcePasswordChangeModal
+        user={currentUser}
+        onChangePassword={handleForcePasswordChange}
+        onLogout={logout}
+      />
+    ) : (
+      <InitialLoadingScreen message="正在连接服务…" />
+    );
+  }
+  if (workspaceShouldRun && connected && !initialSyncComplete && !restoredFromCache && dataError) {
     return (
       <div className="disco-centered-status">
         <Alert type="error" title="加载会话失败" description={dataError} showIcon />
@@ -337,7 +351,7 @@ function AppContent() {
       user={currentUser}
       connected={connected}
       workspaceLoading={!initialSyncComplete || connecting}
-      availableAgents={AVAILABLE_AGENTS}
+      sidebarRestored={restoredFromCache}
       onCreateSession={handleCreateSession}
       onForkSession={handleForkSession}
       onBtwForkSession={handleBtwForkSession}
@@ -355,12 +369,6 @@ function AppContent() {
 
   return (
     <ConnectionProvider value={connectionContextValue}>
-      <ForcePasswordChangeModal
-        open={Boolean(currentUser?.must_change_password)}
-        user={currentUser}
-        onChangePassword={handleForcePasswordChange}
-        onLogout={logout}
-      />
       {marketplaceOpen && (
         <SharedUserSettingsModal
           open={userSettingsOpen}

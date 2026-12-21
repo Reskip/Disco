@@ -14,9 +14,9 @@ import {
   ExecutorSessionTokenAuthorityRepository,
   executeRaw,
   executorSessionTokenAuthorities,
-  initializeDatabase,
   isPostgresDatabase,
   type RawDatabase,
+  runMigrations,
   runWithoutTenantDatabaseScope,
   runWithTenantContext,
   runWithTenantDatabaseScope,
@@ -150,7 +150,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
     beforeAll(async () => {
       rawDbA = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
       rawDbB = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-      await initializeDatabase(rawDbA);
+      await runMigrations(rawDbA);
       if (!isPostgresDatabase(rawDbA) || !isPostgresDatabase(rawDbB)) {
         throw new Error('PostgreSQL test requires PostgreSQL');
       }

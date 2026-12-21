@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { resolveBwrapArgs, type SandboxPathContext } from './sandbox-policy';
 
-const USER_ROOT = '/home/disco/.disco/worktrees/user-owner';
+const USER_ROOT = '/home/disco/.disco/users/user-owner';
 const WORKSPACE = `${USER_ROOT}/agents/agent-a/sessions/session-1`;
-const USERS_CONTAINER = '/home/disco/.disco/worktrees';
+const USERS_CONTAINER = '/home/disco/.disco/users';
 const CTX: SandboxPathContext = {
   workspacePath: WORKSPACE,
   userWorkspaceRoot: USER_ROOT,
@@ -139,7 +139,7 @@ describe('resolveBwrapArgs — home_mode: per_user', () => {
 
   it('hides an external data root, then re-exposes only the current user root', () => {
     const dataHome = '/var/lib/disco/data';
-    const userRoot = `${dataHome}/worktrees/user-owner`;
+    const userRoot = `${dataHome}/users/user-owner`;
     const workspace = `${userRoot}/standalone/session-1`;
     const args = resolveBwrapArgs(
       { home_mode: 'per_user' },
@@ -161,12 +161,12 @@ describe('resolveBwrapArgs — home_mode: per_user', () => {
     );
     expect(mask).toBeGreaterThanOrEqual(0);
     expect(ownerBind).toBeGreaterThan(mask);
-    expect(args.join(' ')).not.toContain(`${dataHome}/worktrees/user-other`);
+    expect(args.join(' ')).not.toContain(`${dataHome}/users/user-other`);
   });
 
   it('preserves canonical home aliases for workspace and cwd when requested', () => {
     const canonicalHome = '/var/lib/disco/home/disco';
-    const canonicalUserRoot = `${canonicalHome}/.disco/worktrees/user-owner`;
+    const canonicalUserRoot = `${canonicalHome}/.disco/users/user-owner`;
     const canonicalWorkspace = `${canonicalUserRoot}/agents/agent-a/sessions/session-1`;
     const args = resolveBwrapArgs(
       { home_mode: 'per_user', preserve_canonical_home_alias: true },

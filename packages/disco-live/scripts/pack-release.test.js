@@ -10,15 +10,15 @@ import { BUNDLED_INTERNAL_PACKAGES } from './package-contract.js';
 
 const execFileAsync = promisify(execFile);
 
-test('CLI runs when pack-release is reached through a symlink', async (t) => {
-  if (process.platform === 'win32') {
-    t.skip('creating symlinks requires additional privileges on Windows');
-    return;
-  }
+test('CLI runs when pack-release is reached through a symlink', async () => {
   const fixture = await mkdtemp(join(tmpdir(), 'disco-live-invocation-test-'));
   const linkedScripts = join(fixture, 'scripts');
   try {
-    await symlink(import.meta.dirname, linkedScripts, 'dir');
+    await symlink(
+      import.meta.dirname,
+      linkedScripts,
+      process.platform === 'win32' ? 'junction' : 'dir'
+    );
     await assert.rejects(
       execFileAsync(process.execPath, [join(linkedScripts, 'pack-release.mjs'), '--destination']),
       (error) => {
@@ -59,7 +59,7 @@ test('publish manifest rejects installation lifecycle hooks', () => {
 
 test('release tarball materializes internal packages without postinstall', async () => {
   const fixture = await mkdtemp(join(tmpdir(), 'disco-live-pack-test-'));
-  const output = join(fixture, 'output');
+  const output = join(fixture, 'pack & output');
   const extract = join(fixture, 'extract');
   try {
     for (const directory of ['bin', 'dist']) {

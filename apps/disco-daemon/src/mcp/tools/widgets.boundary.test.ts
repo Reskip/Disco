@@ -156,10 +156,11 @@ function widgetContext(app: unknown): Parameters<typeof registerWidgetTools>[1] 
 async function callThroughMcp(
   app: unknown,
   name: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  widgetStudio = false
 ): Promise<{ content: Array<{ type: string; text: string }> }> {
   const server = new McpServer({ name: 'widget-boundary-test', version: '1.0.0' });
-  registerWidgetTools(server, widgetContext(app));
+  registerWidgetTools(server, { ...widgetContext(app), widgetStudio });
   const client = new Client({ name: 'widget-boundary-client', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -233,19 +234,26 @@ describe('widget MCP/service boundary', () => {
     ).rejects.toThrow('Widget messages can only be changed through widget resolution routes');
   });
 
-  it('uses the same final-ID invariant for gateway-token widgets', async () => {
+  it('does not expose an unregistered gateway-token form', async () => {
     const fixture = makeBoundaryApp();
     const result = await callThroughMcp(fixture.app, 'disco_widgets_request_gateway_token', {
       gatewayChannelId: 'channel-1',
       reason: 'finish Slack setup',
     });
-    const widgetId = JSON.parse(result.content[0].text).widget_id as string;
-    const row = fixture.rows.get(widgetId);
+    expect(result.content[0].text).toMatch(/tool .*not found|unknown tool/i);
+    expect(fixture.createdEvents).toHaveLength(0);
+  });
 
-    expect(row?.message_id).toBe(widgetId);
-    expect(row?.metadata?.widget?.widget_type).toBe('gateway_token');
-    expect(row?.metadata?.widget?.widget_id).toBe(widgetId);
-    expect(row?.metadata?.widget?.widget_id).not.toBe('pending');
+  it('keeps studio clarification and credentials in chat without minting a form', async () => {
+    const fixture = makeBoundaryApp();
+    await callThroughMcp(fixture.app, 'disco_widgets_request_env_vars', {
+      names: ['HUBSPOT_API_KEY'], reason: '连接来源',
+    }, true);
+    await callThroughMcp(fixture.app, 'disco_ask_questions', {
+      questions: [{ id: 'mode', question: '你想看哪一个？', options: [{ label: 'A' }, { label: 'B' }] }],
+    }, true);
+    expect(fixture.createdEvents).toHaveLength(0);
+    expect(fixture.rows.size).toBe(0);
   });
 
   it('does not publish a failed create and retries with a new final ID', async () => {

@@ -5,27 +5,16 @@
  * For spawn: includes configuration options (agent, callback, etc.)
  */
 
-import type {
-  AgenticToolName,
-  DiscoClient,
-  MCPServer,
-  Session,
-  SpawnConfig,
-  User,
-} from '@disco-live/client';
+import type { DiscoClient, MCPServer, Session, SpawnConfig, User } from '@disco-live/client';
 import { getDefaultPermissionMode, isAgenticToolName } from '@disco-live/client';
 import { Alert, Checkbox, Form, Modal, Radio, Typography, theme } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getDiscoPortalContainer } from '@/utils/portalContainer';
+import { useCodexDisabled } from '../../store/discoStore';
 import { AgenticConfigChipRow } from '../AgenticConfigChipRow';
 import { buildModelConfigFromFormValues } from '../AgenticToolConfigForm/agenticConfigHelpers';
 import { INLINE_AGENTIC_CONFIGURATION } from '../AgenticToolConfigurationPicker';
-import {
-  getUserAgenticToolDefault,
-  USER_DEFAULT_AGENTIC_CONFIGURATION,
-} from '../AgenticToolConfigurationPicker/useAgenticConfigurationSources';
-import { AgentSelectionGrid } from '../AgentSelectionGrid/AgentSelectionGrid';
-import { AVAILABLE_AGENTS } from '../AgentSelectionGrid/availableAgents';
+import { getUserAgenticToolDefault } from '../AgenticToolConfigurationPicker/useAgenticConfigurationSources';
 import { AutocompleteTextarea } from '../AutocompleteTextarea';
 import { CodexSettingsForm } from '../CodexSettingsForm';
 import { SessionEnvVarsSelector } from '../SessionEnvVarsSelector';
@@ -63,9 +52,7 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
   const { token } = theme.useToken();
   const [loading, setLoading] = useState(false);
   const [configPreset, setConfigPreset] = useState<'parent' | 'custom'>('parent');
-  const [selectedAgent, setSelectedAgent] = useState<AgenticToolName>(
-    isAgenticToolName(session?.agentic_tool) ? session.agentic_tool : 'claude-code'
-  );
+  const codexDisabled = useCodexDisabled();
   const hasActiveParentTool = isAgenticToolName(session?.agentic_tool);
 
   const watchedPresetId = Form.useWatch('agenticToolPresetId', form) as string | undefined;
@@ -73,60 +60,17 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
 
   const [envVarNames, setEnvVarNames] = useState<string[]>([]);
 
-  const getCustomConfigDefaults = useCallback(
-    (agentTool: AgenticToolName) => {
-      const { selection: userSelection, configuration: userDefaults } = getUserAgenticToolDefault(
-        currentUser,
-        agentTool
-      );
-      const sameToolAsParent = agentTool === session?.agentic_tool;
-      const modelConfig =
-        userDefaults?.modelConfig ?? (sameToolAsParent ? session?.model_config : undefined);
-      return {
-        agent: agentTool,
-        // Seed the config source from the parent (same tool): the parent's preset
-        // if it used one, else inline — so the chip row's Select reflects the
-        // parent's actual config, mirroring SessionSettingsModal.
-        agenticToolPresetId: sameToolAsParent
-          ? (session?.agentic_tool_preset_id ?? INLINE_AGENTIC_CONFIGURATION)
-          : userSelection || userDefaults
-            ? USER_DEFAULT_AGENTIC_CONFIGURATION
-            : undefined,
-        permissionMode:
-          userDefaults?.permissionMode ||
-          (sameToolAsParent ? session?.permission_config?.mode : undefined) ||
-          getDefaultPermissionMode(agentTool),
-        // Existing user defaults are sent as explicit form values. If the user
-        // has no saved model default and the child keeps the same tool, leaving
-        // this undefined would inherit the parent model in resolveChildSessionConfig;
-        // initialize that effective value so the chips don't imply a different default.
-        modelConfig,
-        // Surfaced as its own field (the effort chip binds to it), folded back
-        // into model_config on submit.
-        effort: modelConfig?.effort,
-        codexSandboxMode: userDefaults?.codexSandboxMode,
-        codexApprovalPolicy: userDefaults?.codexApprovalPolicy,
-        codexNetworkAccess: userDefaults?.codexNetworkAccess,
-      };
-    },
-    [currentUser, session]
-  );
-
   // Reset form and preset when modal opens
   useEffect(() => {
     if (open && session) {
       setConfigPreset('parent');
       setEnvVarNames([]);
-      const agentTool = isAgenticToolName(session.agentic_tool)
-        ? session.agentic_tool
-        : 'claude-code';
       form.setFieldsValue({
         prompt: initialPrompt,
         enableCallback: session.callback_config?.enabled,
         includeLastMessage: session.callback_config?.include_last_message,
         includeOriginalPrompt: session.callback_config?.include_original_prompt,
       });
-      setSelectedAgent(agentTool);
     }
   }, [open, session, form, initialPrompt]);
 
@@ -135,23 +79,25 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
   useEffect(() => {
     if (!open || !session || configPreset !== 'custom') return;
     if (!isAgenticToolName(session.agentic_tool)) return;
-    const agentTool = session.agentic_tool;
+    const { configuration: defaults } = getUserAgenticToolDefault(currentUser, 'codex');
+    const modelConfig = defaults?.modelConfig ?? session.model_config;
     form.setFieldsValue({
-      ...getCustomConfigDefaults(agentTool),
+      agenticToolPresetId: session.agentic_tool_preset_id ?? INLINE_AGENTIC_CONFIGURATION,
+      permissionMode:
+        defaults?.permissionMode ||
+        session.permission_config?.mode ||
+        getDefaultPermissionMode('codex'),
+      modelConfig,
+      effort: modelConfig?.effort,
+      codexSandboxMode: defaults?.codexSandboxMode,
+      codexApprovalPolicy: defaults?.codexApprovalPolicy,
+      codexNetworkAccess: defaults?.codexNetworkAccess,
       mcpServerIds: currentUser?.default_mcp_server_ids || [],
     });
-    setSelectedAgent(agentTool);
-  }, [
-    open,
-    session,
-    configPreset,
-    form,
-    getCustomConfigDefaults,
-    currentUser?.default_mcp_server_ids,
-  ]);
+  }, [open, session, configPreset, form, currentUser]);
 
   const handleOk = async () => {
-    if (!hasActiveParentTool) return;
+    if (!hasActiveParentTool || codexDisabled) return;
 
     // Validate fields first. If validation fails, bail out WITHOUT clearing
     // the form — the user's prompt text must be preserved.
@@ -180,7 +126,7 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
         const spawnConfig: Partial<SpawnConfig> = { prompt };
 
         if (configPreset === 'custom') {
-          spawnConfig.agent = values.agent || selectedAgent;
+          spawnConfig.agent = 'codex';
           if (
             values.agenticToolPresetId &&
             values.agenticToolPresetId !== INLINE_AGENTIC_CONFIGURATION
@@ -262,7 +208,7 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
       afterClose={afterClose}
       okText={`${actionLabel} Session`}
       confirmLoading={loading}
-      okButtonProps={{ disabled: !hasActiveParentTool }}
+      okButtonProps={{ disabled: !hasActiveParentTool || codexDisabled }}
       width={700}
       forceRender
     >
@@ -272,14 +218,18 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
         </Typography.Text>
       </div>
 
-      {!hasActiveParentTool && (
-        <Alert
-          type="warning"
-          showIcon
-          title="This historical session cannot be continued"
-          description="The session uses a removed agentic tool. Its transcript remains readable, but fork and spawn are disabled."
-          style={{ marginBottom: 16 }}
-        />
+      {codexDisabled ? (
+        <Alert type="warning" showIcon title="当前工作区未启用 Codex" />
+      ) : (
+        !hasActiveParentTool && (
+          <Alert
+            type="warning"
+            showIcon
+            title="This historical session cannot be continued"
+            description="The session uses a removed agentic tool. Its transcript remains readable, but fork and spawn are disabled."
+            style={{ marginBottom: 16 }}
+          />
+        )
       )}
 
       <Form
@@ -331,35 +281,16 @@ export const ForkSpawnModal: React.FC<ForkSpawnModalProps> = ({
               </Radio.Group>
             </Form.Item>
 
-            {/* Custom config: agent selection + config chip row + extra instructions */}
             {configPreset === 'custom' && (
               <>
-                {/* Agent Selection */}
-                <Form.Item name="agent" label="Agent">
-                  <AgentSelectionGrid
-                    agents={AVAILABLE_AGENTS}
-                    selectedAgentId={selectedAgent}
-                    onSelect={(agentId) => {
-                      const agentTool = agentId as AgenticToolName;
-                      setSelectedAgent(agentTool);
-                      form.setFieldsValue(getCustomConfigDefaults(agentTool));
-                    }}
-                    columns={2}
-                    fallbackToFirstVisibleAgent
-                  />
-                </Form.Item>
-
-                {/* Configuration source Select + resolved chips — parity with NewSessionModal */}
                 <AgenticConfigChipRow
-                  tool={selectedAgent}
+                  tool="codex"
                   mcpServerById={mcpServerById}
                   currentUser={currentUser}
                   client={client}
                 />
 
-                {selectedAgent === 'codex' && isInlineConfig && (
-                  <CodexSettingsForm showHelpText={false} />
-                )}
+                {isInlineConfig && <CodexSettingsForm showHelpText={false} />}
 
                 {/* Session-scope env var selections (only the creator / admin
                     can actually persist these; backend silently ignores for others). */}

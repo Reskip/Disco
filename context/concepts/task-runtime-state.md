@@ -136,7 +136,7 @@ an explicit mapping-review point.
 | Supervisor              | Runs in  | Observes                                                                        | Detects                                                                                | Default behavior on `main`                                      |
 | ----------------------- | -------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | Task runtime reconciler | Daemon   | Durable dispatch/connection, heartbeat, and termination-coordination timestamps | Dispatches that never connect; stale connected wrappers; stranded termination requests | Requests database-fenced daemon containment                     |
-| SDK watchdog            | Executor | Semantic pulses on a monotonic clock                                            | No first progress; Claude post-progress stall; unknown activity                        | `observe`: persist diagnosis without aborting recognized stalls |
+| SDK watchdog            | Executor | Semantic pulses on a monotonic clock                                            | No first progress; post-progress stall; unknown activity                        | `observe`: persist diagnosis without aborting recognized stalls |
 
 ### Daemon Task runtime reconciler
 
@@ -192,9 +192,7 @@ an explicit mapping-review point.
 - In `enforce` mode, recognized `no_first_progress` or `progress_stalled`
   decisions request SDK abort and hand containment to the daemon.
 
-On current `main`, first-progress supervision covers the mapped executor SDKs;
-Claude also has a one-hour post-progress idle timeout by default. Cursor is not
-yet wired into the SDK watchdog. Disabling executor heartbeat disables
+Disabling executor heartbeat disables
 persisted pulse telemetry and the stale-wrapper backstop, but the executor-local
 watchdog can still make and report a direct health decision.
 
@@ -226,7 +224,6 @@ Containment then depends on execution mode:
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Local executor            | Cooperative quiescence when available, followed by process-group absence verification by the daemon application that owns the PID/PGID handle; escalation can use `SIGTERM` then `SIGKILL`. |
 | Templated/remote executor | The scoped executor's fenced quiescence report, because the daemon cannot inspect a process group on another host.                                                                          |
-| OpenCode provider work    | Local process absence is insufficient to prove server-side work stopped, so termination can remain unverified.                                                                              |
 
 Local cooperative shutdown gives the process wrapper 250 ms to disappear before
 signaling. A PGID probe may still be `unverified` because of an OS inspection
@@ -332,25 +329,3 @@ Preserve these invariants:
 | Termination claims and containment settlement          | `apps/disco-daemon/src/termination-coordinator.ts`, `apps/disco-daemon/src/executor-tracking.ts` |
 | Startup orphan reconciliation                          | `apps/disco-daemon/src/startup.ts`                                                              |
 | Full HA kill-point audit                               | `docs/internal/task-runtime-ha-reconciliation-2026-08-06.md`                                   |
-
-## Why the architecture has this shape
-
-Pull requests are rationale, not current truth, but these milestones explain
-the present boundaries:
-
-- [#319](https://github.com/preset-io/disco/pull/319) separated the privileged
-  daemon from SDK execution.
-- [#1068](https://github.com/preset-io/disco/pull/1068) made tasks the queueable
-  unit and the daemon the initial prompt writer.
-- [#1302](https://github.com/preset-io/disco/pull/1302) added executor
-  heartbeats.
-- [#1444](https://github.com/preset-io/disco/pull/1444) made terminal state
-  first-writer-wins and repaired session/task divergence.
-- [#1888](https://github.com/preset-io/disco/pull/1888) separated dispatch
-  intent from authenticated executor connection.
-- [#1964](https://github.com/preset-io/disco/pull/1964) separated wrapper
-  liveness from SDK progress and centralized containment.
-- [#2004](https://github.com/preset-io/disco/pull/2004) made Stop socket-first
-  with durable quiescence reporting.
-- [#2057](https://github.com/preset-io/disco/pull/2057) aligned Claude
-  background-task lifetime with query and watchdog lifetime.

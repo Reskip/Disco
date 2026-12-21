@@ -6,19 +6,5 @@
  * merely because a shared executor or daemon module was loaded.
  */
 
-// Claude Agent SDK - direct type exports for convenience
-export type {
-  PermissionMode,
-  SDKAssistantMessage,
-  SDKCompactBoundaryMessage,
-  SDKControlGetContextUsageResponse,
-  SDKMessage,
-  SDKPartialAssistantMessage,
-  SDKResultMessage,
-  SDKSystemMessage,
-  SDKUserMessage,
-  SDKUserMessageReplay,
-  SlashCommand,
-} from '@anthropic-ai/claude-agent-sdk';
 // Codex SDK - direct type exports for convenience
 export type { CodexOptions, Input as CodexInput, Thread, ThreadItem } from '@openai/codex-sdk';

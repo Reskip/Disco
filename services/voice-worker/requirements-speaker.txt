@@ -1,0 +1,3 @@
+# Local Linux x86_64 CPU inference; runtime model is supplied separately, read-only.
+sherpa-onnx==2.0.1
+numpy==1.26.4

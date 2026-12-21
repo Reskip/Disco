@@ -1,0 +1,352 @@
+/* biome-ignore-all lint/plugin/noFirstPartyCss: Container queries, scroll panes, tree state and keyboard focus follow the available workspace width. */
+.knowledge-wiki {
+  --kw-pad: clamp(18px, 3vw, 38px);
+  --kw-head: 66px;
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--kw-ink);
+  background: var(--kw-paper);
+  font-size: 15px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.knowledge-wiki :where(.kw-domains, .kw-workspace) button:not([class*="ant-"]),
+.knowledge-wiki button.kw-home {
+  font: inherit;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 7px;
+}
+.knowledge-wiki button:not([class*="ant-"]):focus-visible {
+  outline: 2px solid var(--kw-gold);
+  outline-offset: 1px;
+}
+.knowledge-wiki .kw-symbol {
+  width: 21px;
+  height: 21px;
+  flex: none;
+  color: var(--kw-gold);
+}
+.knowledge-wiki .kw-nav {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 0;
+  height: 100%;
+  background: var(--kw-rail);
+  box-sizing: border-box;
+  border-right: 1px solid var(--kw-line);
+  font-size: 15px;
+  color: var(--kw-ink);
+}
+.knowledge-wiki .kw-home,
+.knowledge-wiki .kw-domains button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.knowledge-wiki .kw-index::after {
+  content: "";
+  display: block;
+  height: 1px;
+  margin: 15px 9px 0;
+  background: var(--kw-line);
+}
+.knowledge-wiki .kw-domains,
+.knowledge-wiki .kw-content {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--kw-edge) transparent;
+}
+.knowledge-wiki .kw-domains {
+  padding: 3px 12px 16px;
+}
+.knowledge-wiki .kw-index button.kw-home,
+.knowledge-wiki .kw-domains button[type="button"] {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  margin-block: 1px;
+  color: color-mix(in srgb, var(--kw-ink) 88%, transparent);
+}
+.knowledge-wiki .kw-index button.kw-home {
+  font-weight: 550;
+  padding-inline-start: 13px;
+  margin-block: 0;
+}
+.knowledge-wiki .kw-domains .kw-symbol,
+.knowledge-wiki .kw-domains .anticon {
+  width: 15px;
+  color: var(--kw-sub);
+  flex: none;
+  font-size: 12px;
+}
+.knowledge-wiki .kw-domains button.kw-branch[data-contains] {
+  color: var(--kw-gold);
+}
+.knowledge-wiki .kw-nav button[type="button"][aria-current] {
+  background: var(--kw-active);
+  color: var(--kw-gold);
+  font-weight: 600;
+}
+.knowledge-wiki .kw-workspace {
+  --kw-column: calc(1180px - 2 * var(--kw-pad));
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  container-type: inline-size;
+}
+/* Keep the toolbar fixed across directory, search and article navigation.
+   Only the reading column narrows for long-form text. */
+.knowledge-wiki:not(.kw-mobile) .kw-workspace :is(.kw-head, .kw-content) {
+  padding-inline: max(var(--kw-pad), calc((100% - var(--kw-column)) / 2));
+}
+.knowledge-wiki .kw-head {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-height: var(--kw-head);
+  padding: 0 var(--kw-pad);
+  flex: none;
+}
+.knowledge-wiki .kw-head .kw-finder {
+  flex: 1;
+  max-width: 490px;
+  min-width: 120px;
+  height: 40px;
+  gap: 6px;
+  font-size: 15px;
+}
+.knowledge-wiki .kw-head button.kw-control {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  width: 36px;
+  height: 36px;
+  font-size: 18px;
+  color: var(--kw-sub);
+}
+.knowledge-wiki .kw-head button.kw-search-toggle {
+  display: none;
+}
+.knowledge-wiki .kw-actions {
+  margin-inline-start: auto;
+  min-width: 0;
+}
+.knowledge-wiki .kw-content {
+  padding: 8px var(--kw-pad) 48px;
+  scroll-padding-top: 14px;
+}
+.knowledge-wiki .kw-content > h1 {
+  font-size: clamp(25px, 2.1vw, 32px);
+  line-height: 1.35;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  margin: 0 0 26px;
+}
+.knowledge-wiki .kw-board {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(29px, 2.6vw, 48px) clamp(28px, 3vw, 56px);
+}
+.knowledge-wiki .kw-domain {
+  min-width: 0;
+}
+.knowledge-wiki .kw-domain > h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 19px;
+  font-weight: 600;
+  margin: 0;
+  padding-bottom: 13px;
+  line-height: 1.35;
+  border-bottom: 1px solid var(--kw-line);
+}
+.knowledge-wiki .kw-terms {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: minmax(108px, 23%) minmax(0, 1fr);
+  gap: 11px 15px;
+}
+.knowledge-wiki .kw-terms,
+.knowledge-wiki .kw-solo {
+  margin-top: 12px;
+}
+.knowledge-wiki .kw-category {
+  color: var(--kw-sub);
+}
+.knowledge-wiki .kw-titles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 18px;
+  min-width: 0;
+}
+.knowledge-wiki .kw-titles button[type="button"],
+.knowledge-wiki .kw-content button.kw-back {
+  color: var(--kw-gold);
+  font-size: 16px;
+  padding-block: 3px;
+  max-width: 100%;
+}
+.knowledge-wiki .kw-content button.kw-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.knowledge-wiki .kw-reading {
+  max-width: 840px;
+  margin-inline: auto;
+}
+.knowledge-wiki .kw-breadcrumb {
+  margin-bottom: 23px;
+}
+@media (hover: hover) {
+  .knowledge-wiki .kw-domains button[type="button"]:hover:not([aria-current]),
+  .knowledge-wiki .kw-index button.kw-home:hover:not([aria-current]),
+  .knowledge-wiki .kw-head button.kw-control:hover {
+    background: var(--kw-fill);
+  }
+  .knowledge-wiki .kw-content button:not([class*="ant-"]):hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+}
+.knowledge-wiki.kw-mobile {
+  --kw-head: 62px;
+  --kw-pad: 18px;
+  padding-top: env(safe-area-inset-top);
+}
+.knowledge-wiki.kw-mobile .kw-nav {
+  width: 100%;
+  padding-top: env(safe-area-inset-top);
+}
+.knowledge-wiki.kw-mobile .kw-head {
+  gap: 6px;
+  padding-inline: 9px;
+}
+.knowledge-wiki.kw-mobile .kw-content {
+  padding-top: 14px;
+}
+@container (max-width: 835px) {
+  .knowledge-wiki .kw-board {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+  }
+  .knowledge-wiki .kw-terms {
+    grid-template-columns: minmax(108px, 20%) minmax(0, 1fr);
+  }
+}
+@container (max-width: 600px) {
+  .knowledge-wiki .kw-head {
+    flex-wrap: wrap;
+  }
+  .knowledge-wiki .kw-head .kw-finder {
+    display: none;
+    order: 5;
+    flex-basis: 100%;
+    max-width: none;
+    margin: 0 5px 10px;
+  }
+  .knowledge-wiki .kw-head .kw-finder.kw-visible,
+  .knowledge-wiki .kw-head button.kw-search-toggle {
+    display: inline-flex;
+  }
+  .knowledge-wiki .kw-finder input {
+    font-size: 16px;
+  }
+  .knowledge-wiki .kw-content > h1 {
+    font-size: 24px;
+    margin-bottom: 21px;
+  }
+  .knowledge-wiki .kw-domain > h2 {
+    font-size: 18px;
+    padding-bottom: 10px;
+  }
+  .knowledge-wiki .kw-terms {
+    grid-template-columns: 98px minmax(0, 1fr);
+    gap: 10px;
+    margin-top: 10px;
+  }
+  .knowledge-wiki .kw-category {
+    font-size: 14px;
+  }
+  .knowledge-wiki .kw-titles {
+    gap: 3px 14px;
+  }
+  .knowledge-wiki .kw-titles button[type="button"] {
+    font-size: 15px;
+  }
+}
+@container (max-width: 375px) {
+  .knowledge-wiki.kw-mobile .kw-head {
+    gap: 3px;
+    padding-inline: 5px;
+  }
+  .knowledge-wiki .kw-terms {
+    grid-template-columns: 86px minmax(0, 1fr);
+  }
+}
+@media (pointer: coarse) {
+  .knowledge-wiki .kw-domains button[type="button"],
+  .knowledge-wiki .kw-index button.kw-home,
+  .knowledge-wiki .kw-head button.kw-control,
+  .knowledge-wiki .kw-titles button[type="button"] {
+    min-height: 44px;
+  }
+  .knowledge-wiki .kw-head button.kw-control {
+    min-width: 44px;
+  }
+  .knowledge-wiki .kw-terms,
+  .knowledge-wiki .kw-solo {
+    margin-top: 5px;
+  }
+  .knowledge-wiki .kw-titles {
+    gap: 0 14px;
+  }
+}
+
+.knowledge-wiki .kw-citation-host:not(:empty) {
+  flex: 0 0 clamp(360px, 31vw, 536px);
+  min-width: 0;
+  border-inline-start: 1px solid var(--kw-line);
+  background: var(--kw-paper);
+}
+.knowledge-wiki .kw-citation {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.knowledge-wiki .kw-citation > header {
+  min-height: var(--kw-head);
+  padding-inline: 20px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.knowledge-wiki .kw-citation-body {
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+}
+.knowledge-wiki .kw-citation-body > blockquote {
+  margin-inline: 20px;
+}

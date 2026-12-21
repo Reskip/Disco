@@ -263,7 +263,7 @@ human edit. Other unsupported formats remain explicitly labeled, not falsely ind
 `scripts/knowledge-host-mcp.mjs` exposes search, list, paged read, save, revision-
 checked update and explicit deletion. It reads `DISCO_KNOWLEDGE_HOST_CONFIG`, a
 runtime JSON file with `baseUrl` and `token`. That token is bound by Disco to the
-host/RESKIP private-library owner and is limited to knowledge routes. Neither
+configured private-library owner and is limited to knowledge routes. Neither
 tenant/user IDs nor OpenViking credentials are accepted from tool arguments.
 
 Codex's MCP entry uses Node to start that script with stdio transport, and passes

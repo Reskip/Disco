@@ -1,11 +1,4 @@
-import {
-  EditOutlined,
-  ExperimentOutlined,
-  LockOutlined,
-  SafetyOutlined,
-  UnlockOutlined,
-} from '@ant-design/icons';
-import { getAgenticToolUIIntegration } from '@disco/agentic-tools/ui';
+import { EditOutlined, LockOutlined, SafetyOutlined, UnlockOutlined } from '@ant-design/icons';
 import type {
   AgenticToolName,
   CodexApprovalPolicy,
@@ -58,45 +51,6 @@ export interface PermissionModeSelectorProps {
 // name shown to users; `mode` is the raw config value surfaced as muted text.
 // Descriptions use the two-part formula: "what runs without asking · best for".
 
-// Claude Code permission modes (Claude Agent SDK)
-const CLAUDE_CODE_MODES: ModeOption[] = [
-  {
-    mode: 'default',
-    label: 'Manual',
-    description: 'Asks before every tool use · for high-stakes changes',
-    icon: <LockOutlined />,
-    tone: 'danger',
-  },
-  {
-    mode: 'plan',
-    label: 'Plan',
-    description: 'Explores and plans, runs nothing · for scoping work first',
-    icon: <ExperimentOutlined />,
-    tone: 'info',
-  },
-  {
-    mode: 'acceptEdits',
-    label: 'Accept edits',
-    description: 'Auto-approves file edits · for code you review in the diff',
-    icon: <EditOutlined />,
-    tone: 'success',
-  },
-  {
-    mode: 'auto',
-    label: 'Auto',
-    description: 'Approves routine steps, asks when unsure · for trusted work',
-    icon: <SafetyOutlined />,
-    tone: 'info',
-  },
-  {
-    mode: 'bypassPermissions',
-    label: 'Bypass permissions',
-    description: 'Runs everything without asking · isolated environments only',
-    icon: <UnlockOutlined />,
-    tone: 'warning',
-  },
-];
-
 // Codex permission modes (OpenAI Codex SDK)
 const CODEX_MODES: ModeOption[] = [
   {
@@ -129,104 +83,20 @@ const CODEX_MODES: ModeOption[] = [
   },
 ];
 
-// Gemini permission modes (Google Gemini SDK - native ApprovalMode values)
-const GEMINI_MODES: ModeOption[] = [
-  {
-    mode: 'default',
-    label: 'Manual',
-    description: 'Asks before every tool use · for high-stakes changes',
-    icon: <LockOutlined />,
-    tone: 'danger',
-  },
-  {
-    mode: 'autoEdit',
-    label: 'Accept edits',
-    description: 'Auto-approves file edits, asks for shell/web · for reviewed code',
-    icon: <EditOutlined />,
-    tone: 'success',
-  },
-  {
-    mode: 'yolo',
-    label: 'Bypass permissions',
-    description: 'Runs everything without asking · isolated environments only',
-    icon: <UnlockOutlined />,
-    tone: 'warning',
-  },
-];
-
-// Copilot autonomous permission modes.
-const COPILOT_MODES: ModeOption[] = [
-  {
-    mode: 'default',
-    label: 'Manual',
-    description: 'Proxies every approval to Disco · for high-stakes changes',
-    icon: <LockOutlined />,
-    tone: 'danger',
-  },
-  {
-    mode: 'acceptEdits',
-    label: 'Accept edits',
-    description: 'Auto-approves read/write, asks for shell/MCP · for reviewed code',
-    icon: <EditOutlined />,
-    tone: 'success',
-  },
-  {
-    mode: 'bypassPermissions',
-    label: 'Bypass permissions',
-    description: 'Runs everything without asking · isolated environments only',
-    icon: <UnlockOutlined />,
-    tone: 'warning',
-  },
-];
-
-// Cursor SDK is currently autonomous in Disco: @cursor/sdk does not expose a
-// blocking permission callback that we can proxy to the Disco UI. Keep the UI
-// honest by showing only the effective mode instead of borrowed Copilot modes.
-const CURSOR_MODES: ModeOption[] = [
-  {
-    mode: 'bypassPermissions',
-    label: 'Autonomous',
-    description: "Cursor SDK runs on its own · Disco can't intercept approvals yet",
-    icon: <UnlockOutlined />,
-    tone: 'warning',
-  },
-];
-
 const ZH_MODE_LABELS: Record<string, string> = {
-  Manual: '手动确认',
-  Plan: '仅规划',
-  'Accept edits': '自动接受编辑',
-  Auto: '自动',
-  'Bypass permissions': '不询问',
   Untrusted: '不受信任',
   'On request': '按需询问',
   'On failure': '失败时询问',
   'Never ask': '从不询问',
-  Autonomous: '自动运行',
 };
 
 const ZH_MODE_DESCRIPTIONS: Record<string, string> = {
-  'Asks before every tool use · for high-stakes changes': '每次使用工具前都询问 · 适合高风险修改',
-  'Explores and plans, runs nothing · for scoping work first':
-    '只探索和制定计划，不执行操作 · 适合先确认范围',
-  'Auto-approves file edits · for code you review in the diff':
-    '自动批准文件编辑 · 适合会检查差异的代码任务',
-  'Approves routine steps, asks when unsure · for trusted work':
-    '自动执行常规步骤，不确定时询问 · 适合可信任务',
   'Runs everything without asking · isolated environments only':
     '执行所有操作且不询问 · 仅适合可信环境',
   'Only runs trusted read commands · for maximum caution': '仅运行可信的只读命令 · 最谨慎',
   'Asks before risky commands · for trusted everyday work': '风险命令前询问 · 适合日常可信任务',
   'Runs commands, asks only when they fail · for fast iteration':
     '直接运行命令，仅在失败时询问 · 适合快速迭代',
-  'Auto-approves file edits, asks for shell/web · for reviewed code':
-    '自动批准文件编辑，命令和网页操作仍询问 · 适合会复查的代码任务',
-  'Proxies every approval to Disco · for high-stakes changes':
-    '所有审批都交给 Disco · 适合高风险修改',
-  'Auto-approves read/write, asks for shell/MCP · for reviewed code':
-    '自动批准文件读写，命令和 MCP 操作仍询问 · 适合会复查的代码任务',
-  "Cursor SDK runs on its own · Disco can't intercept approvals yet":
-    'Cursor SDK 自动运行 · Disco 暂时无法拦截审批',
 };
 
 const localizeMode = (option: ModeOption, locale: AppLocale): ModeOption =>
@@ -286,35 +156,7 @@ const getModesForTool = (
   tool: PermissionModeSelectorProps['agentic_tool'],
   locale: AppLocale = 'en-US'
 ): ModeOption[] => {
-  const contributedModes = tool ? getAgenticToolUIIntegration(tool)?.permissionModes : undefined;
-  if (contributedModes) {
-    const icons = {
-      lock: <LockOutlined />,
-      edit: <EditOutlined />,
-      unlock: <UnlockOutlined />,
-    };
-    return contributedModes.map((option) =>
-      localizeMode({ ...option, icon: icons[option.icon] }, locale)
-    );
-  }
-  let modes: ModeOption[];
-  switch (tool) {
-    case 'codex':
-      modes = CODEX_MODES;
-      break;
-    case 'gemini':
-      modes = GEMINI_MODES;
-      break;
-    case 'copilot':
-      modes = COPILOT_MODES;
-      break;
-    case 'cursor':
-      modes = CURSOR_MODES;
-      break;
-    default:
-      modes = CLAUDE_CODE_MODES;
-  }
-  return modes.map((option) => localizeMode(option, locale));
+  return CODEX_MODES.map((option) => localizeMode(option, locale));
 };
 
 /** Human-readable label for a raw permission mode value (for inline summaries). */
@@ -349,7 +191,7 @@ const getModeColor = (tone: ModeOption['tone'], token: GlobalToken): string => {
 export const PermissionModeSelector: React.FC<PermissionModeSelectorProps> = ({
   value,
   onChange,
-  agentic_tool = 'claude-code',
+  agentic_tool = 'codex',
   compact = false,
   iconOnly = false,
   plain = false,
@@ -362,10 +204,7 @@ export const PermissionModeSelector: React.FC<PermissionModeSelectorProps> = ({
   const { locale } = useLocale();
   const { token } = theme.useToken();
   const modes = getModesForTool(agentic_tool, locale);
-  const effectiveValue =
-    agentic_tool === 'cursor'
-      ? 'bypassPermissions'
-      : value || getDefaultPermissionMode(agentic_tool);
+  const effectiveValue = value || getDefaultPermissionMode(agentic_tool);
   // Fill Codex prop defaults from the resolved mode so the dropdown shows
   // the same values the executor will actually run with for a session
   // missing explicit sub-config.

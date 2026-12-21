@@ -201,11 +201,11 @@ describe('executeToolTask credential preflight', () => {
         taskId: 'task-1' as never,
         prompt: 'hello',
         abortController: new AbortController(),
-        apiKeyEnvVar: 'GEMINI_API_KEY',
-        toolName: 'gemini',
+        apiKeyEnvVar: 'OPENAI_API_KEY',
+        toolName: 'codex',
         createTool,
       })
-    ).rejects.toThrow('No scoped gemini credential');
+    ).rejects.toThrow('No scoped codex credential');
 
     expect(createTool).not.toHaveBeenCalled();
     expect(taskPatch).toHaveBeenCalledWith('task-1', expect.objectContaining({ status: 'failed' }));
@@ -257,8 +257,8 @@ describe('executeToolTask credential preflight', () => {
         taskId: 'task-1' as never,
         prompt: 'hello',
         abortController,
-        apiKeyEnvVar: 'GEMINI_API_KEY',
-        toolName: 'gemini',
+        apiKeyEnvVar: 'OPENAI_API_KEY',
+        toolName: 'codex',
         createTool,
       })
     ).resolves.toBeUndefined();
@@ -270,28 +270,13 @@ describe('executeToolTask credential preflight', () => {
 });
 
 describe('executeToolTask provider-failure settlement', () => {
-  it('patches a classified Claude result with sanitized raw response and accounting', async () => {
+  it('persists the failed Codex turn with its accounting', async () => {
     const secret = 'provider-secret-body';
     const taskPatch = vi.fn().mockResolvedValue(undefined);
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const safeRawResponse = {
-      type: 'result',
-      subtype: 'error_during_execution',
-      duration_ms: 42,
-      duration_api_ms: 31,
-      is_error: true,
-      num_turns: 1,
-      stop_reason: null,
-      total_cost_usd: 0.12,
-      usage: { input_tokens: 10, output_tokens: 4 },
-      modelUsage: {
-        'claude-sonnet-4-6': {
-          inputTokens: 10,
-          outputTokens: 4,
-          contextWindow: 200_000,
-        },
-      },
-      permission_denials: [],
+      type: 'turn.completed',
+      usage: { input_tokens: 10, output_tokens: 4, cached_input_tokens: 0 },
     };
     const client = {
       service(name: string) {
@@ -328,8 +313,8 @@ describe('executeToolTask provider-failure settlement', () => {
         taskId: 'task-1' as never,
         prompt: 'hello',
         abortController: new AbortController(),
-        apiKeyEnvVar: 'ANTHROPIC_API_KEY',
-        toolName: 'claude-code',
+        apiKeyEnvVar: 'OPENAI_API_KEY',
+        toolName: 'codex',
         createTool,
       });
     } finally {
@@ -342,8 +327,6 @@ describe('executeToolTask provider-failure settlement', () => {
       raw_sdk_response: safeRawResponse,
       normalized_sdk_response: {
         tokenUsage: { inputTokens: 10, outputTokens: 4 },
-        durationMs: 42,
-        costUsd: 0.12,
       },
     });
     expect(JSON.stringify(patch)).not.toContain(secret);
@@ -428,8 +411,9 @@ describe('installProviderConnection', () => {
     GITHUB_TOKEN: 'ghp_user',
     MY_CUSTOM_VAR: 'hello',
     ANTHROPIC_API_KEY: 'stale-user-key',
-    CLAUDE_CODE_OAUTH_TOKEN: 'stale-oauth',
-    DISCO_USER_ENV_KEYS: 'GITHUB_TOKEN,MY_CUSTOM_VAR,ANTHROPIC_API_KEY',
+    OPENAI_BASE_URL: 'https://stale.invalid',
+    OPENAI_API_KEY: 'stale-openai',
+    DISCO_USER_ENV_KEYS: 'GITHUB_TOKEN,MY_CUSTOM_VAR,OPENAI_API_KEY,OPENAI_BASE_URL',
   } as const;
 
   let savedEnv: NodeJS.ProcessEnv;
@@ -447,10 +431,10 @@ describe('installProviderConnection', () => {
   });
 
   it('replaces the running tool provider surface but keeps user env vars', () => {
-    installProviderConnection('claude-code', { ANTHROPIC_API_KEY: 'resolved-key' });
+    installProviderConnection('codex', { OPENAI_API_KEY: 'resolved-key' });
 
-    expect(process.env.ANTHROPIC_API_KEY).toBe('resolved-key');
-    expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined(); // stale user value cannot shadow the resolved connection
+    expect(process.env.OPENAI_API_KEY).toBe('resolved-key');
+    expect(process.env.OPENAI_BASE_URL).toBeUndefined();
     expect(process.env.GITHUB_TOKEN).toBe('ghp_user');
     expect(process.env.MY_CUSTOM_VAR).toBe('hello');
   });
@@ -463,19 +447,12 @@ describe('installProviderConnection', () => {
     expect(process.env.ANTHROPIC_API_KEY).toBe('stale-user-key');
   });
 
-  it('still strips ambient GitHub tokens for copilot sessions', () => {
-    installProviderConnection('copilot', { COPILOT_GITHUB_TOKEN: 'resolved-copilot' });
-
-    expect(process.env.COPILOT_GITHUB_TOKEN).toBe('resolved-copilot');
-    expect(process.env.GITHUB_TOKEN).toBeUndefined();
-    expect(process.env.GH_TOKEN).toBeUndefined();
-  });
-
   it('rewrites DISCO_USER_ENV_KEYS to only advertise surviving vars', () => {
-    installProviderConnection('copilot', { COPILOT_GITHUB_TOKEN: 'resolved-copilot' });
+    installProviderConnection('codex', { OPENAI_API_KEY: 'resolved-key' });
 
     const advertised = (process.env.DISCO_USER_ENV_KEYS ?? '').split(',');
-    expect(advertised).not.toContain('GITHUB_TOKEN');
+    expect(advertised).not.toContain('OPENAI_BASE_URL');
+    expect(advertised).toContain('GITHUB_TOKEN');
     expect(advertised).toContain('MY_CUSTOM_VAR');
   });
 });

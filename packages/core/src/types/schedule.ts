@@ -113,6 +113,8 @@ export type ScheduleAgenticToolConfig = ScheduleAgenticToolConfigBase &
  * {@link ScheduleAgenticToolConfig} instead of reinterpreting it.
  */
 export type PersistedScheduleAgenticToolConfig = {
+  /** Written only by the dashboard service. Dispatched before session admission. */
+  widget?: import('./home-widgets').HomeWidgetTarget;
   agentic_tool: PersistedAgenticToolName;
   preset_id?: AgenticToolPresetID;
   configuration_reference?: AgenticToolDefaultConfigurationReference;

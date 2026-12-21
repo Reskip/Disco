@@ -1,6 +1,7 @@
 import {
   CaretDownOutlined,
   CaretRightOutlined,
+  CloseOutlined,
   DeleteOutlined,
   EditOutlined,
   InboxOutlined,
@@ -8,7 +9,6 @@ import {
   LogoutOutlined,
   MoreOutlined,
   PlusOutlined,
-  RobotOutlined,
   SearchOutlined,
   SettingOutlined,
   UserOutlined,
@@ -32,7 +32,8 @@ import { useDiscoStore } from '../../store/discoStore';
 import { selectSessionById } from '../../store/selectors';
 import { getDiscoPortalContainer } from '../../utils/portalContainer';
 import { getSessionDisplayTitle } from '../../utils/sessionTitle';
-import { BrandMark } from '../BrandMark';
+import { AgentAvatar } from '../AgentAvatar';
+import { WorkspaceBrandRow } from './WorkspaceBrandRow';
 import './WorkspaceSidebar.css';
 
 interface AgentGroup {
@@ -42,6 +43,7 @@ interface AgentGroup {
 
 export interface WorkspaceSidebarProps {
   mobileOpen?: boolean;
+  onCloseMobile?: () => void;
   mobile?: boolean;
   currentUser?: User | null;
   agents: Agent[];
@@ -57,6 +59,7 @@ export interface WorkspaceSidebarProps {
   onDeleteSession: (sessionId: string) => void | Promise<void>;
   onArchiveSession?: (sessionId: string) => void | Promise<void>;
   onEditAgent: (agentId: string) => void;
+  homeEditing?: boolean;
   onOpenSettings: () => void;
   onOpenSearch?: () => void;
   onLogout?: () => void;
@@ -267,6 +270,7 @@ function SessionRow({
 
 export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   mobileOpen = false,
+  onCloseMobile,
   mobile = false,
   currentUser,
   agents,
@@ -283,6 +287,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   onArchiveSession,
   onEditAgent,
   onOpenSettings,
+  homeEditing,
   onOpenSearch,
   onLogout,
 }) => {
@@ -299,6 +304,10 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [mutationInFlight, setMutationInFlight] = useState(false);
   const renameSaveInFlightRef = useRef(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (mobile && mobileOpen) closeRef.current?.focus({ preventScroll: true });
+  }, [mobile, mobileOpen]);
 
   useEffect(() => {
     const owner = currentUser?.user_id ?? null;
@@ -441,27 +450,46 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
   return (
     <aside
-      className={`disco-workspace-sidebar${mobileOpen ? ' is-mobile-open' : ''}`}
+      id="workspace-navigation"
+      inert={homeEditing || (mobile && !mobileOpen)}
+      aria-label="会话导航"
+      onKeyDown={(event) => {
+        if (
+          !mobile ||
+          !mobileOpen ||
+          event.defaultPrevented ||
+          !event.currentTarget.contains(event.target as Node)
+        )
+          return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          onCloseMobile?.();
+        }
+        if (event.key !== 'Tab') return;
+        const buttons = Array.from(
+          event.currentTarget.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), input:not(:disabled), a[href], [tabindex]'
+          )
+        ).filter((node) => node.tabIndex >= 0 && node.getClientRects().length);
+        const first = buttons[0];
+        const last = buttons.at(-1);
+        if (first && last && event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }}
+      className={`disco-workspace-sidebar disco-sidebar-rail${mobileOpen ? ' is-mobile-open' : ''}`}
       style={{
         height: '100%',
         flex: '0 0 auto',
-        display: 'flex',
+        display: homeEditing ? 'none' : 'flex',
         flexDirection: 'column',
         background: token.colorBgLayout,
         borderRight: `1px solid ${token.colorBorderSecondary}`,
       }}
     >
-      <div className="disco-workspace-sidebar-header" style={{ padding: '10px 12px 9px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 9 }}>
-          <button
-            type="button"
-            className="disco-workspace-brand-home"
-            aria-label="返回主页"
-            onClick={onGoHome}
-          >
-            <BrandMark size={mobile ? 40 : 60} />
-            <Typography.Text strong>Disco</Typography.Text>
-          </button>
+      <div className="disco-workspace-sidebar-header">
+        <WorkspaceBrandRow mobile={mobile} onGoHome={onGoHome}>
           {creating && <Spin size="small" />}
           <Tooltip title="搜索对话（Ctrl/⌘ K）">
             <Button
@@ -483,7 +511,17 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               onClick={onOpenSettings}
             />
           </Tooltip>
-        </div>
+          {mobile && (
+            <Button
+              ref={closeRef}
+              type="text"
+              shape="circle"
+              aria-label="关闭导航栏"
+              icon={<CloseOutlined />}
+              onClick={onCloseMobile}
+            />
+          )}
+        </WorkspaceBrandRow>
         <Tooltip title={workspaceReady ? undefined : '本地工作区尚未就绪'}>
           <Button
             block
@@ -613,13 +651,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                       onClick={() => toggleAgent(agent.agent_id)}
                     >
                       {expanded ? <CaretDownOutlined /> : <CaretRightOutlined />}
-                      <Avatar
-                        size={22}
-                        src={agent.avatar_url || undefined}
-                        className="disco-workspace-agent-avatar"
-                      >
-                        {!agent.avatar_url && (agent.emoji || <RobotOutlined />)}
-                      </Avatar>
+                      <AgentAvatar agent={agent} size={22} />
                       <Typography.Text ellipsis>{name}</Typography.Text>
                       {!expanded && statusSummary(sessions, selectedSessionId) && (
                         <Typography.Text type="secondary" className="disco-workspace-group-status">
@@ -630,8 +662,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                     <Tooltip title={`与 ${name} 开始新对话`}>
                       <Button
                         type="text"
-                        size="small"
+                        size={mobile ? 'large' : 'middle'}
                         shape="circle"
+                        className="disco-agent-new-session"
                         aria-label={`与 ${name} 开始新对话`}
                         icon={<PlusOutlined />}
                         disabled={creating}
@@ -825,6 +858,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
             ? getSessionDisplayTitle(deleteTarget, { includeAgentFallback: false })
             : ''}
           ” 的消息和运行记录将被永久删除，此操作无法撤销。
+          已归档的资料仍可用于检索和回答。如需一并移除，请在知识库的“原始资料”中删除对应归档。
         </Typography.Paragraph>
       </Modal>
     </aside>

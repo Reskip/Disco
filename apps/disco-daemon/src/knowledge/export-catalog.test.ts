@@ -22,6 +22,30 @@ const entry = (
 });
 
 describe('portable knowledge export guide', () => {
+  it('links article cases locally and keeps obsolete text out of the active guide', () => {
+    const meta = {
+      domain: '计算机科学',
+      section: '性能分析',
+      concept: '计算强度',
+      aliases: [],
+      paragraphs: [],
+    };
+    const entries = [
+      entry('case', '向量加法', { edition: { ...meta, kind: 'case' } }),
+      entry('article', '计算强度', { edition: { ...meta, kind: 'article', caseIds: ['case'] } }),
+      entry('old', '历史笔记', { needsReview: true, edition: { ...meta, kind: 'article' } }),
+    ];
+    const guide = knowledgeExportGuide(
+      entries,
+      new Set(entries.map((e) => e.relativePath)),
+      '2026-12-16'
+    ).find((g) => g.path === '资料目录.md')!.markdown;
+    expect(guide).toContain('相关案例 · [向量加法](notes/case.md)');
+    expect(guide).toContain('计算机科学 / 性能分析');
+    expect(guide.indexOf('[历史笔记]')).toBeGreaterThan(guide.indexOf('## 历史归档版本'));
+    expect(guide).toContain('来源变动，待核对');
+  });
+
   it('organizes notes by topic and originals by format with local provenance and attachment links', () => {
     const original = entry('source', '索引排障记录', {
       kind: 'conversation',

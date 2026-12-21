@@ -125,9 +125,13 @@ export const RuntimeCapabilitiesPanel: FC<RuntimeCapabilitiesPanelProps> = ({
       </div>
 
       <Spin spinning={loading && !catalog} className="disco-runtime-capabilities-loading">
-        <div className="disco-runtime-capabilities-list" role="list" aria-label="运行能力目录">
+        <ul
+          className="disco-runtime-capabilities-list"
+          style={{ padding: 0, margin: 0, listStyle: 'none' }}
+          aria-label="运行能力目录"
+        >
           {entries.map((entry) => (
-            <div key={entry.id} className="disco-runtime-capability-row" role="listitem">
+            <li key={entry.id} className="disco-runtime-capability-row">
               <div className="disco-runtime-capability-main">
                 <Space size={6} wrap>
                   <Typography.Text strong>{entry.name}</Typography.Text>
@@ -145,14 +149,16 @@ export const RuntimeCapabilitiesPanel: FC<RuntimeCapabilitiesPanelProps> = ({
                 <span>归属：{entry.ownership}</span>
                 <span>输出：{entry.outputKinds.join(' / ')}</span>
               </div>
-            </div>
+            </li>
           ))}
           {!loading && entries.length === 0 && (
-            <Typography.Text type="secondary" className="disco-runtime-capabilities-empty">
-              没有符合当前筛选条件的能力。
-            </Typography.Text>
+            <li>
+              <Typography.Text type="secondary" className="disco-runtime-capabilities-empty">
+                没有符合当前筛选条件的能力。
+              </Typography.Text>
+            </li>
           )}
-        </div>
+        </ul>
       </Spin>
     </div>
   );

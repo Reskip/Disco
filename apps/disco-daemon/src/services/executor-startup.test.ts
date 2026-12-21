@@ -95,7 +95,7 @@ describe('prepareSessionForExecutorStart tenant scope', () => {
           {} as never
         )
       )
-    ).rejects.toThrow(/removed experimental Claude Code CLI integration/i);
+    ).rejects.toThrow(/已停用/i);
 
     expect(mocks.isTenantAgenticToolEnabled).not.toHaveBeenCalled();
     expect(sessionsService.materializeAgenticToolPreset).not.toHaveBeenCalled();

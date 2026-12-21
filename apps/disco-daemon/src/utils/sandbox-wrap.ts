@@ -97,7 +97,7 @@ export function buildSandboxWrap(params: {
   sandbox: DiscoSandboxSettings | undefined;
   /** Session working directory (task cwd) — NOT the executor process cwd. */
   workspacePath: string;
-  /** Complete `worktrees/user-*` root shared by this owner's Agents and sessions. */
+  /** Complete `users/user-*` root shared by this owner's Agents and sessions. */
   userWorkspaceRoot?: string;
   cmd: string;
   args: string[];
@@ -178,7 +178,7 @@ export function buildSandboxWrap(params: {
  * A mask on a NON-existent path (`--tmpfs <dir>` or `--ro-bind /dev/null <file>`)
  * makes bubblewrap try to create the mountpoint under the read-only root and
  * abort. Drop such entries — a path that doesn't exist has nothing to hide.
- * (Real targets like /tmp and the worktrees root exist and are kept.)
+ * (Real targets like /tmp and the users root exist and are kept.)
  */
 function dropMasksForMissingTargets(args: string[]): string[] {
   const out: string[] = [];

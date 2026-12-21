@@ -34,8 +34,6 @@ export {
   renderGitConfigParametersForLog,
   resolveGitConfigParameters,
   resolveSecurity,
-  SANDPACK_CSP_FRAME_SRC,
-  SANDPACK_CSP_WORKER_SRC,
 } from './security-resolver';
 export * from './storage-layout';
 export * from './tenant-agentic-tool-resolver';

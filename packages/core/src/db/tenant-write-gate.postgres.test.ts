@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generateId } from '../lib/ids';
 import { createDatabase, type Database } from './client';
 import { isPostgresDatabase, select } from './database-wrapper';
-import { initializeDatabase } from './migrate';
+import { runMigrations } from './migrate';
 import { SessionRepository } from './repositories/sessions';
 import * as pg from './schema.postgres';
 import { deleteTenantData } from './tenant-deletion';
@@ -44,7 +44,7 @@ async function seedTenant(db: Database, tenantId: string): Promise<void> {
   await runWithTenantDatabaseScope(db, tenantId, async (scoped) => {
     await new SessionRepository(scoped).create({
       session_id: generateId(),
-      agentic_tool: 'claude-code',
+      agentic_tool: 'codex',
       created_by: 'write-gate-test-user',
       working_directory: `/tmp/tenant-write-gate/${tenantId}/${generateId()}`,
     });
@@ -70,7 +70,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant write gate (Postgre
 
   beforeAll(async () => {
     db = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-    await initializeDatabase(db);
+    await runMigrations(db);
     if (!isPostgresDatabase(db)) throw new Error('PostgreSQL test requires PostgreSQL');
   });
 
@@ -237,7 +237,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant write gate (Postgre
       await expect(
         sessionRepo.create({
           session_id: generateId(),
-          agentic_tool: 'claude-code',
+          agentic_tool: 'codex',
           created_by: 'write-gate-test-user',
           working_directory: `/tmp/tenant-write-gate/${tenant}/${generateId()}`,
         })
@@ -252,7 +252,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant write gate (Postgre
     await runWithTenantContext(tenant, async () => {
       await sessionRepo.create({
         session_id: generateId(),
-        agentic_tool: 'claude-code',
+        agentic_tool: 'codex',
         created_by: 'write-gate-test-user',
         working_directory: `/tmp/tenant-write-gate/${tenant}/${generateId()}`,
       });

@@ -2,7 +2,7 @@
  * MCP token module tests.
  *
  * Exercises the issue → verify cycle against an in-memory SQLite database.
- * A minimal repo/branch/session fixture is seeded so the session-existence
+ * A minimal session is seeded so the session-existence
  * check in validate has something to read.
  *
  * Coverage:
@@ -15,16 +15,13 @@
 
 import { resolveMultiTenancyConfig } from '@disco/core/config';
 import {
-  branches,
   type Database,
   deleteFrom,
   eq,
   generateId,
   insert,
-  RepoRepository,
   runWithTenantContext,
   sessions,
-  shortId,
 } from '@disco/core/db';
 import type { SessionID, UserID } from '@disco/core/types';
 import jwt from 'jsonwebtoken';
@@ -85,38 +82,12 @@ async function seedSession(
   db: Database,
   opts: { sessionId: SessionID } = { sessionId: generateId() as SessionID }
 ): Promise<SessionID> {
-  const repoRepo = new RepoRepository(db);
-  const repo = await repoRepo.create({
-    repo_id: generateId(),
-    slug: `slug-${shortId(opts.sessionId)}`,
-    name: 'Test Repo',
-    repo_type: 'remote' as const,
-    remote_url: 'https://github.com/test/test.git',
-    local_path: '/tmp/test',
-    default_branch: 'main',
-  });
-
-  const branchId = generateId();
-  await insert(db, branches)
-    .values({
-      branch_id: branchId,
-      repo_id: repo.repo_id,
-      created_at: new Date(),
-      created_by: 'test-user',
-      name: 'main',
-      ref: 'main',
-      branch_unique_id: 1,
-      data: { path: '/tmp/test/wt', git_state: { ref_at_start: 'main' } },
-    })
-    .run();
-
   await insert(db, sessions)
     .values({
       session_id: opts.sessionId,
       created_at: new Date(),
       status: 'idle',
-      agentic_tool: 'claude-code',
-      branch_id: branchId,
+      agentic_tool: 'codex',
       created_by: 'test-user',
       data: { genealogy: { children: [] }, contextFiles: [], tasks: [], git_state: {} },
     })

@@ -37,27 +37,27 @@ async function createFakeManagedClaude(version: string): Promise<string> {
   process.env.DISCO_MANAGED_AGENTIC_TOOLS = '1';
   process.env.DISCO_VERSION = version;
   const packageDirectory = join(
-    getAgenticToolInstallDir('claude-code', version),
+    getAgenticToolInstallDir('codex', version),
     'node_modules',
     '@disco-live',
-    'claude'
+    'codex'
   );
   const vendorDirectory = join(
-    getAgenticToolInstallDir('claude-code', version),
+    getAgenticToolInstallDir('codex', version),
     'node_modules',
-    '@anthropic-ai',
-    'claude-agent-sdk'
+    '@openai',
+    'codex-sdk'
   );
   await mkdir(packageDirectory, { recursive: true });
   await mkdir(vendorDirectory, { recursive: true });
   await writeFile(
     join(packageDirectory, 'package.json'),
-    JSON.stringify({ name: '@disco-live/claude', type: 'module', exports: './index.js' })
+    JSON.stringify({ name: '@disco-live/codex', type: 'module', exports: './index.js' })
   );
   await writeFile(
     join(vendorDirectory, 'package.json'),
     JSON.stringify({
-      name: '@anthropic-ai/claude-agent-sdk',
+      name: '@openai/codex-sdk',
       type: 'module',
       exports: './index.js',
     })
@@ -68,11 +68,11 @@ async function createFakeManagedClaude(version: string): Promise<string> {
 
 describe('managed agentic tool loading', () => {
   it('creates a minimal exact integration manifest with no lifecycle policy', () => {
-    expect(createManagedAgenticToolInstallManifest('opencode', '1.2.3')).toEqual({
-      name: 'disco-managed-opencode',
+    expect(createManagedAgenticToolInstallManifest('codex', '1.2.3')).toEqual({
+      name: 'disco-managed-codex',
       version: '0.0.0',
       private: true,
-      dependencies: { '@disco-live/opencode': '1.2.3' },
+      dependencies: { '@disco-live/codex': '1.2.3' },
     });
   });
 
@@ -83,7 +83,7 @@ describe('managed agentic tool loading', () => {
       "export const DISCO_INTEGRATION_VERSION = '1.2.3'; export const sdk = { marker: 'managed' };"
     );
 
-    await expect(loadManagedAgenticToolSdk<{ marker: string }>('claude-code')).resolves.toEqual({
+    await expect(loadManagedAgenticToolSdk<{ marker: string }>('codex')).resolves.toEqual({
       marker: 'managed',
     });
   });
@@ -95,9 +95,7 @@ describe('managed agentic tool loading', () => {
       "export const DISCO_INTEGRATION_VERSION = '1.2.3'; export const sdk = {};"
     );
 
-    await expect(loadManagedAgenticToolSdk('claude-code')).rejects.toThrow(
-      'does not match Disco 1.2.4'
-    );
+    await expect(loadManagedAgenticToolSdk('codex')).rejects.toThrow('does not match Disco 1.2.4');
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -108,13 +106,7 @@ describe('managed agentic tool loading', () => {
         join(packageDirectory, 'index.js'),
         "export const DISCO_INTEGRATION_VERSION = '1.2.6'; export const sdk = {};"
       );
-      const vendorDirectory = join(
-        packageDirectory,
-        '..',
-        '..',
-        '@anthropic-ai',
-        'claude-agent-sdk'
-      );
+      const vendorDirectory = join(packageDirectory, '..', '..', '@openai', 'codex-sdk');
       const outside = await mkdtemp(join(tmpdir(), 'disco-agentic-vendor-'));
       temporaryDirectories.push(outside);
       await writeFile(
@@ -125,9 +117,7 @@ describe('managed agentic tool loading', () => {
       await rm(vendorDirectory, { recursive: true });
       await symlink(outside, vendorDirectory, 'dir');
 
-      await expect(loadManagedAgenticToolSdk('claude-code')).rejects.toThrow(
-        'Run: disco install --sync'
-      );
+      await expect(loadManagedAgenticToolSdk('codex')).rejects.toThrow('Run: disco install --sync');
     }
   );
 
@@ -141,12 +131,12 @@ describe('managed agentic tool loading', () => {
       );
       const outside = await mkdtemp(join(tmpdir(), 'disco-agentic-runtime-'));
       temporaryDirectories.push(outside);
-      const runtimeDirectory = join(packageDirectory, '..', '..', 'opencode-ai');
+      const runtimeDirectory = join(packageDirectory, '..', '..', 'untrusted-runtime');
       await symlink(outside, runtimeDirectory, 'dir');
 
       await expect(
-        resolveManagedAgenticToolPackageDirectory('claude-code', '1.2.7', 'opencode-ai')
-      ).rejects.toThrow('opencode-ai resolved outside the managed directory');
+        resolveManagedAgenticToolPackageDirectory('codex', '1.2.7', 'untrusted-runtime')
+      ).rejects.toThrow('untrusted-runtime resolved outside the managed directory');
     }
   );
 
@@ -157,9 +147,7 @@ describe('managed agentic tool loading', () => {
     process.env.DISCO_MANAGED_AGENTIC_TOOLS = '1';
     process.env.DISCO_VERSION = '1.2.5';
 
-    await expect(loadManagedAgenticToolSdk('claude-code')).rejects.toThrow(
-      'Run: disco install --sync'
-    );
+    await expect(loadManagedAgenticToolSdk('codex')).rejects.toThrow('Run: disco install --sync');
   });
 });
 
@@ -254,9 +242,9 @@ describe('configured agentic tool startup readiness', () => {
 
     await expect(
       assertConfiguredAgenticToolsReady(
-        { agentic_tools: { installed: ['claude-code'] } },
+        { agentic_tools: { installed: ['codex'] } },
         { DISCO_MANAGED_AGENTIC_TOOLS: '1', DISCO_VERSION: '1.2.3' }
       )
-    ).resolves.toEqual(['claude-code']);
+    ).resolves.toEqual(['codex']);
   });
 });

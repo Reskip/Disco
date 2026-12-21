@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import { DISCO_MCP_METHOD_NAMES } from '@disco/core';
+import { parsedOutputValues } from './tool-output.js';
 
 export interface ArtifactPublicationToolUse {
   id: string;
@@ -24,29 +25,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
-}
-
-function parsedOutputValues(output: ArtifactPublicationToolUse['output']): unknown[] {
-  if (typeof output === 'string') {
-    try {
-      return [JSON.parse(output) as unknown];
-    } catch {
-      return [];
-    }
-  }
-  if (!Array.isArray(output)) return [];
-  const values: unknown[] = [];
-  for (const block of output) {
-    if (!block || typeof block !== 'object') continue;
-    const text = (block as Record<string, unknown>).text;
-    if (typeof text !== 'string') continue;
-    try {
-      values.push(JSON.parse(text) as unknown);
-    } catch {
-      // Dynamic-tool text is not an artifact declaration unless it is JSON.
-    }
-  }
-  return values;
 }
 
 function generatedPathsFromValue(value: unknown): string[] {

@@ -31,10 +31,5 @@
     "noUncheckedSideEffectImports": true
   },
   "include": ["src"],
-  "exclude": [
-    "src/**/*.test.tsx",
-    "src/**/*.test.ts",
-    "src/components/SettingsModal/ContextTable.tsx",
-    "src/components/BranchModal/tabs/ConceptsTab.tsx"
-  ]
+  "exclude": ["src/**/*.test.tsx", "src/**/*.test.ts"]
 }

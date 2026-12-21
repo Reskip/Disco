@@ -39,7 +39,7 @@ vi.mock('../AutocompleteTextarea', () => ({
 const mockSession: Partial<Session> = {
   session_id: 'session-parent',
   title: 'Parent Session',
-  agentic_tool: 'claude-code',
+  agentic_tool: 'codex',
 };
 
 // 10s timeout per test: these exercise full Antd Modal mount + async

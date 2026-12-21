@@ -50,7 +50,7 @@ async function buildDaemon(policy: MCPMemberPolicy, role: UserRole = 'member') {
   await setMcpMemberPolicy(db, policy, undefined, null);
 
   const user = (await new UsersRepository(rawDb).create({
-    email: 'bob@disco.live',
+    username: 'bob',
     name: 'Bob',
     role,
   })) as User;
@@ -236,7 +236,7 @@ describe('member policy, as it lands in mcp_servers', () => {
  * member would make that answer unreachable by the only people it says no to.
  */
 describe('the MCP member policy endpoint, as it is registered', () => {
-  const source = readFileSync(join(__dirname, '..', 'register-routes.ts'), 'utf8');
+  const source = readFileSync(join(__dirname, '..', 'register-session-settings.ts'), 'utf8');
   const registration = source.slice(
     source.indexOf("'/mcp-member-policy'"),
     source.indexOf('MCP marketplace connect')

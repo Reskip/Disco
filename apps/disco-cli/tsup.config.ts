@@ -1,15 +1,14 @@
 import { glob } from 'glob';
 import { defineConfig } from 'tsup';
 
-// Find all command files
-const commandFiles = glob.sync('src/commands/**/*.ts');
-const libFiles = glob.sync('src/lib/**/*.ts');
-const hookFiles = glob.sync('src/hooks/**/*.ts');
-const baseCommandFile = ['src/base-command.ts'];
+// Oclif discovers commands by path. Test modules must never be command entries.
+const files = glob.sync(['src/{commands,lib,hooks}/**/*.ts', 'src/base-command.ts'], {
+  ignore: ['**/*.test.ts', '**/*.spec.ts', '**/*.d.ts', '**/__tests__/**'],
+});
 
 // Create entry points
 const entries = Object.fromEntries(
-  [...commandFiles, ...libFiles, ...hookFiles, ...baseCommandFile].map((file) => {
+  files.map((file) => {
     const portablePath = file.replaceAll('\\', '/');
     return [portablePath.replace(/^src\//, '').replace(/\.ts$/, ''), file];
   })

@@ -5,32 +5,18 @@
  */
 
 import { theme } from 'antd';
-import ccLogo from '../../assets/tools/cc.png';
 import codexLogo from '../../assets/tools/codex.png';
-import copilotLogo from '../../assets/tools/copilot.png';
-import cursorLogo from '../../assets/tools/cursor.png';
-import geminiLogo from '../../assets/tools/gemini.png';
-import opencodeLogo from '../../assets/tools/opencode.png';
 
 const { useToken } = theme;
 
 export interface ToolIconProps {
-  /** Tool/agent name (e.g., "claude-code", "codex", "gemini") */
+  /** Runtime or historical tool identifier. */
   tool: string;
   /** Size in pixels (default: 32) */
   size?: number;
   /** Additional CSS class */
   className?: string;
 }
-
-const toolLogos: Record<string, string> = {
-  'claude-code': ccLogo,
-  codex: codexLogo,
-  gemini: geminiLogo,
-  opencode: opencodeLogo,
-  copilot: copilotLogo,
-  cursor: cursorLogo,
-};
 
 // This is an image plate, not a UI surface: the transparent logo artwork was
 // authored against exact black and must not invert with the app theme. The
@@ -39,18 +25,8 @@ const DARK_LOGO_PLATE = '#000000';
 
 export const ToolIcon: React.FC<ToolIconProps> = ({ tool, size = 32, className = '' }) => {
   const { token } = useToken();
-  const logoSrc = toolLogos[tool];
+  const logoSrc = tool === 'codex' ? codexLogo : undefined;
   const bg = DARK_LOGO_PLATE;
-
-  // Fallback to emoji if no logo available
-  const fallbackEmoji: Record<string, string> = {
-    'claude-code': '🤖',
-    codex: '💻',
-    gemini: '💎',
-    opencode: '🌐',
-    copilot: '✈️',
-    cursor: '⌘',
-  };
 
   if (!logoSrc) {
     // Render emoji fallback
@@ -71,7 +47,7 @@ export const ToolIcon: React.FC<ToolIconProps> = ({ tool, size = 32, className =
           flexShrink: 0,
         }}
       >
-        {fallbackEmoji[tool] || '🤖'}
+        🤖
       </div>
     );
   }

@@ -6,6 +6,7 @@ import type {
   KnowledgeOrganization,
   KnowledgeProcessingFilter,
 } from '@disco/core/types';
+import { due } from './conversation-delta.js';
 
 /** Format classification is independent of extraction/index success. */
 export function materialType(entry: KnowledgeEntry): KnowledgeMaterialType {
@@ -59,10 +60,29 @@ export function organization(entry: KnowledgeEntry): KnowledgeOrganization {
 export function canSummarize(entry: KnowledgeEntry): boolean {
   return (
     !entry.historical &&
+    !isInternalThread(entry) &&
     entry.sourceVersion?.visibleMessages !== 0 &&
+    !entry.emptyConversation &&
     entry.kind !== 'note' &&
     !entry.sourceId.includes(':variant:') &&
     (entry.kind === 'conversation' || entry.parseStatus === 'parsed')
+  );
+}
+
+export function readyForSummary(entry: KnowledgeEntry, now: number) {
+  return (
+    canSummarize(entry) &&
+    (entry.kind !== 'conversation' || due(entry, now)) &&
+    entry.indexStatus === 'indexed' &&
+    (!entry.summaryRetryAt || Date.parse(entry.summaryRetryAt) <= now)
+  );
+}
+
+export function isInternalThread(entry: KnowledgeEntry): boolean {
+  return (
+    entry.source === 'codex' &&
+    entry.kind === 'conversation' &&
+    entry.sourceVersion?.subagent === true
   );
 }
 
@@ -88,5 +108,5 @@ export function hasProcessingIssue(
     return entry.kind !== 'note' && entry.parseStatus === 'unsupported';
   return entry.kind === 'note'
     ? entry.generation?.state === 'failed'
-    : !entry.summaryDisposition && Boolean(entry.summaryMessage);
+    : !isInternalThread(entry) && !entry.summaryDisposition && Boolean(entry.summaryMessage);
 }

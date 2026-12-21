@@ -2,11 +2,14 @@ import { pipeline } from 'node:stream/promises';
 import sharp from 'sharp';
 
 /** Rasterize the first frame only and strip metadata. The original is never modified. */
-export async function createUploadThumbnail(source: NodeJS.ReadableStream): Promise<Buffer> {
+export async function createUploadThumbnail(
+  source: NodeJS.ReadableStream,
+  size: 640 | 1440 | 2800 = 640
+): Promise<Buffer> {
   const transform = sharp({ animated: false })
     .rotate()
-    .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })
-    .webp({ quality: 72 });
+    .resize({ width: size, height: size, fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: size === 640 ? 72 : 86 });
   try {
     const result = transform.toBuffer();
     const [, buffer] = await Promise.all([pipeline(source, transform), result]);

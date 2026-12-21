@@ -29,6 +29,7 @@ import {
   theme,
 } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { EditionReader } from './KnowledgeEdition';
 import { KnowledgeNoteContent } from './KnowledgeNoteContent';
 import { knowledgeApi } from './knowledgeApi';
 import {
@@ -64,6 +65,7 @@ export function KnowledgeEntryDrawer({
   previousPageOffset,
   readingNotice,
   searchLocated,
+  readingMatch,
   readFromStart,
   setTitle,
   setMarkdown,
@@ -93,13 +95,14 @@ export function KnowledgeEntryDrawer({
   previousPageOffset: number;
   readingNotice: string | null;
   searchLocated: boolean;
+  readingMatch?: KnowledgeEntry['searchMatch'];
   readFromStart: () => void;
   setTitle: (value: string) => void;
   setMarkdown: (value: string) => void;
   setOrganization: (value: KnowledgeOrganization) => void;
   save: () => Promise<void>;
   confirmReviewed: () => Promise<void>;
-  openEntry: (id: string) => void;
+  openEntry: (id: string, match?: KnowledgeEntry['searchMatch']) => void;
   previousEntryTitle?: string;
   returnToPreviousEntry: () => void;
   removeEntry: (entry: KnowledgeEntry) => void;
@@ -121,13 +124,17 @@ export function KnowledgeEntryDrawer({
       return;
     }
     if (!readingEntryId) return;
+    if (searchLocated && detail?.entry.edition?.paragraphs.length && !paged) {
+      previousReadingRef.current = { id: readingEntryId, offset: readingOffset };
+      return;
+    }
     if (previousReadingRef.current?.id !== readingEntryId) {
       (readingOffset > 0 ? readingRef : detailTopRef).current?.scrollIntoView?.({ block: 'start' });
     } else if (previousReadingRef.current.offset !== readingOffset) {
       readingRef.current?.scrollIntoView?.({ block: 'start' });
     }
     previousReadingRef.current = { id: readingEntryId, offset: readingOffset };
-  }, [open, readingEntryId, readingOffset]);
+  }, [open, readingEntryId, readingOffset, searchLocated, detail?.entry.edition, paged]);
   const metadata = entryOrganization(detail?.entry);
   const generation = detail?.entry.generation;
   const sources = detail?.sources;
@@ -231,7 +238,15 @@ export function KnowledgeEntryDrawer({
             overflowWrap: 'anywhere',
           }}
         >
-          {editing ? (!detail ? '新建笔记' : '编辑资料') : detail?.entry.title || '资料详情'}
+          {editing
+            ? !detail
+              ? '新建笔记'
+              : '编辑资料'
+            : detail?.entry.edition?.kind === 'article'
+              ? '知识百科'
+              : detail?.entry.edition?.kind === 'case'
+                ? '相关案例'
+                : detail?.entry.title || '资料详情'}
         </span>
       }
       open={open}
@@ -396,43 +411,49 @@ export function KnowledgeEntryDrawer({
       ) : (
         detail && (
           <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-            <Card size="small">
-              <Space orientation="vertical" size="small" style={{ width: '100%' }}>
-                <Space wrap>
-                  <Tag>{metadata.topic}</Tag>
-                  <Tag>
-                    {metadata.level !== 'knowledge' &&
-                    detail.entry.summaryMode === 'structured_overview'
-                      ? '资料概览'
-                      : LEVEL_LABELS[metadata.level]}
-                  </Tag>
-                  {detail.entry.kind === 'note' && (
-                    <Tag>{metadata.state === 'reviewed' ? '已确认' : '待审阅'}</Tag>
+            {detail.entry.needsReview && (
+              <Alert type="warning" title="来源已变动。已保留人工内容，核对前暂停自动引用。" />
+            )}
+            {!detail.entry.edition && (
+              <Card size="small">
+                <Space orientation="vertical" size="small" style={{ width: '100%' }}>
+                  <Space wrap>
+                    <Tag>{metadata.topic}</Tag>
+                    <Tag>
+                      {metadata.level !== 'knowledge' &&
+                      detail.entry.summaryMode === 'structured_overview'
+                        ? '资料概览'
+                        : LEVEL_LABELS[metadata.level]}
+                    </Tag>
+                    {detail.entry.kind === 'note' && (
+                      <Tag>{metadata.state === 'reviewed' ? '已确认' : '待审阅'}</Tag>
+                    )}
+                  </Space>
+                  <Typography.Text type="secondary">
+                    来源：{SOURCE_LABELS[detail.entry.source]} ·{' '}
+                    {formatDate(detail.entry.createdAt)}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" copyable style={{ overflowWrap: 'anywhere' }}>
+                    {detail.entry.relativePath}
+                  </Typography.Text>
+                  {detail.entry.humanEdited && (
+                    <Typography.Text>已由人工编辑，自动总结不会覆盖。</Typography.Text>
+                  )}
+                  {safeSourceUrl(detail.entry.sourceUrl) && (
+                    <Button
+                      type="link"
+                      icon={<LinkOutlined />}
+                      href={safeSourceUrl(detail.entry.sourceUrl)}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ paddingInline: 0 }}
+                    >
+                      查看原始出处
+                    </Button>
                   )}
                 </Space>
-                <Typography.Text type="secondary">
-                  来源：{SOURCE_LABELS[detail.entry.source]} · {formatDate(detail.entry.createdAt)}
-                </Typography.Text>
-                <Typography.Text type="secondary" copyable style={{ overflowWrap: 'anywhere' }}>
-                  {detail.entry.relativePath}
-                </Typography.Text>
-                {detail.entry.humanEdited && (
-                  <Typography.Text>已由人工编辑，自动总结不会覆盖。</Typography.Text>
-                )}
-                {safeSourceUrl(detail.entry.sourceUrl) && (
-                  <Button
-                    type="link"
-                    icon={<LinkOutlined />}
-                    href={safeSourceUrl(detail.entry.sourceUrl)}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ paddingInline: 0 }}
-                  >
-                    查看原始出处
-                  </Button>
-                )}
-              </Space>
-            </Card>
+              </Card>
+            )}
             {generation && generation.state !== 'complete' && (
               <Alert
                 type={generation.state === 'failed' ? 'warning' : 'info'}
@@ -467,7 +488,9 @@ export function KnowledgeEntryDrawer({
                     <Typography.Text>{detail.entry.summaryMessage}</Typography.Text>
                     {detail.entry.summaryRetryAt && (
                       <Typography.Text>
-                        下次重试 {formatDate(detail.entry.summaryRetryAt)}
+                        {Date.parse(detail.entry.summaryRetryAt) <= Date.now()
+                          ? '已进入重试队列'
+                          : `${formatDate(detail.entry.summaryRetryAt)} 后自动重试`}
                       </Typography.Text>
                     )}
                   </Space>
@@ -493,7 +516,8 @@ export function KnowledgeEntryDrawer({
                 }
               />
             )}
-            {detail.entry.kind === 'note' &&
+            {!detail.entry.edition &&
+              detail.entry.kind === 'note' &&
               metadata.state === 'draft' &&
               (!generation || generation.state === 'complete') && (
                 <Button
@@ -505,7 +529,7 @@ export function KnowledgeEntryDrawer({
                   确认并人工维护
                 </Button>
               )}
-            {sourcesCard}
+            {!detail.entry.edition && sourcesCard}
             {detail.entry.summaryDisposition === 'archive_only' && (
               <Typography.Text type="secondary">
                 仅保留原始归档：
@@ -520,18 +544,22 @@ export function KnowledgeEntryDrawer({
                 description={detail.entry.parseMessage}
               />
             )}
-            <Flex align="center" gap={token.marginSM} wrap>
-              <Button
-                icon={<DownloadOutlined />}
-                loading={downloadingMarkdown}
-                onClick={() => void downloadMarkdown()}
-              >
-                下载 Markdown 归档
-              </Button>
-              {paged && (
-                <Typography.Text type="secondary">长文按段阅读，完整归档不受影响。</Typography.Text>
-              )}
-            </Flex>
+            {(!detail.entry.edition || paged) && (
+              <Flex align="center" gap={token.marginSM} wrap>
+                <Button
+                  icon={<DownloadOutlined />}
+                  loading={downloadingMarkdown}
+                  onClick={() => void downloadMarkdown()}
+                >
+                  下载 Markdown 归档
+                </Button>
+                {paged && (
+                  <Typography.Text type="secondary">
+                    长文按段阅读，完整归档不受影响。
+                  </Typography.Text>
+                )}
+              </Flex>
+            )}
             {!!detail.entry.attachments?.length && (
               <Card size="small" title="关联附件">
                 <List
@@ -610,7 +638,16 @@ export function KnowledgeEntryDrawer({
                 </Flex>
               )}
               {detail.entry.kind === 'note' && !paged ? (
-                <KnowledgeNoteContent markdown={detail.markdown} />
+                detail.entry.edition ? (
+                  <EditionReader
+                    key={detail.entry.id + detail.contentHash}
+                    detail={detail}
+                    open={openEntry}
+                    match={readingMatch}
+                  />
+                ) : (
+                  <KnowledgeNoteContent markdown={detail.markdown} />
+                )
               ) : (
                 <Typography.Paragraph
                   style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 }}
@@ -619,6 +656,26 @@ export function KnowledgeEntryDrawer({
                 </Typography.Paragraph>
               )}
             </div>
+            {detail.entry.edition && metadata.state === 'draft' && (
+              <Button
+                icon={<CheckOutlined />}
+                onClick={() => void confirmReviewed()}
+                loading={saving}
+                disabled={detailLoading || fullLoading}
+              >
+                确认并人工维护
+              </Button>
+            )}
+            {detail.entry.edition && sourcesCard}
+            {detail.entry.edition && !paged && (
+              <Button
+                icon={<DownloadOutlined />}
+                loading={downloadingMarkdown}
+                onClick={() => void downloadMarkdown()}
+              >
+                下载 Markdown 归档
+              </Button>
+            )}
             <Button danger icon={<DeleteOutlined />} onClick={() => removeEntry(detail.entry)}>
               删除知识库记录
             </Button>

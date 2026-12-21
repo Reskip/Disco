@@ -3,18 +3,24 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os, { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { resolveDiscoUserWorkspaceDirectory } from '@disco/core';
-import { getConfigPath, getWorktreesRoot } from '@disco/core/config';
+import { getConfigPath, getUserWorkspacesRoot } from '@disco/core/config';
 import {
   createDatabaseAsync,
+  deleteFrom,
   insert,
+  eq,
+  update,
+  sessions,
   messages,
   runMigrations,
   SessionRepository,
   type TenantScopeAwareDatabase,
+  UploadRepository,
   UsersRepository,
 } from '@disco/core/db';
 import {
   type KnowledgeOwner,
+  type KnowledgeSummaryProgress,
   type MessageID,
   MessageRole,
   type Session,
@@ -23,8 +29,9 @@ import {
 } from '@disco/core/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as documents from './documents';
+import { extractCases } from './editorial';
 import { OpenVikingError } from './openviking';
-import { approvedTranscriptCwd, KnowledgeRuntime } from './runtime';
+import { approvedTranscriptCwd, knowledgePaths, KnowledgeRuntime } from './runtime';
 
 // SQLite has no write gate. Preserve the real repositories and emulate only
 // PostgreSQL's active tenant gate at its existing enforcement seam.
@@ -84,7 +91,7 @@ describe('knowledge background synchronization', () => {
     const actual = resolve(root);
     if (!actual.startsWith(`${resolve(tmpdir())}${sep}`) || !actual.includes('disco-kb-runtime-'))
       throw new Error('Unsafe cleanup target');
-    await rm(actual, { recursive: true, force: true });
+    await rm(actual, { recursive: true, force: true, maxRetries: 5 });
   });
 
   const createSession = (user: User, title: string) =>
@@ -202,9 +209,7 @@ describe('knowledge background synchronization', () => {
     await runtime.stop();
     expect(probe).toHaveBeenCalledTimes(1);
   });
-  // Seed canonical rows directly. This seam tests the worker's reads, not the
-  // message writer; libSQL's separate transactional connections do not share
-  // :memory: state and otherwise retain Windows file handles until GC.
+  // Seed canonical rows directly to isolate the worker's reads.
   const append = (session: Session, index: number, content: string) =>
     insert(db, messages)
       .values({
@@ -214,11 +219,270 @@ describe('knowledge background synchronization', () => {
         type: 'user',
         role: MessageRole.USER,
         index,
-        timestamp: new Date(),
+        timestamp: new Date(Date.now() - 96 * 3600_000 + index * 1000),
         content_preview: content,
         data: { content },
       })
       .run();
+
+  it('only schedules inactive, explicitly archived or manually requested conversations and points to the correct message', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    runtime.settings.conversationsOnly = true;
+    const now = Date.now();
+    const live = await createSession(primary, '正在沟通');
+    const archived = await createSession(primary, '主动归档');
+    const indirect = await createSession(primary, '跟随上级归档');
+    const idle = await createSession(primary, '近期对话');
+    const seed = async (session: Session, index = 0) => {
+      const body = '😀 证据 ' + index;
+      await insert(db, messages)
+        .values({
+          message_id: randomUUID() as MessageID,
+          session_id: session.session_id,
+          created_at: new Date(now),
+          timestamp: new Date(now - 12000 + index),
+          role: MessageRole.USER,
+          type: 'user',
+          index,
+          content_preview: body,
+          data: { content: body },
+        })
+        .run();
+    };
+    for (const s of [archived, indirect, idle, live]) await seed(s);
+    for (let i = 1; i < 10; i++) await seed(live, i);
+    const repository = new SessionRepository(db);
+    const archive = (s: Session, reason: 'manual' | 'parent_archived') =>
+      update(db, sessions)
+        .set({ archived: true, archived_reason: reason })
+        .where(eq(sessions.session_id, s.session_id))
+        .run();
+    await archive(archived, 'manual');
+    await archive(indirect, 'parent_archived');
+    await runtime.runOnce(false);
+    const { evaluateBatch } = await import('./hourly-batch.js');
+    const snap = () => runtime.library.summarySnapshot(owner);
+    const idOf = (s: Session) => runtime.library.entryId(owner, 'disco', s.session_id);
+    expect(evaluateBatch(await snap(), undefined, now).waiting.map((e) => e.id)).toEqual([
+      idOf(archived),
+    ]);
+    expect(evaluateBatch(await snap(), undefined, now + 72 * 3600000 - 12001).waiting).toHaveLength(
+      1
+    );
+    expect(evaluateBatch(await snap(), undefined, now + 72 * 3600000).waiting).toHaveLength(4);
+    expect(await runtime.requestConversation(otherOwner, live.session_id)).toBe('unavailable');
+    expect(await runtime.requestConversation(owner, live.session_id)).toBe('queued');
+    expect(await runtime.requestConversation(owner, live.session_id)).toBe('queued');
+    expect(evaluateBatch(await snap(), undefined, now).waiting.map((e) => e.id)).toEqual([
+      idOf(live),
+      idOf(archived),
+    ]);
+    const original = (await runtime.library.get(owner, idOf(live)))!;
+    const start = original.markdown.indexOf('证据 4');
+    const ctx = await runtime.passage(
+      owner,
+      original.entry.id,
+      original.contentHash,
+      start,
+      start + 4
+    );
+    expect(ctx?.mode).toBe('session');
+    expect(ctx?.messages).toHaveLength(7);
+    expect(ctx?.messages[3]).toMatchObject({ text: '😀 证据 4', highlight: [3, 7] });
+    expect(ctx?.messageId).toBeTruthy();
+    expect(ctx?.earlier).toBe(0);
+    expect(ctx?.later).toBe(8);
+    const earlier = await runtime.passage(
+      owner,
+      original.entry.id,
+      original.contentHash,
+      start,
+      start + 4,
+      ctx?.earlier
+    );
+    expect(earlier?.messages).toHaveLength(1);
+    expect(earlier?.later).toBe(1);
+    const back = await runtime.passage(
+      owner,
+      original.entry.id,
+      original.contentHash,
+      start,
+      start + 4,
+      earlier?.later
+    );
+    expect(back?.messages).toEqual(ctx?.messages);
+    expect(
+      await runtime.passage(otherOwner, original.entry.id, original.contentHash, start, start + 4)
+    ).toBeUndefined();
+    expect(
+      await runtime.passage(owner, original.entry.id, '0'.repeat(64), start, start + 4)
+    ).toBeUndefined();
+    await archive(live, 'manual');
+    expect(
+      (await runtime.passage(owner, original.entry.id, original.contentHash, start, start + 4))
+        ?.mode
+    ).toBe('archive');
+    expect((await repository.findById(live.session_id))?.archived).toBe(true);
+    await runtime.library.markSummarized(owner, original.entry.id, original.contentHash);
+    expect(await runtime.requestConversation(owner, live.session_id)).toBe('current');
+    clock.mockRestore();
+  }, 30000);
+
+  it('records exactly one usage event per provider response, scoped to its owner and merged into the dashboard', async () => {
+    const { openVikingAccountId } = await import('./openviking.js');
+    const { drainUsage } = await import('./usage.js');
+    const { LeaderboardService } = await import('../services/leaderboard.js');
+    const { taskUsageLedger } = await import('@disco/core/db');
+    const config = join(root, 'billing.json');
+    const scope = openVikingAccountId(owner),
+      folder = join(root, 'summary-usage', scope);
+    await mkdir(folder, { recursive: true });
+    const attempt = 'b'.repeat(64),
+      at = new Date();
+    const row = {
+      scope,
+      attempt,
+      completedAt: at.toISOString(),
+      model: 'gpt-6.1-sol',
+      inputTokens: 200,
+      outputTokens: 50,
+      cachedInputTokens: 100,
+    };
+    const store = () => writeFile(join(folder, attempt + '.json'), JSON.stringify(row));
+    await store();
+    await writeFile(join(folder, 'a'.repeat(64) + '.json'), '{');
+    await writeFile(
+      join(folder, 'c'.repeat(64) + '.json'),
+      JSON.stringify({ ...row, attempt: 'c'.repeat(64), scope: openVikingAccountId(otherOwner) })
+    );
+    const run = (o: KnowledgeOwner) =>
+      drainUsage(db as unknown as TenantScopeAwareDatabase, o, config);
+    await run(otherOwner);
+    await run(owner);
+    await store();
+    await run(owner);
+    const service = new LeaderboardService(db);
+    const totals = (id: string) => service.find({ query: { groupBy: 'user,model', userId: id } });
+    expect((await totals(otherOwner.userId)).data).toHaveLength(0);
+    expect((await totals(owner.userId)).data[0].totalCost).toBeCloseTo(0.00071, 8);
+    expect((await totals(owner.userId)).data[0]).toMatchObject({
+      userId: owner.userId,
+      taskCount: 0,
+      sessionCount: 0,
+      totalTokens: 250,
+      totalCacheReadTokens: 100,
+    });
+    await insert(db, taskUsageLedger)
+      .values({
+        task_id: 'direct',
+        session_id: 'direct',
+        user_id: owner.userId,
+        agentic_tool: 'codex',
+        model: row.model,
+        input_tokens: 25,
+        output_tokens: 5,
+        total_tokens: 30,
+        task_created_at: at,
+        task_completed_at: at,
+        recorded_at: at,
+        updated_at: at,
+      })
+      .run();
+    const merged = await totals(owner.userId);
+    expect(merged.data[0]).toMatchObject({
+      taskCount: 1,
+      sessionCount: 1,
+      totalTokens: 280,
+      totalCacheReadTokens: 100,
+    });
+    const activity = await service.find({
+      query: {
+        groupBy: '',
+        timeSource: 'samples',
+        sortBy: 'tokens',
+        userId: owner.userId,
+        bucket: '30s',
+      },
+    });
+    expect(activity.data).toHaveLength(1);
+    expect(activity.data[0]).toMatchObject({
+      totalTokens: 280,
+      knowledgeTokens: 250,
+      taskCount: 1,
+      sessionCount: 1,
+    });
+  });
+
+  it('uses only changes since the last successful version and preserves receipts on metadata edits', async () => {
+    const old =
+      '## user · 2026-10-02T00:00:00Z\n\n📖 第一段\n\n## assistant · 2026-10-02T00:00:01Z\n\n原文答复';
+    const extra = '## user · 2026-12-17T00:01:00Z\n\n本次补充';
+    const store = async (title: string, body: string) =>
+      (await runtime.library.upsertSource(owner, {
+        source: 'disco',
+        kind: 'conversation',
+        sourceId: 'version',
+        title,
+        markdown: '# ' + title + '\n\n' + body,
+      }))!;
+    const initial = await store('会话', old);
+    await runtime.library.markSummarized(owner, initial.entry.id, initial.contentHash);
+    const renamed = await store('会话改名', old);
+    expect(renamed.entry.summaryContentHash).toBe(renamed.contentHash);
+    expect(renamed.entry.conversation?.lastInteractionAt).toBe(
+      initial.entry.conversation?.lastInteractionAt
+    );
+    expect(await runtime.library.requestConversation(owner, initial.entry.id)).toBe('current');
+    const append = await store('又改名', old + '\n\n' + extra);
+    expect(append.entry.summaryDisposition).toBeUndefined();
+    const diff = await runtime.library.summaryDelta(owner, append);
+    expect(append.markdown.slice(diff!.start, diff!.end)).toBe(extra);
+    expect(diff!.before).toContain('原文答复');
+    await runtime.library.markSummarized(owner, append.entry.id, append.contentHash);
+    const deletion = await store('又改名', old);
+    expect(await runtime.library.summaryDelta(owner, deletion)).toBeUndefined();
+  });
+
+  it('can rebuild just conversations without reimporting Disco uploads or Codex files', async () => {
+    runtime.settings.conversationsOnly = true;
+    const listUploads = vi.spyOn(UploadRepository.prototype, 'listByUploader');
+    const session = await createSession(primary, '独立会话');
+    await append(session, 0, '仅保留此会话的正文');
+    const host = join(root, 'history');
+    const sessionsDir = join(host, 'sessions');
+    await mkdir(sessionsDir, { recursive: true });
+    const attachment = join(host, 'attachment.txt');
+    await writeFile(attachment, 'irrelevant document');
+    const id = randomUUID();
+    const raw =
+      [
+        { type: 'session_meta', payload: { id, cwd: host } },
+        {
+          type: 'response_item',
+          payload: {
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_text', text: '阅读材料 ' + attachment }],
+          },
+        },
+      ]
+        .map((v) => JSON.stringify(v))
+        .join('\n') + '\n';
+    await writeFile(join(sessionsDir, 'rollout-2026-01-01T00-00-00-' + id + '.jsonl'), raw);
+    runtime.settings.host = {
+      ...owner,
+      codexHome: host,
+      attachmentRoots: [host],
+      token: 'example',
+    };
+    await runtime.runOnce(false);
+    await runtime.runOnce(false);
+    expect(listUploads).not.toHaveBeenCalled();
+    const entries = await runtime.library.snapshot(owner);
+    expect(entries.map((e) => e.source).sort()).toEqual(['codex', 'disco']);
+    expect(entries.every((e) => e.kind === 'conversation' && !e.attachments?.length)).toBe(true);
+    expect(await runtime.library.snapshot(otherOwner)).toEqual([]);
+  });
 
   it('imports each user’s complete conversation into their own portable library', async () => {
     const first = await createSession(primary, '甲的会话');
@@ -280,15 +544,36 @@ describe('knowledge background synchronization', () => {
     expect((await runtime.library.list(owner)).total).toBe(1);
   });
 
+  it('refreshes an edited earlier message while the last message and count are unchanged', async () => {
+    const session = await createSession(primary, '更正历史消息');
+    await append(session, 0, '早先的发言');
+    await append(session, 1, '最后的发言');
+    await runtime.runOnce();
+    const entry = (await runtime.library.list(owner)).entries[0];
+    await update(db, messages)
+      .set({ data: { content: '纠正后的发言' } })
+      .where(eq(messages.index, 0))
+      .run();
+    await runtime.runOnce();
+    const text = (await runtime.library.get(owner, entry.id))?.markdown;
+    expect(text).toContain('纠正后的发言');
+    expect(text).toContain('最后的发言');
+    expect(text).not.toContain('早先的发言');
+  });
+
   it('retains the independent archive after the source session is deleted', async () => {
     const session = await createSession(primary, '删除前的会话');
     await append(session, 0, '独立保留资料');
     await runtime.runOnce();
     const entry = (await runtime.library.list(owner)).entries[0];
-    await new SessionRepository(db).delete(session.session_id);
+    // Mirror append(): exercise the worker against a genuinely removed row.
+    // Repository deletion runs in its own connection (covered by sessions.test.ts)
+    // which cannot share this connection's in-memory SQLite database.
+    await deleteFrom(db, sessions).where(eq(sessions.session_id, session.session_id)).run();
     expect(await new SessionRepository(db).findById(session.session_id)).toBeNull();
     await runtime.runOnce();
     expect((await runtime.library.get(owner, entry.id))?.markdown).toContain('独立保留资料');
+    expect((await runtime.library.get(owner, entry.id))?.entry.sourceUrl).toBeUndefined();
   });
 
   it('does not perform archive or index writes while the authenticated tenant is write-gated', async () => {
@@ -355,7 +640,7 @@ describe('knowledge background synchronization', () => {
       expect(providerDocuments.has(record.entry.id)).toBe(false);
       expect(engine.delete).toHaveBeenCalledTimes(2);
       expect(await runtime.library.get(owner, record.entry.id)).toBeNull();
-      expect(await runtime.library.listDeletedIds(owner)).toContain(record.entry.id);
+      expect((await runtime.library.inventory(owner)).deleted).toContain(record.entry.id);
       await runtime.runOnce();
       expect(engine.index).toHaveBeenCalledTimes(1);
       expect(providerDocuments.has(record.entry.id)).toBe(false);
@@ -394,6 +679,539 @@ describe('knowledge background synchronization', () => {
       release();
       await indexing;
     }
+  });
+
+  it('updates index readiness and settles local receipts while another owner uses the model', async () => {
+    runtime.settings.conversationsOnly = true;
+    runtime.settings.openviking = {
+      baseUrl: 'http://localhost.invalid',
+      identities: [],
+      summary: { pythonExecutable: 'unused', scriptPath: 'unused', configPath: 'unused' },
+    };
+    await append(await createSession(primary, '私有的长任务'), 0, '私有的内容');
+    const summarizeContent = vi.fn(async () => {
+      for (let n = 0; n < 6; n++) {
+        await runtime.library.upsertSource(otherOwner, {
+          source: 'codex',
+          sourceId: 'receipt-' + n,
+          kind: 'conversation',
+          title: '独立回执 ' + n,
+          titleProjectionVersion: 1,
+          markdown: '# 校对\n\n## assistant · 2025-12-17T09:00:00Z\n\n校对完成。' + n,
+        });
+      }
+      const summary = async () => (await runtime.status(otherOwner)).processing?.summary;
+      clock.mockReturnValue(Date.now() + 3_601_000);
+      await runtime.runOnce(false);
+      expect(await summary()).toMatchObject({ state: 'indexing', batch: { total: 6 } });
+      await runtime.runIndexOnce();
+      const ready = await summary();
+      expect(ready).toMatchObject({ state: 'queued', queueReason: 'busy', batch: { pending: 6 } });
+      expect(JSON.stringify(ready)).not.toContain('私有的');
+      await runtime.runOnce(false);
+      expect((await summary())?.batch).toMatchObject({ completed: 4, pending: 2 });
+      await runtime.runOnce(false);
+      expect((await summary())?.batch).toMatchObject({
+        state: 'completed',
+        total: 6,
+        completed: 6,
+      });
+      return { archiveOnly: true };
+    });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    Object.defineProperty(runtime, 'engine', {
+      value: { summarizeContent, index: vi.fn(), delete: vi.fn() },
+    });
+    await runtime.runOnce();
+    expect(summarizeContent).toHaveBeenCalledTimes(1);
+    await expect(summarizeContent.mock.results[0].value).resolves.toEqual({ archiveOnly: true });
+  });
+
+  it('reports local article operations but exposes only queue availability to another owner', async () => {
+    await runtime.runOnce(false);
+    runtime.settings.openviking = {
+      baseUrl: 'http://localhost.invalid',
+      identities: [],
+      summary: { pythonExecutable: 'unused', scriptPath: 'unused', configPath: 'unused' },
+    };
+    const concepts = new Map([
+      [owner.userId, '计算强度'],
+      [otherOwner.userId, '色温'],
+    ]);
+    for (const person of [owner, otherOwner]) {
+      const concept = concepts.get(person.userId)!;
+      const source = (await runtime.library.upsertSource(person, {
+        source: 'disco',
+        sourceId: 'private',
+        kind: 'conversation',
+        activity: { archived: true },
+        title: concept,
+        markdown: `${concept}相关的独立证据`,
+      }))!;
+      const [evidence] = extractCases(
+        {
+          cases: [
+            {
+              domain: '研究',
+              section: '方法',
+              concept,
+              title: `${concept}示例`,
+              text: source.markdown,
+              standalone: true,
+              ranges: [[0, source.markdown.length]],
+            },
+          ],
+        },
+        source,
+        [],
+        []
+      );
+      await runtime.library.upsertSource(person, evidence);
+      await runtime.library.markSummarized(person, source.entry.id, source.contentHash, {
+        disposition: 'summarized',
+      });
+    }
+    const summarizeContent = vi.fn(
+      async (person: KnowledgeOwner, input: { onProgress(p: KnowledgeSummaryProgress): void }) => {
+        const waiting = person.userId === owner.userId ? otherOwner : owner;
+        const ownConcept = concepts.get(person.userId)!;
+        for (const operation of ['write', 'review'] as const) {
+          input.onProgress({
+            operation,
+            stage: 'reduce',
+            phase: 'waiting_model',
+            completed: 0,
+            total: 1,
+          });
+          expect((await runtime.status(person)).processing?.summary).toMatchObject({
+            state: 'running',
+            activeArticleTitle: ownConcept,
+            progress: { operation },
+          });
+          const queued = (await runtime.status(waiting)).processing?.summary;
+          expect(queued).toMatchObject({
+            state: 'queued',
+            queueReason: 'busy',
+            pendingArticles: 1,
+            pendingArticleTitle: concepts.get(waiting.userId),
+            queue: expect.arrayContaining([
+              { action: 'write', title: concepts.get(waiting.userId) },
+            ]),
+          });
+          expect(queued?.active).toBeUndefined();
+          expect(queued?.activeArticleTitle).toBeUndefined();
+          expect(queued?.progress).toBeUndefined();
+          expect(JSON.stringify(queued)).not.toContain(ownConcept);
+        }
+        return { editorial: { defer: true } };
+      }
+    );
+    Object.defineProperty(runtime, 'engine', { value: { summarizeContent } });
+    await runtime.runSummaryOnce();
+    expect(summarizeContent).toHaveBeenCalledTimes(1);
+    // The worker handles provider errors internally. Check the mock itself as well.
+    await expect(summarizeContent.mock.results[0].value).resolves.toEqual({
+      editorial: { defer: true },
+    });
+    const finished = (await runtime.status(summarizeContent.mock.calls[0][0])).processing?.summary;
+    expect(finished?.pendingArticleTitle).toBeUndefined();
+    expect(finished?.activeArticleTitle).toBeUndefined();
+    expect(finished?.progress).toBeUndefined();
+  });
+
+  it('separates subjects, groups evidence across conversations, and revokes stale results', async () => {
+    await runtime.runOnce(false);
+    const write = async (id: string, markdown: string) => {
+      const item = await runtime.library.upsertSource(owner, {
+        source: 'disco',
+        sourceId: id,
+        kind: 'conversation',
+        title: id,
+        activity: { archived: true },
+        markdown,
+      });
+      await runtime.library.markIndexed(owner, item!.entry.id);
+      return item!;
+    };
+    const a = await write('mixed', '甲向量样本  逆光取景');
+    const b = await write('related', '乙带宽样本');
+    const summarizeContent = vi.fn(async (_owner, req) => {
+      if (req.editorial.kind === 'article') {
+        expect(req.editorial.facts).toHaveLength(2);
+        expect(
+          req.editorial.facts.flatMap((v: { passages: string[] }) => v.passages).sort()
+        ).toEqual(['乙带宽样本', '甲向量样本'].sort());
+        return {
+          editorial: {
+            paragraphs: [
+              { text: '计算强度是单位数据量对应的运算量。', evidence: [1, 2] },
+              {
+                text: '向量加法的运算量小。',
+                expression: '1 / (4 * 3)',
+                unit: 'FLOP/B',
+                evidence: [1],
+              },
+            ],
+            supplements: [{ heading: '估算依据', text: '以单精度的输入为例。', evidence: [2] }],
+          },
+        };
+      }
+      const first = req.sources[0].markdown.startsWith('甲');
+      const cases = [
+        {
+          domain: '计算机科学',
+          section: '性能分析',
+          concept: '计算强度',
+          standalone: false,
+          title: first ? '向量加法' : '显存带宽',
+          text: first ? '每项要读两个数。' : '性能会受可用带宽限制。',
+          ranges: [[0, 5]],
+        },
+      ];
+      if (first)
+        cases.push({
+          domain: '摄影',
+          section: '构图',
+          concept: '逆光',
+          standalone: false,
+          title: '背光取景',
+          text: '保留剪影。',
+          ranges: [[7, 11]],
+        });
+      return { editorial: { cases } };
+    });
+    const evictIndex = vi.fn();
+    Object.defineProperty(runtime, 'engine', {
+      value: { summarizeContent, delete: vi.fn(), evictIndex },
+    });
+    const step = async () => {
+      (runtime as unknown as { lastSummaryAt: number }).lastSummaryAt = 0;
+      await runtime.runSummaryOnce();
+    };
+    await step();
+    expect((await runtime.library.catalog(owner, { edition: 'article' })).total).toBe(0);
+    await step();
+    const cases = await runtime.library.catalog(owner, { edition: 'case' });
+    expect((await runtime.status(owner)).processing?.summary.batch).toMatchObject({
+      state: 'running',
+      total: 2,
+      completed: 1,
+      pending: 1,
+      next: '计算强度',
+    });
+    expect(cases.total).toBe(3);
+    expect(cases.status.processing?.summary).toMatchObject({
+      sources: { total: 2, completed: 2 },
+      pendingArticles: 1,
+      pendingArticleTitle: '计算强度',
+    });
+    expect(cases.overview.latest?.case?.title).toBeTruthy();
+    expect(cases.overview.latest?.article).toBeUndefined();
+    await step();
+    const articles = await runtime.library.catalog(owner, {
+      edition: 'article',
+      domain: '计算机科学',
+      section: '性能分析',
+    });
+    expect((await runtime.status(owner)).processing?.summary.batch).toMatchObject({
+      state: 'completed',
+      total: 2,
+      completed: 2,
+      pending: 0,
+      added: 1,
+      updated: 0,
+    });
+    expect(articles.total).toBe(1);
+    expect(articles.status.processing?.summary).toMatchObject({
+      sources: { total: 2, completed: 2 },
+      pendingArticles: 0,
+    });
+    expect(articles.status.processing?.summary.pendingArticleTitle).toBeUndefined();
+    expect(articles.overview.latest?.article).toEqual({
+      id: articles.entries[0].id,
+      title: articles.entries[0].title,
+      updatedAt: articles.entries[0].updatedAt,
+    });
+    expect(articles.overview.latest?.case).toEqual(cases.overview.latest?.case);
+    expect((await runtime.library.catalog(otherOwner)).overview.latest).toBeUndefined();
+    expect(articles.overview.directory).toContainEqual({
+      domain: '计算机科学',
+      section: '性能分析',
+      articles: 1,
+      cases: 2,
+    });
+    const wiki = await runtime.library.catalog(owner, { edition: 'wiki', limit: 1 });
+    const links = wiki.overview.directory!.flatMap((g) => g.links ?? []);
+    expect(links).toHaveLength(wiki.total);
+    expect(links.every((l) => l.kind === 'article')).toBe(true);
+    expect(wiki.overview.latest?.case).toBeUndefined();
+    expect(wiki.overview.directory?.every((g) => g.articles > 0 && !g.cases)).toBe(true);
+    expect(wiki.entries).toHaveLength(1);
+    expect(links).toContainEqual({
+      id: articles.entries[0].id,
+      title: articles.entries[0].title,
+      kind: 'article',
+      description: expect.any(String),
+    });
+    expect(
+      (await runtime.library.catalog(otherOwner, { edition: 'wiki' })).overview.directory
+    ).toBeUndefined();
+    expect((await runtime.library.list(owner, { noteType: 'personal' })).total).toBe(0);
+    const id = articles.entries[0].id;
+    const article = await runtime.library.get(owner, id);
+    expect(article?.markdown).not.toContain('甲向量样本');
+    expect(article?.entry.edition?.paragraphs[1].calculation?.value).toBeCloseTo(1 / 12);
+    expect(article?.entry.edition?.paragraphs[0].citations).toHaveLength(2);
+    expect(article?.entry.edition?.paragraphs[2].supplement).toBe(true);
+    const hit = await runtime.library.list(owner, { edition: 'article', query: '甲向量样本' });
+    const both = await runtime.library.list(owner, { edition: 'wiki', query: '甲向量样本' });
+    expect(new Set(both.entries.map((e) => e.edition?.kind))).toEqual(new Set(['article']));
+    expect(hit.entries[0]?.searchMatch).toMatchObject({
+      citation: true,
+      offset: article!.entry.edition!.paragraphs[0].start,
+    });
+    expect(
+      (await runtime.library.list(otherOwner, { edition: 'article', query: '甲向量样本' })).total
+    ).toBe(0);
+    await step();
+    expect(summarizeContent).toHaveBeenCalledTimes(3);
+    const keep = (await runtime.library.list(owner, { edition: 'case', domain: '摄影' }))
+      .entries[0];
+    await runtime.library.edit(owner, keep.id, '人工留下的剪影说明');
+    // A new turn on the same conversation may yield nothing publishable.
+    // It must not retire valid evidence already used by the article.
+    await write('mixed', a.markdown + '\n\n## user · 2026-12-17\n\n谢谢。');
+    summarizeContent.mockResolvedValueOnce({ editorial: { cases: [] } });
+    await step();
+    expect(summarizeContent).toHaveBeenCalledTimes(3);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_601_000);
+    await step();
+    expect(summarizeContent).toHaveBeenCalledTimes(4);
+    expect((await runtime.library.get(owner, id))?.entry.edition?.caseIds).toHaveLength(2);
+    expect((await runtime.library.get(owner, a.entry.id))?.entry.summaryDisposition).toBe(
+      'summarized'
+    );
+    await runtime.library.remove(owner, a.entry.id);
+    expect(await runtime.library.get(owner, id)).toBeNull();
+    expect((await runtime.library.catalog(owner)).overview.latest?.article).toBeUndefined();
+    expect(
+      (await runtime.library.list(owner, { query: '计算强度', edition: 'article' })).total
+    ).toBe(0);
+    expect(await runtime.library.get(owner, keep.id)).toMatchObject({
+      markdown: '人工留下的剪影说明',
+      entry: { needsReview: true },
+    });
+    await (
+      runtime as unknown as { purgeDeleted: (o: KnowledgeOwner) => Promise<void> }
+    ).purgeDeleted(owner);
+    expect(evictIndex).toHaveBeenCalledWith(owner, id);
+    expect(await runtime.library.get(owner, b.entry.id)).not.toBeNull();
+  });
+
+  it('restores a frozen hourly batch; unchanged and empty conversations cost no model calls', async () => {
+    runtime.settings.conversationsOnly = true;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const next = (ms: number) => clock.mockReturnValue(Date.now() + ms);
+    const initial = await createSession(primary, '初始会话');
+    const second = await createSession(primary, '第二个会话');
+    await createSession(primary, '没有消息');
+    await append(initial, 0, '第一次的讨论');
+    await append(second, 0, '另一份讨论');
+    const seen: string[] = [];
+    const ingest = vi.fn(async (user, req) => {
+      const s = (await runtime.status(user)).processing!.summary;
+      seen.push(req.sources[0].title);
+      expect(s.batch?.processing).toBe(1);
+      const progress = s.batch!;
+      expect(progress.pending + progress.completed + 1).toBe(progress.total);
+      expect(s.batch?.current).toBe(req.sources[0].title);
+      if (seen.length === 1) {
+        expect(s.batch).toMatchObject({
+          state: 'running',
+          total: 2,
+          completed: 0,
+          pending: 1,
+          next: expect.any(String),
+        });
+        expect(s.batch?.next).not.toBe(s.batch?.current);
+        await runtime.runSummaryOnce();
+      }
+      return { archiveOnly: true };
+    });
+    const start = async () => {
+      Object.defineProperty(runtime, 'engine', {
+        value: { summarizeContent: ingest, index: vi.fn(), delete: vi.fn() },
+      });
+      runtime.settings.openviking = {
+        baseUrl: 'http://localhost.invalid',
+        identities: [],
+        summary: { pythonExecutable: 'unused', scriptPath: 'unused', configPath: 'unused' },
+      };
+      await runtime.runOnce(false);
+      for (const e of await runtime.library.snapshot(owner))
+        await runtime.library.markIndexed(owner, e.id);
+    };
+    const restart = async () => {
+      await runtime.stop();
+      runtime = new KnowledgeRuntime(
+        { conversationsOnly: true },
+        db as unknown as TenantScopeAwareDatabase,
+        {}
+      );
+      runtime.start();
+      clearTimeout((runtime as unknown as { timer: ReturnType<typeof setTimeout> }).timer);
+      await start();
+    };
+    const batch = async () => (await runtime.status(owner)).processing?.summary.batch;
+    await start();
+    expect((await runtime.status(otherOwner)).processing?.summary.batch).toMatchObject({
+      state: 'empty',
+      total: 0,
+    });
+    await runtime.runSummaryOnce();
+    await expect(ingest.mock.results[0].value).resolves.toEqual({ archiveOnly: true });
+    expect(await batch()).toMatchObject({ state: 'running', completed: 1, total: 2 });
+    const first = seen[0] === '初始会话' ? initial : second;
+    await append(first, 1, '当前批次之后的新讨论');
+    await append(await createSession(primary, '新会话'), 0, '新增的问题');
+    next(3_700_000);
+    await restart();
+    expect(await batch()).toMatchObject({ state: 'running', completed: 1, total: 2 });
+    await runtime.runSummaryOnce();
+    expect(new Set(seen)).toEqual(new Set(['初始会话', '第二个会话']));
+    const done = await batch();
+    expect(done).toMatchObject({
+      state: 'completed',
+      total: 2,
+      completed: 2,
+      processing: 0,
+      pending: 0,
+      added: 0,
+      updated: 0,
+    });
+    expect(Date.parse(done!.nextCheckAt!) - Date.parse(done!.completedAt!)).toBe(3_600_000);
+    next(3_599_999);
+    await restart();
+    await runtime.runSummaryOnce();
+    expect(await batch()).toEqual(done);
+    expect(seen.length).toBe(2);
+    next(1);
+    await runtime.runSummaryOnce();
+    expect(seen.length).toBe(2); // the next fresh archive pass opens the batch
+    await runtime.runOnce(false);
+    await runtime.runSummaryOnce();
+    expect(await batch()).toMatchObject({ state: 'running', total: 2, completed: 1 });
+    next(61_000);
+    await runtime.runSummaryOnce();
+    expect(new Set(seen.slice(2))).toEqual(new Set([seen[0], '新会话']));
+    expect(await batch()).toMatchObject({ state: 'completed', total: 2, completed: 2 });
+    next(3_600_001);
+    await runtime.runOnce(false);
+    await runtime.runSummaryOnce();
+    expect(await batch()).toMatchObject({ state: 'empty', total: 0, completed: 0 });
+    expect(ingest).toHaveBeenCalledTimes(4);
+    for (const result of ingest.mock.results)
+      await expect(result.value).resolves.toEqual({ archiveOnly: true });
+    expect(await runtime.library.loadBatch(owner)).not.toHaveProperty('inputs');
+  }, 30_000);
+
+  it('leaves superseded inputs for the next hour, and never retries an unchanged receipt', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const persist = async (id: string, markdown: string) => {
+      const source = (await runtime.library.upsertSource(owner, {
+        title: '同名会话',
+        activity: { archived: true },
+        source: 'disco',
+        sourceId: id,
+        kind: 'conversation',
+        markdown,
+      }))!;
+      await runtime.library.markIndexed(owner, source.entry.id);
+      return source;
+    };
+    const first = await persist('one', '原始记录甲');
+    const second = await persist('two', '原始记录乙');
+    const seen: string[] = [];
+    let replacement = '';
+    const summarizeContent = vi.fn(async (_user, req) => {
+      seen.push(req.sources[0].markdown);
+      if (seen.length === 1) {
+        const s = await runtime.status(owner);
+        expect(s.processing?.summary.batch).toMatchObject({
+          current: '同名会话',
+          next: '同名会话',
+          total: 2,
+          pending: 1,
+        });
+        const opposite = first.entry.id === req.id ? second : first;
+        replacement = opposite.markdown + '（新版本）';
+        await persist(opposite.entry.sourceId, replacement);
+        await persist('three', '新增会话');
+      }
+      return { archiveOnly: true };
+    });
+    Object.defineProperty(runtime, 'engine', { value: { summarizeContent } });
+    await runtime.runOnce(false);
+    await runtime.runSummaryOnce();
+    await expect(summarizeContent.mock.results[0].value).resolves.toEqual({ archiveOnly: true });
+    expect((await runtime.status(owner)).processing?.summary.batch).toMatchObject({
+      state: 'completed',
+      total: 2,
+      completed: 1,
+      skipped: 1,
+    });
+    clock.mockReturnValue(Date.now() + 3_599_999);
+    await runtime.runSummaryOnce();
+    expect(seen.length).toBe(1);
+    clock.mockReturnValue(Date.now() + 1);
+    await runtime.runSummaryOnce();
+    clock.mockReturnValue(Date.now() + 61_000);
+    await runtime.runSummaryOnce();
+    expect(seen.slice(1).sort()).toEqual([replacement, '新增会话'].sort());
+  });
+
+  it('keeps failed items pending and admits new work at the next check during backoff', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const session = await createSession(primary, '等待重试');
+    await append(session, 0, '旧消息');
+    const summarizeContent = vi.fn().mockResolvedValue({ archiveOnly: true });
+    Object.defineProperty(runtime, 'engine', { value: { summarizeContent } });
+    runtime.settings.conversationsOnly = true;
+    runtime.settings.openviking = {
+      baseUrl: 'http://localhost.invalid',
+      identities: [],
+      summary: { pythonExecutable: 'unused', scriptPath: 'unused', configPath: 'unused' },
+    };
+    await runtime.runOnce(false);
+    const saved = (await runtime.library.snapshot(owner))[0];
+    const source = (await runtime.library.get(owner, saved.id))!;
+    await runtime.library.markIndexed(owner, saved.id);
+    await runtime.library.markSummaryFailed(
+      owner,
+      saved.id,
+      source.contentHash,
+      '稍后重试',
+      7_200_000
+    );
+    await runtime.runSummaryOnce();
+    expect((await runtime.status(owner)).processing?.summary).toMatchObject({
+      state: 'retry',
+      batch: { state: 'running', total: 1, completed: 0 },
+    });
+    const added = await createSession(primary, '新任务');
+    await append(added, 0, '新消息');
+    clock.mockReturnValue(Date.now() + 3_601_000);
+    await runtime.runOnce(false);
+    const newSource = (await runtime.library.snapshot(owner)).find((e) => e.id !== saved.id)!;
+    await runtime.library.markIndexed(owner, newSource.id);
+    await runtime.runSummaryOnce();
+    expect(summarizeContent).toHaveBeenCalledTimes(1);
+    expect(summarizeContent.mock.calls[0][1].id).toBe(newSource.id);
+    expect((await runtime.status(owner)).processing?.summary.batch).toMatchObject({
+      state: 'running',
+      total: 2,
+      completed: 1,
+    });
   });
 
   it('creates categorized summaries without waiting for another failed document', async () => {
@@ -574,6 +1392,86 @@ describe('knowledge background synchronization', () => {
     expect(summarizeContent).toHaveBeenCalledTimes(3);
   });
 
+  it('replaces legacy machine drafts only after a successful retry and skips confirmed, edited and deleted notes', async () => {
+    await runtime.runOnce(false);
+    const fixtures = [];
+    for (const label of ['draft', 'confirmed', 'human', 'deleted']) {
+      const input = (await runtime.library.upsertSource(owner, {
+        source: 'codex',
+        sourceId: `old-${label}`,
+        kind: 'conversation',
+        title: label,
+        activity: { archived: true },
+        markdown: '按轨道约束路线。',
+      }))!;
+      await runtime.library.markIndexed(owner, input.entry.id);
+      await runtime.library.markSummarized(owner, input.entry.id, input.contentHash);
+      const note = (await runtime.library.upsertSource(owner, {
+        source: 'codex',
+        sourceId: `summary:${input.entry.id}`,
+        kind: 'note',
+        title: label,
+        markdown: '此前的单次归纳',
+        automated: true,
+        summaryMode: 'model',
+        derivedFrom: { entryId: input.entry.id, contentHash: input.contentHash },
+        organization: {
+          topic: '旅行与生活',
+          level: 'summary',
+          state: label === 'confirmed' ? 'reviewed' : 'draft',
+        },
+      }))!;
+      if (label === 'human') await runtime.library.edit(owner, note.entry.id, '用户的正文');
+      if (label === 'deleted') await runtime.library.remove(owner, note.entry.id);
+      fixtures.push({ input, note });
+    }
+    const summarizeContent = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('temporarily busy'))
+      .mockResolvedValue({
+        editorial: {
+          cases: [
+            {
+              title: '线路匹配',
+              domain: '地理信息',
+              section: '路线',
+              concept: '轨迹重建',
+              standalone: false,
+              text: '沿线估计位置。',
+              ranges: [[0, 5]],
+            },
+          ],
+        },
+      });
+    Object.defineProperty(runtime, 'engine', { value: { summarizeContent } });
+    const run = async () => {
+      (runtime as unknown as { lastSummaryAt: number }).lastSummaryAt = 0;
+      await runtime.runSummaryOnce();
+    };
+    const [draft, confirmed, human, deleted] = fixtures;
+    expect((await runtime.library.catalog(owner)).status.processing?.summary.pending).toBe(1);
+    await run();
+    expect((await runtime.library.get(owner, draft.note.entry.id))?.entry.historical).toBeFalsy();
+    expect((await runtime.library.list(owner, { edition: 'case' })).total).toBe(0);
+    const retryAt = (await runtime.library.get(owner, draft.input.entry.id))!.entry.summaryRetryAt!;
+    const time = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(retryAt) + 1000);
+    try {
+      await run();
+      await run();
+    } finally {
+      time.mockRestore();
+    }
+    expect(summarizeContent).toHaveBeenCalledTimes(2);
+    expect((await runtime.library.get(owner, draft.note.entry.id))?.entry.historical).toBe(true);
+    expect((await runtime.library.list(owner, { edition: 'case' })).total).toBe(1);
+    expect((await runtime.library.get(owner, human.note.entry.id))?.markdown).toBe('用户的正文');
+    expect(
+      (await runtime.library.get(owner, confirmed.note.entry.id))?.entry.historical
+    ).toBeFalsy();
+    expect(await runtime.library.get(owner, deleted.note.entry.id)).toBeNull();
+    expect((await runtime.library.catalog(owner)).status.processing?.summary.pending).toBe(0);
+  });
+
   it('refreshes outdated automatic overviews once and preserves human or confirmed notes', async () => {
     await runtime.runOnce(false);
     const fixtures = [];
@@ -721,6 +1619,60 @@ describe('knowledge background synchronization', () => {
     expect(summarizeContent).toHaveBeenCalledTimes(1);
   });
 
+  it('alternates due retries and saved work with fresh originals without bypassing a retry delay', async () => {
+    for (const title of ['需要重试', '等待冷却', '已保存', '未处理一', '未处理二']) {
+      const session = await createSession(primary, title);
+      await append(session, 0, title + '的长期规则。');
+    }
+    await runtime.runOnce(false);
+    const inputs = (await runtime.library.list(owner)).entries;
+    for (const e of inputs) await runtime.library.markIndexed(owner, e.id);
+    const now = Date.now();
+    for (const [n, entry] of inputs.slice(0, 3).entries()) {
+      const source = (await runtime.library.get(owner, entry.id))!;
+      await runtime.library.markSummaryProgress(
+        owner,
+        entry.id,
+        source.contentHash,
+        { phase: 'queued', stage: 'map', completed: 1, total: 3 },
+        new Date(now - (n + 1) * 10000).toISOString()
+      );
+      if (n === 2) continue;
+      await runtime.library.markSummaryFailed(
+        owner,
+        entry.id,
+        source.contentHash,
+        '格式错误',
+        n ? 3600000 : 300000
+      );
+    }
+    const summarizeContent = vi.fn().mockResolvedValue({
+      pending: true,
+      progress: { phase: 'queued', stage: 'map', completed: 2, total: 3 },
+    });
+    Object.defineProperty(runtime, 'engine', { value: { summarizeContent } });
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now + 600000);
+    try {
+      for (let n = 0; n < 4; n++) {
+        (runtime as unknown as { lastSummaryAt: number }).lastSummaryAt = 0;
+        await runtime.runSummaryOnce();
+      }
+    } finally {
+      time.mockRestore();
+    }
+    const order = summarizeContent.mock.calls.map((call) => call[1].id);
+    expect(order[0]).toBe(inputs[0].id);
+    expect(order).not.toContain(inputs[1].id);
+    expect(order[2]).toBe(inputs[2].id);
+    expect([order[1], order[3]].sort()).toEqual(
+      inputs
+        .slice(3)
+        .map((e) => e.id)
+        .sort()
+    );
+    expect((await runtime.library.get(owner, inputs[0].id))?.entry.summaryMessage).toBeUndefined();
+  });
+
   it('resumes partial summaries without failures and gives untouched sources their turn', async () => {
     for (const title of ['甲资料', '乙资料']) {
       const session = await createSession(primary, title);
@@ -729,9 +1681,19 @@ describe('knowledge background synchronization', () => {
     await runtime.runOnce(false);
     for (const entry of (await runtime.library.list(owner)).entries)
       await runtime.library.markIndexed(owner, entry.id);
+    const saved = vi.spyOn(runtime.library, 'markSummaryProgress');
     const summarizeContent = vi.fn(async (_owner, input) => {
-      input.onProgress({ phase: 'waiting_model', stage: 'map', completed: 0, total: 4 });
+      const phase = { phase: 'waiting_model', stage: 'map', completed: 0, total: 4 };
+      // An operation change must bypass the progress write throttle even in the same stage.
+      input.onProgress({ ...phase, operation: 'extract' });
+      input.onProgress({ ...phase, operation: 'decide' });
+      expect((await runtime.status(owner)).processing?.summary.state).toBe('running');
+      const inFlight = (await runtime.status(owner)).processing?.summary;
+      expect(inFlight?.queue?.map((job) => job.title)).not.toContain(inFlight?.active);
+      expect(inFlight?.queue?.length).toBe(1);
+      expect((await runtime.status(otherOwner)).processing?.summary.state).not.toBe('running');
       expect((await runtime.status(owner)).processing?.summary.progress).toMatchObject({
+        operation: 'decide',
         phase: 'waiting_model',
         completed: 0,
         total: 4,
@@ -741,6 +1703,8 @@ describe('knowledge background synchronization', () => {
     Object.defineProperty(runtime, 'engine', { value: { summarizeContent } });
     await runtime.runSummaryOnce();
     const firstId = summarizeContent.mock.calls[0][1].id;
+    const operations = saved.mock.calls.map((call) => call[3]?.operation).filter(Boolean);
+    expect(operations).toEqual(['extract', 'decide']);
     const first = (await runtime.library.get(owner, firstId))!;
     expect(first.entry.summaryProgress).toMatchObject({ phase: 'queued', completed: 2, total: 4 });
     expect(first.entry.summaryAttempts).toBeUndefined();
@@ -749,7 +1713,10 @@ describe('knowledge background synchronization', () => {
     expect((await runtime.status(owner)).processing?.summary).toMatchObject({
       pending: 2,
       failed: 0,
+      sources: { total: 2, completed: 0, partial: 1 },
+      lastRunAt: expect.any(String),
     });
+    expect((await runtime.status(otherOwner)).processing?.summary.lastRunAt).toBeUndefined();
     expect((await runtime.status(owner)).processing?.summary.progress).toBeUndefined();
     (runtime as unknown as { lastSummaryAt: number }).lastSummaryAt = 0;
     await runtime.runSummaryOnce();
@@ -1028,11 +1995,11 @@ describe('knowledge background synchronization', () => {
 
   it('rejects transcript cwd junctions into sibling accounts and service-private directories', async () => {
     const ownRoot = resolveDiscoUserWorkspaceDirectory(
-      getWorktreesRoot(owner.tenantId),
+      getUserWorkspacesRoot(owner.tenantId),
       owner.userId
     );
     const sibling = resolveDiscoUserWorkspaceDirectory(
-      getWorktreesRoot(otherOwner.tenantId),
+      getUserWorkspacesRoot(otherOwner.tenantId),
       otherOwner.userId
     );
     const host = join(root, 'host-codex');
@@ -1048,9 +2015,11 @@ describe('knowledge background synchronization', () => {
     const linkType = process.platform === 'win32' ? 'junction' : 'dir';
     await symlink(sibling, siblingAlias, linkType);
     await symlink(privateIndex, privateAlias, linkType);
-    expect(await approvedTranscriptCwd(ownRoot, owner, host)).toBe(resolve(ownRoot));
+    expect(await approvedTranscriptCwd(ownRoot, owner, host, knowledgePaths({}))).toBe(
+      resolve(ownRoot)
+    );
     for (const denied of [sibling, host, privateIndex, siblingAlias, privateAlias]) {
-      expect(await approvedTranscriptCwd(denied, owner, host)).toBeUndefined();
+      expect(await approvedTranscriptCwd(denied, owner, host, knowledgePaths({}))).toBeUndefined();
     }
   });
 
@@ -1064,16 +2033,19 @@ describe('knowledge background synchronization', () => {
         multi_tenancy: { filesystem_isolation_enabled: true, tenants_base_folder: tenantsBase },
       })
     );
+    const paths = knowledgePaths({
+      multi_tenancy: { filesystem_isolation_enabled: true, tenants_base_folder: tenantsBase },
+    } as never);
     const ownRoot = resolveDiscoUserWorkspaceDirectory(
-      getWorktreesRoot(owner.tenantId),
+      getUserWorkspacesRoot(owner.tenantId),
       owner.userId
     );
     const sibling = resolveDiscoUserWorkspaceDirectory(
-      getWorktreesRoot(owner.tenantId),
+      getUserWorkspacesRoot(owner.tenantId),
       secondary.user_id
     );
     const foreignTenant = resolveDiscoUserWorkspaceDirectory(
-      getWorktreesRoot('another-tenant'),
+      getUserWorkspacesRoot('another-tenant'),
       primary.user_id
     );
     const host = join(root, 'host-codex');
@@ -1083,9 +2055,10 @@ describe('knowledge background synchronization', () => {
       )
     );
     expect(ownRoot.startsWith(tenantsBase)).toBe(true);
-    expect(await approvedTranscriptCwd(ownRoot, owner, host)).toBe(resolve(ownRoot));
-    expect(await approvedTranscriptCwd(sibling, owner, host)).toBeUndefined();
-    expect(await approvedTranscriptCwd(foreignTenant, owner, host)).toBeUndefined();
+    await writeFile(getConfigPath(), '{}');
+    expect(await approvedTranscriptCwd(ownRoot, owner, host, paths)).toBe(resolve(ownRoot));
+    expect(await approvedTranscriptCwd(sibling, owner, host, paths)).toBeUndefined();
+    expect(await approvedTranscriptCwd(foreignTenant, owner, host, paths)).toBeUndefined();
   });
 
   it('finds an explicitly scoped older record beyond the first hundred local matches', async () => {

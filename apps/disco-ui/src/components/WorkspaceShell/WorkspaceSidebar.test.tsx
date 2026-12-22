@@ -78,7 +78,8 @@ function renderSidebar(
   loading = false,
   mobile = false,
   selectedSessionId: string | null = STANDALONE_SESSION.session_id,
-  mobileOpen = mobile
+  mobileOpen = mobile,
+  connected = true
 ) {
   const callbacks = {
     onCloseMobile: vi.fn(),
@@ -102,7 +103,7 @@ function renderSidebar(
         loading={loading}
         mobile={mobile}
         mobileOpen={mobileOpen}
-        connected
+        connected={connected}
         {...callbacks}
       />
     </AntApp>
@@ -156,6 +157,15 @@ describe('WorkspaceSidebar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '新建独立对话' }));
     expect(callbacks.onNewStandalone).toHaveBeenCalledTimes(1);
+  });
+
+  it('重连时即使还能看到缓存的智能体，也要等工作区就绪才能发起对话', () => {
+    const callbacks = renderSidebar(false, false, null, false, false);
+    const create = screen.getByLabelText('与 代码智能体 开始新对话');
+    expect(create).toBeDisabled();
+    expect(screen.getByLabelText('新建独立对话')).toBeDisabled();
+    fireEvent.click(create);
+    expect(callbacks.onTalkToAgent).not.toHaveBeenCalled();
   });
 
   it('点击 Disco 标识返回首页', () => {

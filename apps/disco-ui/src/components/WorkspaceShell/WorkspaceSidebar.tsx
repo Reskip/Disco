@@ -659,7 +659,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                         </Typography.Text>
                       )}
                     </button>
-                    <Tooltip title={`与 ${name} 开始新对话`}>
+                    <Tooltip
+                      title={workspaceReady ? `与 ${name} 开始新对话` : '本地工作区尚未就绪'}
+                    >
                       <Button
                         type="text"
                         size={mobile ? 'large' : 'middle'}
@@ -667,7 +669,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                         className="disco-agent-new-session"
                         aria-label={`与 ${name} 开始新对话`}
                         icon={<PlusOutlined />}
-                        disabled={creating}
+                        disabled={creating || !workspaceReady}
                         onClick={() => void onTalkToAgent(agent.agent_id)}
                       />
                     </Tooltip>

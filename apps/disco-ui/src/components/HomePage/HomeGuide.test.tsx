@@ -1,5 +1,5 @@
 import { HOME_GUIDE_VERSION } from '@disco/core/types';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { HomeGuide } from './HomeGuide';
 import { request } from './homeLayout';
@@ -71,16 +71,20 @@ it('only acknowledges the final step and leaves a failed save available to retry
   render(view());
   await screen.findByText(/知识图谱/);
   next();
-  expect(screen.getByText(/自动进化/)).toBeVisible();
+  expect(screen.getByText('智能体进化能力升级')).toBeVisible();
   next();
   expect(screen.getByText(/桌面看板/)).toBeVisible();
   expect(api).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole('button', { name: '知道了' }));
-  await screen.findByRole('alert');
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '知道了' }));
+  });
+  expect(screen.getByRole('alert')).toBeVisible();
   expect(api).toHaveBeenLastCalledWith('reader', '/guide/complete', {
     version: HOME_GUIDE_VERSION,
   });
-  fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+  });
+  expect(screen.queryByRole('dialog')).toBeNull();
   expect(api).toHaveBeenCalledTimes(3);
 });

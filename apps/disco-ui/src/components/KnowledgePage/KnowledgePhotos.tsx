@@ -81,6 +81,8 @@ export function Lightbox({
       title={asset.caption}
       centered
       open
+      transitionName=""
+      maskTransitionName=""
       width={960}
       footer={null}
       onCancel={onClose}

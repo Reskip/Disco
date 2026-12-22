@@ -203,6 +203,8 @@ export const SessionAttachmentTray: React.FC<SessionAttachmentTrayProps> = ({
           getContainer={getDiscoPortalContainer}
           className="disco-attachment-preview-modal"
           open
+          transitionName=""
+          maskTransitionName=""
           title={`预览 ${previewAttachment.file.name}`}
           footer={null}
           centered

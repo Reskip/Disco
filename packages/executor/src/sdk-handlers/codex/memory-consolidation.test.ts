@@ -90,15 +90,18 @@ describe('one-pass reading of imported memories', () => {
   });
   it('proofreads large revisions without repeating the archive and rejects a second oversized result', async () => {
     const snap = await get();
-    snap.entries[0]!.body = '历史资料'.repeat(3000);
+    snap.entries[0]!.body = '历史资料'.repeat(3000) + '\n核验字段 planned_timezone。';
     snap.budget.used = 12060;
     const big = JSON.stringify({ groups: [{ ...retire, action: 'keep' }, decision] });
     const edited = JSON.stringify({ groups: [retire, decision] });
-    const edit = vi.fn(async (text: string) => (text.includes('初稿占') ? edited : big));
+    const edit = vi.fn(async (text: string) => (text.includes('这是终审') ? edited : big));
     const result = await consolidateSnapshot(snap, edit);
     expect(result.decisions).toHaveLength(2);
     expect(edit).toHaveBeenCalledTimes(2);
     expect(edit.mock.calls[1]![0]).toContain('原有规则');
+    expect(edit.mock.calls[1]![0]).toContain('targetChars');
+    expect(edit.mock.calls[1]![0]).toContain('planned_timezone');
+    expect(edit.mock.calls[1]![0]).toContain('初稿超出上限');
     expect(edit.mock.calls[1]![0]).not.toContain('历史资料'.repeat(200));
     await expect(consolidateSnapshot(snap, async () => big)).rejects.toThrow(/budget/);
     const small = vi.fn(async () => edited);

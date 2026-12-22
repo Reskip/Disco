@@ -1,6 +1,7 @@
 import { DISCO_MCP_METHOD_NAMES } from '@disco/core';
 import type { AgentLearningStatus } from '@disco/core/agent-runtime';
 import type { TokenUsage } from '../../types/token-usage.js';
+import { ReviewFailure } from './memory-consolidation.js';
 import type { CodexStreamEvent } from './prompt-service.js';
 
 export function buildAgentLearningInstruction(taskId?: string): string {
@@ -73,7 +74,7 @@ function combinedUsage(base: TokenUsage | undefined, next: TokenUsage): TokenUsa
   return result;
 }
 
-/** One bounded continuation, in the same task, so admission/stop/queue semantics stay intact. */
+/** Use the active task so billing, user cancellation and queue semantics stay intact. */
 export async function* withAgentLearningReview(options: {
   prompt: string;
   taskId?: string;
@@ -85,13 +86,12 @@ export async function* withAgentLearningReview(options: {
     signal: AbortSignal,
     account: (usage: TokenUsage) => void
   ) => Promise<void>;
-  deferConsolidation?: (taskId: string, fingerprint: string) => Promise<void>;
+  deferConsolidation?: (taskId: string, fingerprint: string, reason: string) => Promise<void>;
   stopped: () => boolean;
   onReviewStart?: () => void;
   onReviewEnd?: () => void;
   wasReviewSteered?: () => boolean;
   abortController?: AbortController;
-  timeoutMs?: number;
 }): AsyncGenerator<CodexStreamEvent> {
   let stopped = false;
   let usage: TokenUsage | undefined;
@@ -117,7 +117,6 @@ export async function* withAgentLearningReview(options: {
     return;
   const controller = new AbortController();
   const abort = () => controller.abort();
-  let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const status = await options.loadStatus();
     if (!status || !shouldSupplementAgentReview(options.prompt, toolNames, status, options.taskId))
@@ -126,13 +125,6 @@ export async function* withAgentLearningReview(options: {
     options.abortController?.signal.addEventListener('abort', abort, { once: true });
     const isolated = status.organizationDue && options.consolidate;
     options.onReviewStart?.();
-    timeout = setTimeout(
-      () => {
-        // User steering turns this continuation back into user work.
-        if (!options.wasReviewSteered?.()) abort();
-      },
-      options.timeoutMs ?? (isolated ? 180_000 : 90_000)
-    );
     yield {
       type: 'complete',
       threadId,
@@ -140,7 +132,7 @@ export async function* withAgentLearningReview(options: {
     };
     if (isolated) {
       // Keep long legacy histories out of the interactive thread and bill this
-      // bounded maintenance work to the same task, even when its plan is rejected.
+      // maintenance work to the same task, even when its plan is rejected.
       let spent: TokenUsage | undefined;
       try {
         await isolated(options.taskId, status.fingerprint, controller.signal, (stats) => {
@@ -152,7 +144,9 @@ export async function* withAgentLearningReview(options: {
           !options.abortController?.signal.aborted &&
           !options.wasReviewSteered?.()
         ) {
-          await options.deferConsolidation?.(options.taskId, status.fingerprint);
+          const reason = error instanceof ReviewFailure ? error.reason : '记忆整理启动失败';
+          console.warn('[agent.learning]', options.taskId, reason);
+          await options.deferConsolidation?.(options.taskId, status.fingerprint, reason);
         }
         throw error;
       } finally {
@@ -198,7 +192,6 @@ export async function* withAgentLearningReview(options: {
       '[agent.learning] Supplementary review unavailable; original task result preserved'
     );
   } finally {
-    if (timeout) clearTimeout(timeout);
     options.abortController?.signal.removeEventListener('abort', abort);
     options.onReviewEnd?.();
   }

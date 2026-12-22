@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  completeEdit,
   consolidateSnapshot,
   editorialInput,
   readReview,
-  reviewedPlan,
+  reviewUsage,
 } from './memory-consolidation.js';
 
 const meta = {
@@ -49,7 +50,9 @@ describe('one-pass reading of imported memories', () => {
     expect(review.mock.calls.map(([p]) => p.cursor)).toEqual([0, 2]);
     expect(editorialInput(snap)).toContain('起始结束');
     expect(editorialInput(snap)).not.toMatch(/never-forward|private/);
-    expect(reviewedPlan(snap, JSON.stringify({ groups: [decision, retire] }))).toMatchObject({
+    expect(
+      await consolidateSnapshot(snap, async () => JSON.stringify({ groups: [decision, retire] }))
+    ).toMatchObject({
       taskId: 'task',
       checkedIds: ['original', 'current'],
       fingerprint: 'old',
@@ -68,9 +71,44 @@ describe('one-pass reading of imported memories', () => {
       [{ ...decision, action: 'merge', sources: [1, 2] }],
       [{ ...decision, body: '' }, retire],
     ])
-      expect(() => reviewedPlan(snap, JSON.stringify({ groups }))).toThrow();
+      await expect(
+        consolidateSnapshot(snap, async () => JSON.stringify({ groups }))
+      ).rejects.toThrow(/初稿/);
     await expect(readReview(async () => pages[0]!, 'task', 'new')).rejects.toThrow();
     await expect(readReview(async () => pages[0]!, 'task', 'old')).rejects.toThrow();
+  });
+  it('rejects even valid looking edits after compaction and accounts for spent tokens', async () => {
+    const snap = await get();
+    const output = JSON.stringify({ groups: [decision, retire] });
+    async function* compacted() {
+      yield { type: 'context.compacted' } as const;
+      yield {
+        type: 'item.completed',
+        item: { type: 'agent_message', text: output, id: 'message' },
+      } as const;
+      yield {
+        type: 'turn.completed',
+        usage: {
+          input_tokens: 123,
+          cached_input_tokens: 0,
+          cache_write_input_tokens: 0,
+          output_tokens: 2,
+          reasoning_output_tokens: 0,
+        },
+      } as const;
+    }
+    const account = vi.fn();
+    const editor = vi
+      .fn()
+      .mockResolvedValueOnce(output)
+      .mockImplementationOnce(() => completeEdit(compacted(), account));
+    await expect(consolidateSnapshot(snap, editor)).rejects.toThrow('复核阶段模型报告上下文已压缩');
+    expect(account).toHaveBeenCalledWith(expect.objectContaining({ input_tokens: 123 }));
+    await expect(
+      consolidateSnapshot(snap, async () => {
+        throw new Error('PRIVATE');
+      })
+    ).rejects.toThrow(/^初稿阶段调用模型失败$/);
   });
   it('passes every source and the complete draft through the final review without clipping', async () => {
     const long =
@@ -88,13 +126,16 @@ describe('one-pass reading of imported memories', () => {
       'old'
     );
     const edited = JSON.stringify({ groups: [retire, { ...decision, body: final }] });
-    const edit = vi.fn(async (text: string) => {
+    const edit = vi.fn(async (text: string, _stage: string) => {
       expect(text).toContain(long);
       expect(text).toContain('原有规则');
       return edited;
     });
     const result = await consolidateSnapshot(snap, edit);
-    expect(edit).toHaveBeenCalledTimes(2);
+    expect(edit.mock.calls.map((c) => c[1])).toEqual(['初稿', '复核']);
+    expect(reviewUsage('复核', { input_tokens: 30, cache_read_tokens: 0, output_tokens: 2 })).toBe(
+      '复核 Token 输入 30，其中缓存 0，输出 2。'
+    );
     expect(edit.mock.calls[1]![0]).toContain(final);
     expect(result.decisions?.[1]?.content).toBe(final);
     expect(result.decisions).toHaveLength(2);
@@ -103,7 +144,7 @@ describe('one-pass reading of imported memories', () => {
         snap,
         vi.fn().mockResolvedValueOnce(edited).mockResolvedValueOnce('{"groups":[]}')
       )
-    ).rejects.toThrow(/Incomplete/);
+    ).rejects.toThrow(/复核未通过/);
     const keep = vi.fn(async () =>
       JSON.stringify({ groups: [1, 2].map((n) => ({ ...retire, action: 'keep', sources: [n] })) })
     );

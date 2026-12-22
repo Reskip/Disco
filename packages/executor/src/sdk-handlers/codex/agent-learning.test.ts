@@ -57,7 +57,7 @@ function fixture(
   return { calls, config };
 }
 
-describe('bounded end-of-task learning', () => {
+describe('end-of-task learning', () => {
   it('supplements a missed review only once and accounts for both turns without a duplicate answer', async () => {
     const { calls, config } = fixture();
     const events = await collect(withAgentLearningReview(config));
@@ -133,7 +133,7 @@ describe('bounded end-of-task learning', () => {
         deferConsolidation,
       })
     );
-    expect(deferConsolidation).toHaveBeenCalledWith('task-1', 'f');
+    expect(deferConsolidation).toHaveBeenCalledWith('task-1', 'f', '记忆整理启动失败');
     expect(result.at(-1)).toMatchObject({
       type: 'complete',
       threadId: 'thread-1',
@@ -143,6 +143,36 @@ describe('bounded end-of-task learning', () => {
     expect(calls).toHaveLength(1);
     await collect(withAgentLearningReview({ ...config, prompt: '只读', consolidate: isolate }));
     expect(isolate).toHaveBeenCalledOnce();
+  });
+
+  it('does not cancel long reviews and still forwards cancellation without marking a failure', async () => {
+    vi.useFakeTimers();
+    try {
+      const { config } = fixture({ learningStatus: { ...status, organizationDue: true } });
+      const controller = new AbortController();
+      let slow = false,
+        stopped = false;
+      const deferConsolidation = vi.fn();
+      await collect(
+        withAgentLearningReview({
+          ...config,
+          abortController: controller,
+          deferConsolidation,
+          consolidate: async (_id, _fingerprint, signal) => {
+            await vi.advanceTimersByTimeAsync(600_000);
+            slow = signal.aborted;
+            controller.abort();
+            stopped = signal.aborted;
+            signal.throwIfAborted();
+          },
+        })
+      );
+      expect(slow).toBe(false);
+      expect(stopped).toBe(true);
+      expect(deferConsolidation).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('backs off unchanged failed rewrites but retries changed or older snapshots', async () => {
@@ -189,7 +219,7 @@ describe('bounded end-of-task learning', () => {
     expect((await collect(withAgentLearningReview(config)))[0]).toMatchObject(completion);
   });
 
-  it('bounds review time and forwards a user stop', async () => {
+  it('forwards a user stop to the supplementary turn', async () => {
     const { config } = fixture();
     let count = 0;
     const run = async function* (
@@ -205,9 +235,6 @@ describe('bounded end-of-task learning', () => {
       );
       yield { type: 'stopped' };
     };
-    const timed = await collect(withAgentLearningReview({ ...config, run, timeoutMs: 5 }));
-    expect(timed.some((event) => event.type === 'stopped')).toBe(false);
-    count = 0;
     const controller = new AbortController();
     const stream = withAgentLearningReview({ ...config, run, abortController: controller });
     await stream.next();

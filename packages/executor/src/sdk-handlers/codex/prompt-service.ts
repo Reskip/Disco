@@ -90,9 +90,12 @@ import {
 } from './app-server-thread.js';
 import { codexCapacityUserMessage, isCodexCapacityError } from './capacity-error.js';
 import {
+  completeEdit,
   consolidateSnapshot,
   consolidationSchema,
+  ReviewFailure,
   readReview,
+  reviewUsage,
   sessionReview,
 } from './memory-consolidation.js';
 import {
@@ -1642,7 +1645,7 @@ export class CodexPromptService {
           controller,
           onActivity
         ),
-      deferConsolidation: async (taskId, fingerprint) => {
+      deferConsolidation: async (taskId, fingerprint, reason) => {
         const session = await this.sessionsRepo.findById(sessionId);
         if (!session?.agent_id || !session.mcp_token) return;
         const review = sessionReview(
@@ -1656,7 +1659,7 @@ export class CodexPromptService {
           fingerprint,
           memoryDecision: '本次未完成旧记忆整理，原文保留。',
           skillDecision: '此次未新增技能。',
-          deferReason: '整理未能通过检查或完成，稍后重试。',
+          deferReason: reason,
         });
       },
       consolidate: async (id, fingerprint, signal, account) => {
@@ -1665,7 +1668,9 @@ export class CodexPromptService {
           throw new Error('Agent review requires an owned session');
         const directory = session.working_directory;
         const review = sessionReview(await getDaemonUrl(), session.mcp_token, signal);
-        const snapshot = await readReview(review, id, fingerprint);
+        const snapshot = await readReview(review, id, fingerprint).catch(() => {
+          throw new ReviewFailure('无法读取完整的当前记忆快照');
+        });
         signal.throwIfAborted();
         const opts = this.buildCodexOptions(this.apiKey, this.resolveBaseUrl(), {
           project_doc_max_bytes: 0,
@@ -1673,7 +1678,8 @@ export class CodexPromptService {
           mcp_servers: {},
           features: { shell_tool: false, goals: false, apps: false, skills: false },
         });
-        const input = await consolidateSnapshot(snapshot, async (text) => {
+        const usageByStage: string[] = [];
+        const input = await consolidateSnapshot(snapshot, async (text, stage) => {
           signal.throwIfAborted();
           const editor = new CodexAppServerThread({
             ephemeral: true,
@@ -1692,25 +1698,20 @@ export class CodexPromptService {
             outputSchema: consolidationSchema,
             signal,
           });
-          let output = '',
-            completed = false;
-          for await (const event of events) {
-            if (event.type === 'item.completed' && event.item.type === 'agent_message')
-              output = event.item.text;
-            if (event.type === 'turn.completed') {
-              const stats = extractCodexTokenUsage(event.usage);
-              if (stats) account(stats);
-              completed = true;
-            }
-          }
+          const output = await completeEdit(events, (usage) => {
+            account(usage);
+            usageByStage.push(reviewUsage(stage, usage));
+          });
           signal.throwIfAborted();
-          if (!completed || !output || this.stopRequested.has(sessionId))
-            throw new Error('No complete consolidation plan');
+          if (this.stopRequested.has(sessionId)) throw new Error('Stopped');
           return output;
         });
         signal.throwIfAborted();
-        const result = await review(input);
-        if (!result.reviewed) throw new Error('Review not committed');
+        if (usageByStage.length) input.memoryDecision += usageByStage.join('');
+        const result = await review(input).catch(() => {
+          throw new ReviewFailure('未收到记忆写回确认，请核对最新版本');
+        });
+        if (!result.reviewed) throw new ReviewFailure('记忆写回未获确认');
       },
       loadStatus: async () => {
         const session = await this.sessionsRepo.findById(sessionId);

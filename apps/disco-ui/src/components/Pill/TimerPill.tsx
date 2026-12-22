@@ -1,9 +1,3 @@
-import type {
-  ExecutorPulse,
-  SessionStatus as SessionStatusValue,
-  TaskStatus as TaskStatusValue,
-} from '@disco-live/client';
-import { SessionStatus, TaskStatus } from '@disco-live/client';
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,
@@ -14,6 +8,12 @@ import {
   QuestionCircleOutlined,
   StopOutlined,
 } from '@ant-design/icons';
+import type {
+  ExecutorPulse,
+  SessionStatus as SessionStatusValue,
+  TaskStatus as TaskStatusValue,
+} from '@disco-live/client';
+import { SessionStatus, TaskStatus } from '@disco-live/client';
 import { Popover, Tooltip, theme } from 'antd';
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';

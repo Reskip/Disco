@@ -4,8 +4,8 @@
  * Consolidates types, database, git operations, config, and API client
  */
 
-export * from './api/index.js';
 export * from './agent-profile.js';
+export * from './api/index.js';
 export * from './config/index.js';
 export * from './coordination/index.js';
 export * from './db/index.js';

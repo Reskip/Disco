@@ -63,7 +63,7 @@ export class AppVariableRepository {
       .from(appVariables)
       .where(eq(appVariables.namespace, namespace))
       .all()) as AppVariableRow[];
-    return rows.map(row => this.rowToVariable(row));
+    return rows.map((row) => this.rowToVariable(row));
   }
 
   async getPlain(namespace: string, key: string): Promise<string | null> {

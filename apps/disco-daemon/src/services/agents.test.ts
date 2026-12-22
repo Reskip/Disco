@@ -11,7 +11,7 @@ const cleanup = new Set<string>();
 
 afterEach(async () => {
   await Promise.all(
-    [...cleanup].map(directory => rm(directory, { recursive: true, force: true }).catch(() => {}))
+    [...cleanup].map((directory) => rm(directory, { recursive: true, force: true }).catch(() => {}))
   );
   cleanup.clear();
 });
@@ -48,8 +48,9 @@ describe('AgentsService', () => {
       display_name: '家庭管家',
       state: 'ready',
     });
-    await expect(readFile(path.join(created.workspace_path, '.disco', 'agent.json'), 'utf8')).resolves
-      .toContain('家庭管家');
+    await expect(
+      readFile(path.join(created.workspace_path, '.disco', 'agent.json'), 'utf8')
+    ).resolves.toContain('家庭管家');
     await expect(service.find(params(owner))).resolves.toHaveLength(1);
     await expect(service.find(params(other))).resolves.toHaveLength(0);
     await expect(service.get(created.agent_id, params(other))).rejects.toThrow('Agent not found');
@@ -86,7 +87,10 @@ describe('AgentsService', () => {
   dbTest(
     'requires the exact typed confirmation and rejects deletion by another user',
     async ({ db }) => {
-      const root = path.join(os.tmpdir(), `disco-agents-delete-guard-${Date.now()}-${Math.random()}`);
+      const root = path.join(
+        os.tmpdir(),
+        `disco-agents-delete-guard-${Date.now()}-${Math.random()}`
+      );
       cleanup.add(root);
       const service = new AgentsService(db, () => root);
       const owner = '00000000-0000-7000-8000-000000000001' as UserID;
@@ -119,7 +123,10 @@ describe('AgentsService', () => {
   dbTest(
     'deletes only the selected Agent sessions and workspace while preserving sibling and standalone sessions',
     async ({ db }) => {
-      const root = path.join(os.tmpdir(), `disco-agents-delete-scope-${Date.now()}-${Math.random()}`);
+      const root = path.join(
+        os.tmpdir(),
+        `disco-agents-delete-scope-${Date.now()}-${Math.random()}`
+      );
       cleanup.add(root);
       const service = new AgentsService(db, () => root);
       const sessions = new SessionRepository(db);

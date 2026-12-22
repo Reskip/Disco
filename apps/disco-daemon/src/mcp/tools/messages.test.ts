@@ -195,7 +195,7 @@ describe('disco_messages_list MCP tool', () => {
     expect(mockAllSpy).toHaveBeenCalled();
   });
 
-  it('does not let a superadmin bypass another user\'s Session boundary', async () => {
+  it("does not let a superadmin bypass another user's Session boundary", async () => {
     const handler = await registerAndGetHandler({ userId: 'user-1', role: 'superadmin' });
     await handler({ search: 'secret', createdAfter: recentIso() });
     expect(mockVisibleSessionReferenceAccessExists).toHaveBeenCalledTimes(1);

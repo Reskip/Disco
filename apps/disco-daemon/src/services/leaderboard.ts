@@ -20,10 +20,10 @@ import {
   lte,
   or,
   type SQL,
+  sessions,
   sql,
   type TenantScopeAwareDatabase,
   taskUsageLedger,
-  sessions,
   users,
 } from '@disco/core/db';
 import type {

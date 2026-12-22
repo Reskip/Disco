@@ -22,7 +22,12 @@ export interface DiscoAvatarProps extends Omit<AvatarProps, 'style' | 'size'> {
 /**
  * Standardized avatar component with consistent Disco styling
  */
-export const DiscoAvatar: React.FC<DiscoAvatarProps> = ({ style, fontSize, children, ...props }) => {
+export const DiscoAvatar: React.FC<DiscoAvatarProps> = ({
+  style,
+  fontSize,
+  children,
+  ...props
+}) => {
   const { token } = theme.useToken();
 
   return (

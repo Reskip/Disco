@@ -155,7 +155,13 @@ export const knowledgeApi = {
       { signal, cache: 'no-store' }
     );
   },
-  preview: async (id: string, attachmentId: string, signal: AbortSignal, large = false, onProgress?: (value: ImageTransfer) => void) => {
+  preview: async (
+    id: string,
+    attachmentId: string,
+    signal: AbortSignal,
+    large = false,
+    onProgress?: (value: ImageTransfer) => void
+  ) => {
     const response = await authenticatedFetch(
       getDaemonUrl().replace(/\/$/u, '') +
         '/knowledge/entries/' +

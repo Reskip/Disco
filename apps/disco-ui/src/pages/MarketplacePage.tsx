@@ -9,9 +9,9 @@
  * Credentials arrive with the data models behind them.
  */
 
+import { ArrowLeftOutlined, ShopOutlined } from '@ant-design/icons';
 import type { User } from '@disco/core/types';
 import type { DiscoClient } from '@disco-live/client';
-import { ArrowLeftOutlined, ShopOutlined } from '@ant-design/icons';
 import { Button, Layout, Space, Typography, theme } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';

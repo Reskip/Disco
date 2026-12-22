@@ -463,8 +463,13 @@ export function discoverAgentCapabilityFiles(
   skillsOnly = false
 ): DiscoveredCapability[] {
   const root = path.resolve(workspacePath);
-  for (const item of [root, path.join(root, '.disco'), settingsPath(root), path.join(root, 'skills')]) {
-    if (lstatSync(item, {throwIfNoEntry: false})?.isSymbolicLink()) return [];
+  for (const item of [
+    root,
+    path.join(root, '.disco'),
+    settingsPath(root),
+    path.join(root, 'skills'),
+  ]) {
+    if (lstatSync(item, { throwIfNoEntry: false })?.isSymbolicLink()) return [];
   }
   const settings = readAgentCapabilitySettings(root);
   const candidates: Array<{
@@ -473,25 +478,32 @@ export function discoverAgentCapabilityFiles(
     removable: boolean;
   }> = [];
 
-  if (!skillsOnly) for (const profileName of ['IDENTITY.md', 'RESPONSIBILITIES.md', 'SOUL.md', 'USER.md'] as const) {
-    const profilePath = path.join(root, '.disco', profileName);
-    if (existsSync(profilePath)) {
-      candidates.push({ kind: 'profile', absolutePath: profilePath, removable: false });
+  if (!skillsOnly)
+    for (const profileName of [
+      'IDENTITY.md',
+      'RESPONSIBILITIES.md',
+      'SOUL.md',
+      'USER.md',
+    ] as const) {
+      const profilePath = path.join(root, '.disco', profileName);
+      if (existsSync(profilePath)) {
+        candidates.push({ kind: 'profile', absolutePath: profilePath, removable: false });
+      }
     }
-  }
 
   for (const skillDirectory of existsSync(path.join(root, 'skills'))
     ? readdirSync(path.join(root, 'skills'), { withFileTypes: true })
     : []) {
     if (!skillDirectory.isDirectory()) continue;
     const skillPath = path.join(root, 'skills', skillDirectory.name, 'SKILL.md');
-    if (lstatSync(skillPath, {throwIfNoEntry: false})?.isFile())
+    if (lstatSync(skillPath, { throwIfNoEntry: false })?.isFile())
       candidates.push({ kind: 'skill', absolutePath: skillPath, removable: true });
   }
 
-  if (!skillsOnly) for (const memoryPath of safeMarkdownFiles(path.join(root, '.disco', 'memory'), 2)) {
-    candidates.push({ kind: 'memory', absolutePath: memoryPath, removable: true });
-  }
+  if (!skillsOnly)
+    for (const memoryPath of safeMarkdownFiles(path.join(root, '.disco', 'memory'), 2)) {
+      candidates.push({ kind: 'memory', absolutePath: memoryPath, removable: true });
+    }
 
   return candidates
     .map(({ kind, absolutePath, removable }): DiscoveredCapability | null => {

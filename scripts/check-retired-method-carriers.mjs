@@ -14,8 +14,7 @@ const excludedSource = /(?:\.test|\.spec|\.stories|\.d)\.(?:ts|tsx)$/u;
 const forbidden = [
   {
     name: 'retired Agent method',
-    pattern:
-      /disco_(?:repos|branches|boards|cards|card_types|artifacts|schedules)_[a-z0-9_]+/gu,
+    pattern: /disco_(?:repos|branches|boards|cards|card_types|artifacts|schedules)_[a-z0-9_]+/gu,
   },
   { name: 'ghost upload method', pattern: /disco_upload_materialize/gu },
   {
@@ -60,7 +59,7 @@ for (const sourceRoot of sourceRoots) {
 }
 
 if (failures.length > 0) {
-  console.error(failures.map(failure => `- ${failure}`).join('\n'));
+  console.error(failures.map((failure) => `- ${failure}`).join('\n'));
   process.exit(1);
 }
 

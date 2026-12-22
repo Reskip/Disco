@@ -111,7 +111,7 @@ function makeClient(schedules: Schedule[]) {
   const services = {
     schedules: {
       find: scheduleFind,
-      get: vi.fn(async (id:string) => schedules.find(s=>s.schedule_id===id)),
+      get: vi.fn(async (id: string) => schedules.find((s) => s.schedule_id === id)),
       patch: schedulePatch,
       remove: vi.fn(),
       on: vi.fn(),
@@ -145,7 +145,15 @@ describe('SchedulesManagementPanel', () => {
         hidden: removed,
         pausedByRemoval: removed,
         digest: 'x',
-        runs: [{ at: 1000, state: 'done' as const,usage:{model:'model',inputTokens:100,outputTokens:15,costUsd:0.1},output:'输出示例',summary:'判断依据' }],
+        runs: [
+          {
+            at: 1000,
+            state: 'done' as const,
+            usage: { model: 'model', inputTokens: 100, outputTokens: 15, costUsd: 0.1 },
+            output: '输出示例',
+            summary: '判断依据',
+          },
+        ],
       };
       const schedule = makeSchedule({
         name: '运动 · 同步',
@@ -184,7 +192,14 @@ describe('SchedulesManagementPanel', () => {
       next_run_at: fresh + 3600000,
       agentic_tool_config: {
         agentic_tool: 'codex',
-        widget: { id: 'w-1', action: 'sync', hidden: false, pausedByRemoval: false, digest: 'x', runs: [] },
+        widget: {
+          id: 'w-1',
+          action: 'sync',
+          hidden: false,
+          pausedByRemoval: false,
+          digest: 'x',
+          runs: [],
+        },
       },
     });
     const { client, services } = makeClient([schedule]);
@@ -192,7 +207,10 @@ describe('SchedulesManagementPanel', () => {
     renderPanel(client);
     fireEvent.click(await screen.findByRole('button', { name: '查看运行记录 个人汇总' }));
     expect(await screen.findByText('暂无运行记录')).toBeInTheDocument();
-    expect(document.querySelector('time')).toHaveAttribute('datetime', new Date(fresh).toISOString());
+    expect(document.querySelector('time')).toHaveAttribute(
+      'datetime',
+      new Date(fresh).toISOString()
+    );
     expect(screen.getByText('预计下次运行')).toBeInTheDocument();
   });
 

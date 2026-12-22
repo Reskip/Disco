@@ -10,12 +10,12 @@
  * See `docs/internal/in-conversation-widgets-design-2026-05-19.md`.
  */
 
-import type { DiscoClient, Message, WidgetMessageMetadata, WidgetType } from '@disco-live/client';
 import {
   CheckCircleOutlined,
   ExclamationCircleOutlined,
   MinusCircleOutlined,
 } from '@ant-design/icons';
+import type { DiscoClient, Message, WidgetMessageMetadata, WidgetType } from '@disco-live/client';
 import { Card, Space, Typography, theme } from 'antd';
 import type React from 'react';
 

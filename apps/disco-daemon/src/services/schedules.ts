@@ -21,8 +21,8 @@ import { AgentRepository, ScheduleRepository, type TenantScopeAwareDatabase } fr
 import { BadRequest } from '@disco/core/feathers';
 import { isInvalidModelConfigError } from '@disco/core/models';
 import type {
-  AuthenticatedParams,
   AgentID,
+  AuthenticatedParams,
   PersistedScheduleAgenticToolConfig,
   QueryParams,
   Schedule,
@@ -33,9 +33,9 @@ import type {
   UUID,
 } from '@disco/core/types';
 import { SCHEDULE_CREATE_WRITE_FIELDS, SCHEDULE_PATCH_WRITE_FIELDS } from '@disco/core/types';
-import { WIDGET_RUN_LIMIT } from '../home-widgets/plans.js';
 import { DrizzleService } from '../adapters/drizzle';
 import { isExecutorSessionTokenPayload } from '../auth/executor-session-token.js';
+import { WIDGET_RUN_LIMIT } from '../home-widgets/plans.js';
 import {
   materializedAgenticToolConfigurationToScheduleConfig,
   scheduleAgenticToolConfigToSource,
@@ -112,21 +112,24 @@ export class SchedulesService extends DrizzleService<
       return rows.filter((row) => !row.agentic_tool_config.widget);
     }
     // The list never needs model output. Fetch details only in the owner's run dialog.
-    return rows.map(row => this.widgetHistory(row, false));
+    return rows.map((row) => this.widgetHistory(row, false));
   }
 
   private widgetHistory(row: Schedule, details: boolean): Schedule {
     const widget = row.agentic_tool_config.widget;
     if (!widget) return row;
-    const runs = widget.runs.slice(0,WIDGET_RUN_LIMIT).map(r =>
-      details ? r : {at:r.at,state:r.state}
-    );
-    return {...row,agentic_tool_config:{...row.agentic_tool_config,widget:{...widget,runs}}};
+    const runs = widget.runs
+      .slice(0, WIDGET_RUN_LIMIT)
+      .map((r) => (details ? r : { at: r.at, state: r.state }));
+    return {
+      ...row,
+      agentic_tool_config: { ...row.agentic_tool_config, widget: { ...widget, runs } },
+    };
   }
 
-  override async get(id:string | number, params?: ScheduleParams) {
-    const schedule = await super.get(id,params);
-    return this.widgetHistory(schedule,true);
+  override async get(id: string | number, params?: ScheduleParams) {
+    const schedule = await super.get(id, params);
+    return this.widgetHistory(schedule, true);
   }
 
   private async validateConfig(

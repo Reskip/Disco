@@ -346,7 +346,7 @@ describe('Codex app-server thread adapter', () => {
       .mockResolvedValueOnce({ id: 'turn-2', result: {} })
       .mockResolvedValueOnce({ id: 'turn-3', result: {} });
     clientMocks.notifications = [
-      ...['turn-1', 'turn-2'].flatMap(turnId => [
+      ...['turn-1', 'turn-2'].flatMap((turnId) => [
         {
           method: 'error',
           params: { threadId: 'thread-1', turnId, message: 'HTTP 503 Service Unavailable' },
@@ -383,11 +383,11 @@ describe('Codex app-server thread adapter', () => {
     for await (const event of events) collected.push(event);
 
     expect(clientMocks.startTurn).toHaveBeenCalledTimes(3);
-    expect(collected.filter(event => event.type === 'capacity.retrying')).toEqual([
+    expect(collected.filter((event) => event.type === 'capacity.retrying')).toEqual([
       { type: 'capacity.retrying', attempt: 1, maxAttempts: 5, delayMs: 0 },
       { type: 'capacity.retrying', attempt: 2, maxAttempts: 5, delayMs: 0 },
     ]);
-    expect(collected.filter(event => event.type === 'capacity.recovered')).toHaveLength(1);
+    expect(collected.filter((event) => event.type === 'capacity.recovered')).toHaveLength(1);
     expect(collected.at(-1)?.type).toBe('turn.completed');
   });
 
@@ -435,11 +435,12 @@ describe('Codex app-server thread adapter', () => {
     for await (const event of events) collected.push(event);
 
     expect(clientMocks.startTurn).toHaveBeenCalledTimes(6);
-    expect(collected.filter(event => event.type === 'capacity.retrying')).toHaveLength(5);
+    expect(collected.filter((event) => event.type === 'capacity.retrying')).toHaveLength(5);
     expect(collected.at(-1)).toEqual({
       type: 'turn.failed',
       error: {
-        message: '远端模型服务持续繁忙，Disco 已完成自动重试但仍未恢复。请立即重试，或切换其他模型。',
+        message:
+          '远端模型服务持续繁忙，Disco 已完成自动重试但仍未恢复。请立即重试，或切换其他模型。',
       },
     });
   });
@@ -587,10 +588,10 @@ describe('Codex app-server thread adapter', () => {
         input: [expect.objectContaining({ text: expect.stringContaining('不要重复已经成功执行') })],
       })
     );
-    expect(collected.filter(event => event.type === 'item.started')).toHaveLength(1);
+    expect(collected.filter((event) => event.type === 'item.started')).toHaveLength(1);
     expect(
       collected.filter(
-        event => event.type === 'item.completed' && event.item.type === 'mcp_tool_call'
+        (event) => event.type === 'item.completed' && event.item.type === 'mcp_tool_call'
       )
     ).toHaveLength(1);
     expect(collected).toContainEqual(expect.objectContaining({ type: 'capacity.retrying' }));
@@ -603,7 +604,7 @@ describe('Codex app-server thread adapter', () => {
       .mockResolvedValueOnce({ id: 'turn-2', result: {} })
       .mockResolvedValueOnce({ id: 'turn-3', result: {} });
     clientMocks.notifications = [
-      ...['turn-1', 'turn-2'].flatMap(turnId => [
+      ...['turn-1', 'turn-2'].flatMap((turnId) => [
         {
           method: 'error',
           params: { threadId: 'thread-1', turnId, message: 'HTTP 503 Service Unavailable' },
@@ -651,7 +652,7 @@ describe('Codex app-server thread adapter', () => {
     const collected = [];
     for await (const event of events) collected.push(event);
 
-    expect(collected.filter(event => event.type === 'turn.completed')).toEqual([
+    expect(collected.filter((event) => event.type === 'turn.completed')).toEqual([
       {
         type: 'turn.completed',
         usage: {
@@ -732,7 +733,7 @@ describe('Codex app-server thread adapter', () => {
     const collected = [];
     for await (const event of events) collected.push(event);
 
-    expect(collected.filter(event => event.type === 'context.compacted')).toEqual([
+    expect(collected.filter((event) => event.type === 'context.compacted')).toEqual([
       { type: 'context.compacted', itemId: 'compact-1' },
     ]);
   });

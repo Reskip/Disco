@@ -1,6 +1,33 @@
-import type { Agent, Session } from '@disco-live/client';
+import type { Agent, DiscoClient, Session } from '@disco-live/client';
 import { discoStore } from '../store/discoStore';
 import { dropView, peekView, readView, viewScope, writeView } from '../utils/viewCache';
+
+// Socket.IO emits disconnect before rejecting pending calls. Invalidate them
+// synchronously and refresh once the replacement socket has authenticated.
+// 'connect' is too early, and in-place token rotation needs no refresh.
+export function watchSidebarConnection(
+  client: DiscoClient,
+  invalidate: () => void,
+  refresh: () => void
+) {
+  let waiting = client.io?.connected === false;
+  const disconnect = () => {
+    waiting = true;
+    invalidate();
+  };
+  const authenticated = () => {
+    if (!waiting || client.io?.connected === false) return;
+    waiting = false;
+    refresh();
+  };
+  client.io?.on('disconnect', disconnect);
+  client.on?.('authenticated', authenticated);
+  if (!waiting) refresh();
+  return () => {
+    client.io?.off('disconnect', disconnect);
+    client.off?.('authenticated', authenticated);
+  };
+}
 
 const key = 'sidebar:sessions';
 const restored = new WeakSet<Session>();

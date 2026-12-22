@@ -249,7 +249,8 @@ describe('completeMCPOAuthFlow token exchange', () => {
   );
 
   it('never copies code or state from an invalid callback URL into the thrown error', () => {
-    const callback = 'https://disco.example.test/mcp-servers/oauth-callback?code=CODE-SECRET&state=';
+    const callback =
+      'https://disco.example.test/mcp-servers/oauth-callback?code=CODE-SECRET&state=';
     expect(() => parseOAuthCallback(callback)).toThrow('Invalid OAuth callback URL');
     try {
       parseOAuthCallback(callback);

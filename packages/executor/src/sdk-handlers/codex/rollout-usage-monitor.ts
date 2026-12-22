@@ -268,7 +268,7 @@ export class CodexRolloutUsageMonitor {
       // entire new task to zero.
       this.baseline = accounting.last
         ? subtractCodexTokenUsage(accounting.cumulative, accounting.last)
-        : this.baseline ?? ZERO_USAGE;
+        : (this.baseline ?? ZERO_USAGE);
       this.observedCurrentTurn = true;
     } else if (!this.baseline) {
       this.baseline = ZERO_USAGE;

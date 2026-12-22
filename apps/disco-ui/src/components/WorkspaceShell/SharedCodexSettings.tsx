@@ -1,4 +1,4 @@
-import type { DiscoClient, AuthCheckResult, CodexAuthImportResult } from '@disco-live/client';
+import type { AuthCheckResult, CodexAuthImportResult, DiscoClient } from '@disco-live/client';
 import { Alert, Button, Popconfirm, Space, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { CodexDeviceSignIn } from '../CodexAuth/CodexDeviceSignIn';

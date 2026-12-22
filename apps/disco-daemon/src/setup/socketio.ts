@@ -69,18 +69,14 @@ export function getSocketAuthState(socket: Socket): SocketAuthState {
   const user = current.feathers?.user;
   const tenant = current.data?.tenant;
   if (user?._isServiceAccount === true || current.data?.isService === true) {
-    return tenant
-      ? { userId: null, isService: true, tenant }
-      : { userId: null, isService: true };
+    return tenant ? { userId: null, isService: true, tenant } : { userId: null, isService: true };
   }
   if (user?.user_id) {
     return tenant
       ? { userId: user.user_id, isService: false, tenant }
       : { userId: user.user_id, isService: false };
   }
-  return tenant
-    ? { userId: null, isService: false, tenant }
-    : { userId: null, isService: false };
+  return tenant ? { userId: null, isService: false, tenant } : { userId: null, isService: false };
 }
 
 function isAuthenticated(auth: SocketAuthState): boolean {
@@ -141,11 +137,7 @@ export function createSocketIOConfig(
           issuer: RUNTIME_JWT_ISSUER,
           audience: RUNTIME_JWT_AUDIENCE,
         }) as { sub: string; type?: string; role?: string };
-        if (
-          decoded.type !== undefined &&
-          decoded.type !== 'access' &&
-          decoded.type !== 'service'
-        ) {
+        if (decoded.type !== undefined && decoded.type !== 'access' && decoded.type !== 'service') {
           return next(new Error('Invalid token type'));
         }
 
@@ -175,10 +167,13 @@ export function createSocketIOConfig(
           return next();
         }
 
-        const user = await app.service('users').get(decoded.sub as import('@disco/core/types').UUID, {
-          ...(tenant ? { tenant } : {}),
-          authentication: { payload: decoded },
-        } as never);
+        const user = await app.service('users').get(
+          decoded.sub as import('@disco/core/types').UUID,
+          {
+            ...(tenant ? { tenant } : {}),
+            authentication: { payload: decoded },
+          } as never
+        );
         current.feathers = { user: tenant ? { ...user, tenant_id: tenant.tenant_id } : user };
         if (tenant) {
           current.data.tenant = tenant;
@@ -294,13 +289,16 @@ export function createSocketIOConfig(
       }
     });
 
-    const metricsInterval = setInterval(() => {
-      const disconnectedBeforeAuthentication = unauthenticatedDisconnects;
-      unauthenticatedDisconnects = 0;
-      console.log(
-        `ws_active_connections=${activeConnections} ws_unauthenticated_disconnects=${disconnectedBeforeAuthentication}`
-      );
-    }, 5 * 60 * 1000);
+    const metricsInterval = setInterval(
+      () => {
+        const disconnectedBeforeAuthentication = unauthenticatedDisconnects;
+        unauthenticatedDisconnects = 0;
+        console.log(
+          `ws_active_connections=${activeConnections} ws_unauthenticated_disconnects=${disconnectedBeforeAuthentication}`
+        );
+      },
+      5 * 60 * 1000
+    );
     metricsInterval.unref();
     io.engine.once('close', () => clearInterval(metricsInterval));
   };

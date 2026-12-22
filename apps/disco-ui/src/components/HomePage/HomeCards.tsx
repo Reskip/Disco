@@ -7,9 +7,9 @@ import { memo, useEffect, useState } from 'react';
 import { useDiscoStore } from '../../store/discoStore';
 import { selectSessionById } from '../../store/selectors';
 import { getSessionDisplayTitle } from '../../utils/sessionTitle';
-import {WidgetScene,type SceneFeedback} from './WidgetScene';
 import { tileName } from './homeLayout';
 import type { HomePageProps } from './types';
+import { type SceneFeedback, WidgetScene } from './WidgetScene';
 
 const SessionRow = memo(function SessionRow({
   session,
@@ -179,7 +179,13 @@ function MiniChart({ points, chart }: HomeWidgetView) {
   );
 }
 
-export function PrivateCard({ card, feedback }: { card?: HomeWidget;feedback?:(result:SceneFeedback)=>void }) {
+export function PrivateCard({
+  card,
+  feedback,
+}: {
+  card?: HomeWidget;
+  feedback?: (result: SceneFeedback) => void;
+}) {
   const v = card?.view;
   if (card && ((card.ui && v?.props !== undefined) || 'cachedScene' in card))
     return <WidgetScene card={card} feedback={feedback} />;
@@ -187,11 +193,7 @@ export function PrivateCard({ card, feedback }: { card?: HomeWidget;feedback?:(r
     <section className="home-extra">
       <strong>{card?.name || '自定义显示'}</strong>
       {!v ? (
-        <Empty
-          image={<PlusOutlined />}
-          styles={{ image: { height: 26 } }}
-          description="编辑控件"
-        />
+        <Empty image={<PlusOutlined />} styles={{ image: { height: 26 } }} description="编辑控件" />
       ) : (
         <>
           {v.value !== undefined && (

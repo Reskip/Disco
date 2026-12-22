@@ -1,10 +1,10 @@
-import type { DiscoClient, CodexDeviceAuthStatus } from '@disco-live/client';
 import {
   CheckCircleOutlined,
   CheckOutlined,
   CopyOutlined,
   LoadingOutlined,
 } from '@ant-design/icons';
+import type { CodexDeviceAuthStatus, DiscoClient } from '@disco-live/client';
 import { Alert, Button, Flex, Tooltip, Typography, theme } from 'antd';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useIdentityGuardedAsync } from '../../hooks/useIdentityGuardedAsync';

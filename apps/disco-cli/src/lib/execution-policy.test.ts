@@ -6,7 +6,11 @@ import { CONNECTED_DEPLOYMENT_COMMANDS, LOCAL_DEPLOYMENT_COMMANDS } from './comm
 import { executionPolicyFor } from './execution-policy';
 
 function commandIdFromPath(value: string): string {
-  return value.replaceAll('\\', '/').replace(/\.ts$/, '').replace(/\/index$/, '').replaceAll('/', ':');
+  return value
+    .replaceAll('\\', '/')
+    .replace(/\.ts$/, '')
+    .replace(/\/index$/, '')
+    .replaceAll('/', ':');
 }
 
 describe('executionPolicyFor', () => {

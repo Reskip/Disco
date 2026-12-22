@@ -44,13 +44,6 @@
   color: var(--ant-color-text);
 }
 
-.ant-segmented.disco-response-mode .ant-segmented-item-selected,
-.ant-segmented.disco-response-mode .ant-segmented-thumb {
-  background: color-mix(in srgb, var(--ant-color-primary) 16%, var(--ant-color-bg-elevated));
-  box-shadow: inset 0 0 0 1px var(--ant-color-primary);
-  font-weight: 600;
-}
-
 .disco-workspace-app .disco-home-action-button {
   border: 1px solid var(--ant-color-border-secondary);
   background: var(--ant-color-bg-elevated);
@@ -518,8 +511,7 @@
   }
 
   .disco-queue-item-actions .ant-btn,
-  .disco-queue-shelf-header,
-  .disco-workspace-app .disco-agent-chain-summary {
+  .disco-queue-shelf-header {
     min-height: 44px;
     min-width: 44px;
   }
@@ -676,7 +668,7 @@
 
 /* This is part of the assistant's message. No second card or table toolbar. */
 .disco-widget-proposal .inline-markdown [data-streamdown="table-wrapper"],
-.disco-widget-proposal .inline-markdown [data-streamdown="table-wrapper"] > div,
+:where(.disco-widget-proposal .inline-markdown) [data-streamdown="table-wrapper"] > div,
 .disco-widget-proposal .inline-markdown :is(table, thead, tbody, tr, th, td) {
   background: transparent;
   box-shadow: none;
@@ -685,7 +677,7 @@
   padding: 0;
 }
 
-.disco-widget-proposal .inline-markdown table {
+:where(.disco-widget-proposal) .inline-markdown table {
   table-layout: fixed;
   border-collapse: collapse;
   width: 100%;
@@ -762,7 +754,7 @@
   margin-top: 0;
 }
 
-.disco-message-markdown :is(.markdown-content, .inline-markdown) > :last-child {
+.disco-message-markdown :where(.markdown-content, .inline-markdown) > :last-child {
   margin-bottom: 0;
 }
 
@@ -1243,7 +1235,7 @@
   border: 1px solid var(--ant-color-border-secondary);
   border-radius: 10px;
 }
-.disco-photo-strip button[aria-pressed=true] {
+.disco-photo-strip button[aria-pressed="true"] {
   outline: 2px solid var(--ant-color-primary);
   outline-offset: 0;
 }
@@ -1261,27 +1253,45 @@
   object-fit: cover;
 }
 @media (max-width: 660px) {
-  .disco-message-gallery { --thumb-size: 44px; gap: 4px; }
-  .disco-message-gallery .disco-message-image-attachment { border-radius: 12px; }
+  .disco-message-gallery {
+    --thumb-size: 44px;
+    gap: 4px;
+  }
+  .disco-message-gallery .disco-message-image-attachment {
+    border-radius: 12px;
+  }
 }
 @media (hover: hover) {
-  .disco-message-gallery .disco-message-image-attachment:not(:focus-within,:hover) .disco-message-image-download {
+  .disco-message-gallery
+    .disco-message-image-attachment:not(:focus-within, :hover)
+    .disco-message-image-download {
     opacity: 0;
   }
 }
 
 /* The lightbox has its own download action. Keep controls off the artwork on touchscreens. */
 @media (hover: none) {
-  .disco-message-image-attachment .disco-message-image-download { display: none; }
+  .disco-message-image-attachment .disco-message-image-download {
+    display: none;
+  }
 }
 .widget-studio .disco-message-row.is-assistant .disco-image-option .disco-message-image-download {
   display: none;
 }
-.studio-image-letter { display: none; }
-.widget-studio .is-assistant .studio-image-letter { display: block; }
-.disco-message-row.is-assistant .disco-image-option { min-width: 0; }
+.studio-image-letter {
+  display: none;
+}
+.widget-studio .is-assistant .studio-image-letter {
+  display: block;
+}
+.disco-message-row.is-assistant .disco-image-option {
+  min-width: 0;
+}
 @media (hover: hover) {
-  .disco-message-row.is-assistant .disco-message-image-grid .disco-message-image-attachment:not(:focus-within,:hover) .disco-message-image-download {
+  .disco-message-row.is-assistant
+    .disco-message-image-grid
+    .disco-message-image-attachment:not(:focus-within, :hover)
+    .disco-message-image-download {
     opacity: 0;
   }
 }
@@ -1289,7 +1299,7 @@
   justify-content: flex-start;
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(2,minmax(0,1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1299,8 +1309,10 @@
   border-radius: 12px;
   aspect-ratio: auto;
 }
-.disco-message-row.is-assistant .disco-message-image-grid > .disco-message-image-attachment:only-child {
-  grid-column: 1/-1;
+.disco-message-row.is-assistant
+  .disco-message-image-grid
+  > .disco-message-image-attachment:only-child {
+  grid-column: 1 / -1;
 }
 .disco-message-row.is-assistant .disco-message-image-grid .disco-message-attachment-image {
   object-fit: contain;
@@ -1313,7 +1325,7 @@
 }
 @media (max-width: 650px) {
   .disco-message-row.is-assistant .disco-message-image-grid {
-    grid-template-columns: minmax(0,1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1415,6 +1427,12 @@
 @media (max-width: 420px) {
   .disco-agent-chain-summary {
     flex-wrap: wrap;
+  }
+}
+@media (max-width: 840px), (pointer: coarse) {
+  .disco-workspace-app .disco-agent-chain-summary {
+    min-height: 44px;
+    min-width: 44px;
   }
 }
 
@@ -1582,10 +1600,6 @@
   background: var(--ant-color-fill-quaternary);
 }
 
-.disco-tool-image-preview-item .disco-tool-image-preview-state {
-  min-height: 0;
-}
-
 .disco-tool-image-preview-item .ant-image {
   display: block;
   width: 100%;
@@ -1609,6 +1623,10 @@
   gap: 6px;
   color: var(--ant-color-text-tertiary);
   font-size: 12px;
+}
+
+.disco-tool-image-preview-item .disco-tool-image-preview-state {
+  min-height: 0;
 }
 
 .disco-tool-image-preview-state.is-inline {
@@ -2283,7 +2301,6 @@
   .disco-capability-toolbar .ant-segmented {
     grid-column: 1 / -1;
   }
-
 }
 
 /* Compact, fixed-height capability manager. The list scrolls inside the
@@ -2323,6 +2340,13 @@
 
 .disco-capability-toolbar .ant-segmented-item-selected {
   box-shadow: none !important;
+}
+
+.ant-segmented.disco-response-mode .ant-segmented-item-selected,
+.ant-segmented.disco-response-mode .ant-segmented-thumb {
+  background: color-mix(in srgb, var(--ant-color-primary) 16%, var(--ant-color-bg-elevated));
+  box-shadow: inset 0 0 0 1px var(--ant-color-primary);
+  font-weight: 600;
 }
 
 .disco-capability-workspace {
@@ -2682,7 +2706,6 @@
     align-self: flex-start;
     margin: -6px 0 8px;
   }
-
 }
 
 .disco-workspace-main {

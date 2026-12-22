@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { vectorBytes } from './VectorFlow';
 
 describe('vector data movement', () => {
-  it.each([16, 32, 64])('requires matching precision and expression for FP%i', bits => {
+  it.each([16, 32, 64])('requires matching precision and expression for FP%i', (bits) => {
     const b = bits / 8;
     const formula = {
       expression: '1 / (' + [b, b, b].join(' + ') + ')',

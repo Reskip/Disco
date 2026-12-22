@@ -13,7 +13,12 @@ import { discoStore } from '../store/discoStore';
 import { createInitialLoadDebugTimer, isInitialLoadDebugEnabled } from '../utils/initialLoadDebug';
 import { TOKENS_REFRESHED_EVENT } from '../utils/singleFlightRefresh';
 import { dropView, viewScope } from '../utils/viewCache';
-import { includeSessionPreviews, isSessionPreview, watchSidebarSessions } from './sidebarSnapshots';
+import {
+  includeSessionPreviews,
+  isSessionPreview,
+  watchSidebarConnection,
+  watchSidebarSessions,
+} from './sidebarSnapshots';
 
 export type LoadingStage = 'idle' | 'fetching' | 'indexing';
 
@@ -388,20 +393,13 @@ export function useConversationData(
     };
     toolSettings.on('created', updateToolSetting);
     toolSettings.on('patched', updateToolSetting);
-    // A transport connection precedes JWT validation. Refresh once per
-    // authenticated reconnect, never on an in-place token rotation.
-    let disconnected = false;
-    const markDisconnected = () => {
-      disconnected = true;
-    };
-    const onAuthenticated = () => {
-      if (!disconnected) return;
-      disconnected = false;
-      void refetch();
-    };
-    client.io.on('disconnect', markDisconnected);
-    client.on('authenticated', onAuthenticated);
-    void refetch();
+    const stop = watchSidebarConnection(
+      client,
+      () => {
+        refreshGeneration.current++;
+      },
+      refetch
+    );
 
     return () => {
       refreshGeneration.current += 1;
@@ -425,8 +423,7 @@ export function useConversationData(
       removeListener(sessionMcpServers, 'removed', realtime.sessionMcpRemoved);
       removeListener(toolSettings, 'created', updateToolSetting);
       removeListener(toolSettings, 'patched', updateToolSetting);
-      client.io.off('disconnect', markDisconnected);
-      client.off('authenticated', onAuthenticated);
+      stop();
     };
   }, [client, enabled, refetch, scope]);
 

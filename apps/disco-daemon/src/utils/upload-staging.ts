@@ -8,7 +8,10 @@ import { configureUploadLimits, getUploadDirectory } from './upload.js';
 import { DEFAULT_UPLOAD_MAX_BYTES } from './upload-staging-defaults.js';
 
 export type UploadStagingStoreFactory = () => UploadStagingStore;
-export type S3UploadStagingStoreFactory = (location: URL, config: DiscoConfig) => UploadStagingStore;
+export type S3UploadStagingStoreFactory = (
+  location: URL,
+  config: DiscoConfig
+) => UploadStagingStore;
 
 /** Resolve Disco's managed upload namespace below a local storage base. */
 export function resolveLocalUploadDirectory(
@@ -41,8 +44,7 @@ export function configureUploadStagingStoreFromConfig(
 ): void {
   const location = config.uploads?.location ?? '~/.disco';
   const configuredMaxMb = config.uploads?.max_file_size_mb ?? 0;
-  const maxBytes =
-    configuredMaxMb === 0 ? DEFAULT_UPLOAD_MAX_BYTES : configuredMaxMb * 1024 * 1024;
+  const maxBytes = configuredMaxMb === 0 ? DEFAULT_UPLOAD_MAX_BYTES : configuredMaxMb * 1024 * 1024;
   configureUploadLimits(maxBytes);
   // Attachments are durable by default. Operators can still opt into a finite
   // retention window by setting a positive max_age_days value.

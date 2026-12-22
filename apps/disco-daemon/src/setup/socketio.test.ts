@@ -237,13 +237,15 @@ describe('Feathers publication channels', () => {
     );
 
     expect(app.channelMap.get('authenticated')?.join).toHaveBeenCalledWith(connection);
-    expect(app.channelMap.get(tenantChannelName('tenant-a'))?.join).toHaveBeenCalledWith(connection);
-    expect(app.channelMap.get(tenantUserChannelName('tenant-a', 'user-a'))?.join).toHaveBeenCalledWith(
+    expect(app.channelMap.get(tenantChannelName('tenant-a'))?.join).toHaveBeenCalledWith(
       connection
     );
-    expect(app.channelMap.get(executorTaskChannelName('tenant-a', taskId))?.join).toHaveBeenCalledWith(
-      connection
-    );
+    expect(
+      app.channelMap.get(tenantUserChannelName('tenant-a', 'user-a'))?.join
+    ).toHaveBeenCalledWith(connection);
+    expect(
+      app.channelMap.get(executorTaskChannelName('tenant-a', taskId))?.join
+    ).toHaveBeenCalledWith(connection);
   });
 
   it('removes every current channel family on logout', () => {

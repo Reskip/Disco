@@ -1,4 +1,4 @@
-import { sessionPath, type SessionID } from '@disco-live/client';
+import { type SessionID, sessionPath } from '@disco-live/client';
 import { useCallback, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -31,7 +31,8 @@ export function useAppNavigation(): AppNavigation {
   );
 
   const goToSession = useCallback(
-    (sessionId: string, opts?: NavigationOpts) => pushPath(sessionPath(sessionId as SessionID), opts),
+    (sessionId: string, opts?: NavigationOpts) =>
+      pushPath(sessionPath(sessionId as SessionID), opts),
     [pushPath]
   );
   const goHome = useCallback((opts?: NavigationOpts) => pushPath('/', opts), [pushPath]);

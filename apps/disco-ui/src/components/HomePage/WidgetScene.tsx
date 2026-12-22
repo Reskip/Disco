@@ -1,9 +1,9 @@
 import type { HomeWidget } from '@disco/core/types';
 import { Button, Spin, theme } from 'antd';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { widgetPalette } from './widgetPalette';
 import { discoTheme, useOptionalTheme } from '../../contexts/ThemeContext';
 import { peekView, readView, viewScope, writeView } from '../../utils/viewCache';
+import { widgetPalette } from './widgetPalette';
 export const PreviewMode = createContext<'dark' | 'light' | undefined>(undefined);
 
 import { getDaemonUrl } from '../../config/daemon';

@@ -1,10 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import type {
   DiscoSkillAuditAction,
   DiscoSkillAuditRecord,
   DiscoSkillLifecycleRecord,
   UserID,
 } from '@disco/core/types';
-import { randomUUID } from 'node:crypto';
 import type { Database } from '../client';
 import { AppVariableRepository } from './app-variables';
 

@@ -4,9 +4,7 @@ import { getRouterBasename, uiRouteHref } from './uiRoutes';
 describe('uiRoutes', () => {
   it('uses the /ui basename when the UI is mounted under /ui', () => {
     expect(getRouterBasename('/ui/', '/ui/')).toBe('/ui');
-    expect(uiRouteHref('/a/artifact/fullscreen', '/ui/', '/ui/')).toBe(
-      '/ui/a/artifact/fullscreen'
-    );
+    expect(uiRouteHref('/a/artifact/fullscreen', '/ui/', '/ui/')).toBe('/ui/a/artifact/fullscreen');
   });
 
   it('uses root routes when a bundled /ui build is reverse-proxied at the origin root', () => {

@@ -30,26 +30,31 @@ describe('GroupRepository', () => {
     expect(updated).toMatchObject({ name: 'Research Operators', archived: true });
     expect(await groups.findAll({ archived: true })).toHaveLength(1);
 
-    await expect(groups.delete(group.group_id)).resolves.toMatchObject({ group_id: group.group_id });
+    await expect(groups.delete(group.group_id)).resolves.toMatchObject({
+      group_id: group.group_id,
+    });
     await expect(groups.findById(group.group_id)).resolves.toBeNull();
   });
 
-  dbTest('manages idempotent user membership without granting resource visibility', async ({ db }) => {
-    const users = new UsersRepository(db);
-    const groups = new GroupRepository(db);
-    const ownerId = await makeUser(users, 'membership-owner@example.com');
-    const memberId = await makeUser(users, 'membership-member@example.com');
-    const group = await groups.create({ name: 'Family', created_by: ownerId });
+  dbTest(
+    'manages idempotent user membership without granting resource visibility',
+    async ({ db }) => {
+      const users = new UsersRepository(db);
+      const groups = new GroupRepository(db);
+      const ownerId = await makeUser(users, 'membership-owner@example.com');
+      const memberId = await makeUser(users, 'membership-member@example.com');
+      const group = await groups.create({ name: 'Family', created_by: ownerId });
 
-    const first = await groups.addMember(group.group_id, memberId, ownerId);
-    const second = await groups.addMember(group.group_id, memberId, ownerId);
-    expect(second).toEqual(first);
-    expect(await groups.getGroupIdsForUser(memberId)).toEqual([group.group_id]);
-    expect(await groups.listMemberships({ group_id: group.group_id })).toHaveLength(1);
+      const first = await groups.addMember(group.group_id, memberId, ownerId);
+      const second = await groups.addMember(group.group_id, memberId, ownerId);
+      expect(second).toEqual(first);
+      expect(await groups.getGroupIdsForUser(memberId)).toEqual([group.group_id]);
+      expect(await groups.listMemberships({ group_id: group.group_id })).toHaveLength(1);
 
-    await expect(groups.removeMember(group.group_id, memberId)).resolves.toMatchObject({
-      user_id: memberId,
-    });
-    await expect(groups.removeMember(group.group_id, memberId)).resolves.toBeNull();
-  });
+      await expect(groups.removeMember(group.group_id, memberId)).resolves.toMatchObject({
+        user_id: memberId,
+      });
+      await expect(groups.removeMember(group.group_id, memberId)).resolves.toBeNull();
+    }
+  );
 });

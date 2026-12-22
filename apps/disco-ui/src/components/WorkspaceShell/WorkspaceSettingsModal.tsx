@@ -302,18 +302,28 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     setSkillsLoading(true);
     setSkillsError(null);
     try {
-      const result = await client.service('codex-skills').find({ query: {include_agent_skills: true} });
+      const result = await client
+        .service('codex-skills')
+        .find({ query: { include_agent_skills: true } });
       if (request !== skillRequest.current) return;
       setSkills(Array.isArray(result) ? result : result.data);
     } catch (error) {
-      if (request === skillRequest.current) setSkillsError(error instanceof Error ? error.message : '技能列表加载失败');
+      if (request === skillRequest.current)
+        setSkillsError(error instanceof Error ? error.message : '技能列表加载失败');
     } finally {
       if (request === skillRequest.current) setSkillsLoading(false);
     }
   }, [client]);
 
   useEffect(() => {
-    if (!open || activeSettingsTab !== 'skills' || !client) return;
+    if (
+      !open ||
+      activeSettingsTab !== 'skills' ||
+      !client ||
+      !currentUser?.user_id ||
+      !currentUser.role
+    )
+      return;
     void loadSkills();
     const agents = client.service('agents');
     agents?.on?.('patched', loadSkills);
@@ -511,7 +521,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     setSkillsError(null);
     try {
       if (skill.agent) {
-        await client.service('agent-capabilities').patch(skill.agent.capabilityId, {enabled}, {query:{agent_id:skill.agent.id}});
+        await client
+          .service('agent-capabilities')
+          .patch(skill.agent.capabilityId, { enabled }, { query: { agent_id: skill.agent.id } });
         await loadSkills();
         return;
       }
@@ -527,7 +539,8 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   const canManageSkill = (skill: CodexSkillCatalogEntry) =>
     skill.source === 'codex-sync'
       ? currentUserIsSuperadmin
-      : !!currentUser && (skill.lifecycle ? skill.lifecycle.owner_user_id === currentUser.user_id : !!skill.agent);
+      : !!currentUser &&
+        (skill.lifecycle ? skill.lifecycle.owner_user_id === currentUser.user_id : !!skill.agent);
 
   const uninstallSkill = async (skill: CodexSkillCatalogEntry): Promise<boolean> => {
     if (!client || !skill.lifecycle || !canManageSkill(skill)) return false;

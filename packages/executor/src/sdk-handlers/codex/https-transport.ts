@@ -60,7 +60,7 @@ export function discoverHeadlessDisabledCodexSkillFiles(
   const homes = new Set(
     [env.CODEX_HOME, env.DISCO_HOST_CODEX_HOME, path.join(os.homedir(), '.codex')]
       .filter((value): value is string => !!value)
-      .map(value => path.resolve(value))
+      .map((value) => path.resolve(value))
   );
   const result = new Set<string>();
 
@@ -174,7 +174,7 @@ export function buildHeadlessCodexCliConfigArgs(
 ): string[] {
   const skillEntries = mergeManagedSkillEntries(managedEntries, disabledSkillFiles);
   return [
-    ...HEADLESS_DISABLED_CODEX_PLUGINS.flatMap(plugin => [
+    ...HEADLESS_DISABLED_CODEX_PLUGINS.flatMap((plugin) => [
       '-c',
       `plugins.${JSON.stringify(plugin)}.enabled=false`,
     ]),
@@ -196,7 +196,7 @@ export function buildHeadlessCodexCliConfigArgs(
           '-c',
           `skills.config=[${skillEntries
             .map(
-              entry =>
+              (entry) =>
                 `{path=${JSON.stringify(entry.path.replace(/\\/g, '/'))},enabled=${entry.enabled}}`
             )
             .join(',')}]`,
@@ -226,7 +226,7 @@ export function buildCodexHttpsTransportConfig(input: {
       : {};
   const existingPlugins = objectValue(input.config?.plugins);
   const headlessPlugins = Object.fromEntries(
-    HEADLESS_DISABLED_CODEX_PLUGINS.map(plugin => [
+    HEADLESS_DISABLED_CODEX_PLUGINS.map((plugin) => [
       plugin,
       { ...objectValue(existingPlugins[plugin]), enabled: false },
     ])
@@ -278,7 +278,7 @@ export function buildCodexHttpsTransportConfig(input: {
             ...existingSkills,
             config: [
               ...existingSkillConfig,
-              ...managedSkillEntries.map(entry => ({
+              ...managedSkillEntries.map((entry) => ({
                 path: entry.path.replace(/\\/g, '/'),
                 enabled: entry.enabled,
               })),

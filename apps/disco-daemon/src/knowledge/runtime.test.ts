@@ -7,16 +7,16 @@ import { getConfigPath, getUserWorkspacesRoot } from '@disco/core/config';
 import {
   createDatabaseAsync,
   deleteFrom,
-  insert,
   eq,
-  update,
-  sessions,
+  insert,
   messages,
   runMigrations,
   SessionRepository,
+  sessions,
   type TenantScopeAwareDatabase,
   UploadRepository,
   UsersRepository,
+  update,
 } from '@disco/core/db';
 import {
   type KnowledgeOwner,
@@ -31,7 +31,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as documents from './documents';
 import { extractCases } from './editorial';
 import { OpenVikingError } from './openviking';
-import { approvedTranscriptCwd, knowledgePaths, KnowledgeRuntime } from './runtime';
+import { approvedTranscriptCwd, KnowledgeRuntime, knowledgePaths } from './runtime';
 
 // SQLite has no write gate. Preserve the real repositories and emulate only
 // PostgreSQL's active tenant gate at its existing enforcement seam.

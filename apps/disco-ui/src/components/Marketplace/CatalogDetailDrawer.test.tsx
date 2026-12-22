@@ -34,9 +34,7 @@ const LINEAR = {
   permission_disclosure: 'Reads and writes issues in the Linear workspaces you authorise.',
 } as unknown as MCPCatalogEntry;
 
-const SESSIONS = [
-  { session_id: 'session-1', title: 'Research session' },
-] as unknown as Session[];
+const SESSIONS = [{ session_id: 'session-1', title: 'Research session' }] as unknown as Session[];
 
 function renderDrawer(entry: MCPCatalogEntry) {
   const view = render(

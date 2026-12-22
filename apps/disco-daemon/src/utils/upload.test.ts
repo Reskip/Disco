@@ -129,11 +129,7 @@ describe('upload ingress policy', () => {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Missing test server address');
       const form = new FormData();
-      form.append(
-        'files',
-        new Blob(['x'], { type: 'application/octet-stream' }),
-        '外壳.SLDPRT'
-      );
+      form.append('files', new Blob(['x'], { type: 'application/octet-stream' }), '外壳.SLDPRT');
       const response = await fetch(`http://127.0.0.1:${address.port}/upload`, {
         method: 'POST',
         body: form,

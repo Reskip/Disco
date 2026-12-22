@@ -375,7 +375,9 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
    */
   private scheduleTitleRefinement(task: Task, provisionalTitle: string, params?: TaskParams): void {
     const config = this.app.get?.('config');
-    const prompt = extractTitlePromptText(task.full_prompt || '').trim().slice(0, 4000);
+    const prompt = extractTitlePromptText(task.full_prompt || '')
+      .trim()
+      .slice(0, 4000);
     // Object.create-based unit fixtures intentionally have no runtime DB/config.
     if (!this.db || !config || !task.created_by || !prompt) return;
 
@@ -510,7 +512,9 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
               logPrefix: '[TokenPricingExecutor]',
             }
           );
-          const data = result.success ? (result.data as Record<string, unknown> | undefined) : undefined;
+          const data = result.success
+            ? (result.data as Record<string, unknown> | undefined)
+            : undefined;
           const input = Number(data?.inputUsdPerMillion);
           const cached = Number(data?.cachedInputUsdPerMillion);
           const output = Number(data?.outputUsdPerMillion);

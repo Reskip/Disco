@@ -12,8 +12,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveAgenticToolSelectionPolicy } from '@disco/core/agentic-integrations';
 import {
-  type DiscoConfig,
   createInitialConfig,
+  type DiscoConfig,
   getConfigPath,
   getDaemonUrl,
   getDefaultConfig,
@@ -27,8 +27,8 @@ import {
   runMigrations,
 } from '@disco/core/db';
 import {
-  DISCO_TELEMETRY_DOCS_URL,
   createOpenSourceTelemetryLogger,
+  DISCO_TELEMETRY_DOCS_URL,
   generateTelemetryInstanceId,
   isTelemetryFullyDisabledByEnv,
   loadOpenSourceTelemetryDiscoVersion,

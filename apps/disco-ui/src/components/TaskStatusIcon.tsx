@@ -1,4 +1,3 @@
-import { type SessionStatus, TaskStatus } from '@disco-live/client';
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,
@@ -8,6 +7,7 @@ import {
   PauseCircleOutlined,
   QuestionCircleOutlined,
 } from '@ant-design/icons';
+import { type SessionStatus, TaskStatus } from '@disco-live/client';
 import { Spin, theme } from 'antd';
 import type React from 'react';
 

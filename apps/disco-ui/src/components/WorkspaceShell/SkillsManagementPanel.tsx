@@ -66,7 +66,12 @@ export function SkillsManagementPanel({
   const visibleSkills = useMemo(
     () =>
       accountSkills.filter((skill) => {
-        if (showOfficial && skillSourceFilter !== 'all' && (skill.source === 'codex-sync' ? 'codex-sync' : 'disco-local') !== skillSourceFilter) return false;
+        if (
+          showOfficial &&
+          skillSourceFilter !== 'all' &&
+          (skill.source === 'codex-sync' ? 'codex-sync' : 'disco-local') !== skillSourceFilter
+        )
+          return false;
         if (skillStatusFilter === 'enabled' && !skill.enabled) return false;
         if (skillStatusFilter === 'disabled' && skill.enabled) return false;
         if (!normalizedSearch) return true;
@@ -83,7 +88,9 @@ export function SkillsManagementPanel({
   }, [selectedSkillId, visibleSkills]);
 
   const selectedSkill = visibleSkills.find((skill) => skill.id === selectedSkillId) ?? null;
-  const enabledSkillCount = accountSkills.filter((skill) => skill.enabled && skill.available).length;
+  const enabledSkillCount = accountSkills.filter(
+    (skill) => skill.enabled && skill.available
+  ).length;
   const availableSkillCount = accountSkills.filter((skill) => skill.available).length;
 
   return (
@@ -106,16 +113,18 @@ export function SkillsManagementPanel({
       )}
 
       <section className="disco-capability-workspace" aria-label="技能库">
-        <div className={`disco-capability-toolbar ${showOfficial ? "" : "is-personal"}`}>
-          {showOfficial && <Segmented
-            value={skillSourceFilter}
-            onChange={(value) => onSkillSourceFilterChange(value as SkillSourceFilter)}
-            options={[
-              { label: '全部来源', value: 'all' },
-              { label: 'Codex', value: 'codex-sync' },
-              { label: 'Disco', value: 'disco-local' },
-            ]}
-          />}
+        <div className={`disco-capability-toolbar ${showOfficial ? '' : 'is-personal'}`}>
+          {showOfficial && (
+            <Segmented
+              value={skillSourceFilter}
+              onChange={(value) => onSkillSourceFilterChange(value as SkillSourceFilter)}
+              options={[
+                { label: '全部来源', value: 'all' },
+                { label: 'Codex', value: 'codex-sync' },
+                { label: 'Disco', value: 'disco-local' },
+              ]}
+            />
+          )}
           <Segmented
             value={skillStatusFilter}
             onChange={(value) => setSkillStatusFilter(value as SkillStatusFilter)}
@@ -190,7 +199,7 @@ export function SkillsManagementPanel({
                     </button>
                     <Switch
                       size="small"
-                      aria-label={`启用 ${skill.name}${skill.agent ? " · " + skill.agent.name : ""}`}
+                      aria-label={`启用 ${skill.name}${skill.agent ? ' · ' + skill.agent.name : ''}`}
                       checked={skill.enabled}
                       loading={togglingId === skill.id}
                       disabled={!canManageSkill(skill) || !skill.available || togglingId !== null}
@@ -291,8 +300,7 @@ export function SkillsManagementPanel({
         okButtonProps={{
           danger: true,
           loading: uninstalling,
-          disabled:
-            !uninstallSkill || uninstallConfirmation.trim() !== uninstallSkill.name,
+          disabled: !uninstallSkill || uninstallConfirmation.trim() !== uninstallSkill.name,
         }}
         onCancel={() => {
           if (uninstalling) return;

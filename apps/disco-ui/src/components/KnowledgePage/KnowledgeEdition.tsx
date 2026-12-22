@@ -8,6 +8,7 @@ import { Button, Collapse, Flex, Image, Space, Typography, theme } from 'antd';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { viewScope, writeView } from '../../utils/viewCache';
 import { usePhotoGroup, usePhotoPreview } from '../PhotoViewer';
+import { CitationPane, containsHit, numberEvidence, Quotation } from './KnowledgeCitations';
 import { KnowledgeInteractive } from './KnowledgeInteractive';
 import { KnowledgeNoteContent } from './KnowledgeNoteContent';
 import { knowledgeApi } from './knowledgeApi';
@@ -25,7 +26,6 @@ import {
 } from './wikiCache';
 import { wikiPath } from './wikiPath';
 
-import { containsHit, numberEvidence, Quotation, CitationPane } from './KnowledgeCitations';
 type Open = (id: string, match?: KnowledgeEntry['searchMatch']) => void;
 type Row = KnowledgeEdition['paragraphs'][number];
 function readableExpression(value: string) {

@@ -145,9 +145,7 @@ export function extractCodexTokenCountUsageFromEvent(
       : undefined;
   if (!info) return undefined;
 
-  const cumulative = extractCodexTokenUsage(
-    info.total_token_usage ?? info.totalTokenUsage
-  );
+  const cumulative = extractCodexTokenUsage(info.total_token_usage ?? info.totalTokenUsage);
   if (!cumulative) return undefined;
   const last = extractCodexTokenUsage(info.last_token_usage ?? info.lastTokenUsage);
   return { cumulative, ...(last ? { last } : {}) };
@@ -225,7 +223,7 @@ export function extractCodexContextWindowUsage(raw: unknown): number | undefined
  *       info: {
  *         last_token_usage:  { input_tokens, cached_input_tokens, output_tokens,
  *                              reasoning_output_tokens, total_tokens },
-   *         total_token_usage: { ...same fields, cumulative for the active turn },
+ *         total_token_usage: { ...same fields, cumulative for the active turn },
  *         model_context_window: number
  *       }
  *     }

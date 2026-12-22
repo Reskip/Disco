@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { assertSessionOwnedByActor, ensureCanPromptTargetSession } from './session-authorization.js';
+import {
+  assertSessionOwnedByActor,
+  ensureCanPromptTargetSession,
+} from './session-authorization.js';
 
 function session(createdBy: string) {
   return {

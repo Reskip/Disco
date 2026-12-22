@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { refreshMock } = vi.hoisted(() => ({ refreshMock: vi.fn() }));
 
-vi.mock('@disco-live/client', async importOriginal => ({
+vi.mock('@disco-live/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@disco-live/client')>()),
   createRestClient: vi.fn(),
 }));
 
-vi.mock('./singleFlightRefresh', async importOriginal => ({
+vi.mock('./singleFlightRefresh', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./singleFlightRefresh')>()),
   refreshTokensSingleFlight: refreshMock,
 }));

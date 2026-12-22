@@ -1,6 +1,3 @@
-import { overviewFromEntries, summarizeLibrary } from './library-catalog.js';
-import { queuedProgress } from './summary-queue.js';
-import { activityFor, compareTurns, rebaseEdition } from './conversation-delta.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, type Dirent, type ReadStream, type Stats } from 'node:fs';
 import {
@@ -35,9 +32,11 @@ import type {
   KnowledgeSummaryProgress,
 } from '@disco/core/types';
 import { category, classified } from './categories.js';
+import { activityFor, compareTurns, rebaseEdition } from './conversation-delta.js';
 import { planArticles } from './editorial.js';
 import { knowledgeExportGuide } from './export-catalog.js';
 import { articleVersion, parseBatch, type StoredBatch } from './hourly-batch.js';
+import { overviewFromEntries, summarizeLibrary } from './library-catalog.js';
 import {
   hasProcessingIssue,
   materialType,
@@ -47,6 +46,7 @@ import {
 } from './organization.js';
 import { knowledgeSearchEvidence } from './search.js';
 import type { HostAttachmentReference } from './sources.js';
+import { queuedProgress } from './summary-queue.js';
 import { wikiQuery, wikiQuoteIndex, wikiSnippet } from './wiki-search.js';
 
 interface StoredEntry extends KnowledgeEntry {
@@ -950,8 +950,7 @@ export class KnowledgeLibrary {
       if ((await this.deletedEntries(base)).some((item) => item.id === id)) return;
       const e = await this.metadata(base, id);
       if (
-        !e ||
-        e.source !== 'codex' ||
+        e?.source !== 'codex' ||
         e.kind !== 'conversation' ||
         e.humanEdited ||
         e.historical ||
@@ -1621,8 +1620,7 @@ export class KnowledgeLibrary {
     return this.exclusive(owner, async (base) => {
       const entry = await this.metadata(base, id);
       if (
-        !entry ||
-        entry.source !== 'codex' ||
+        entry?.source !== 'codex' ||
         entry.kind !== 'conversation' ||
         entry.sourceVersion?.kind !== 'codex-sqlite' ||
         entry.sourceVersion.signature !== signature ||
@@ -1954,8 +1952,7 @@ export class KnowledgeLibrary {
     return this.exclusive(owner, async (base) => {
       const entry = await this.metadata(base, id);
       if (
-        !entry ||
-        entry.kind !== 'conversation' ||
+        entry?.kind !== 'conversation' ||
         entry.sourceVersion?.signature !== signature ||
         entry.conversation
       )
@@ -2008,8 +2005,7 @@ export class KnowledgeLibrary {
     return this.exclusive(owner, async (base) => {
       const entry = await this.metadata(base, id);
       if (
-        !entry ||
-        entry.kind !== 'conversation' ||
+        entry?.kind !== 'conversation' ||
         entry.historical ||
         entry.emptyConversation ||
         entry.conversation?.removed ||

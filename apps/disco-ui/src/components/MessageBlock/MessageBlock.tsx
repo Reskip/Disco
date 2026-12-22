@@ -25,9 +25,9 @@ import {
   type User,
 } from '@disco-live/client';
 import { Button, theme } from 'antd';
-
 import React, { useEffect, useRef, useState } from 'react';
 import { MOBILE_WORKSPACE_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
+import { occurrenceKey } from '../../utils/occurrenceKey';
 import { getToolDisplayName } from '../../utils/toolDisplayName';
 import { toolResultToDisplayText } from '../../utils/toolResultToDisplayText';
 import { CollapsibleMarkdown } from '../CollapsibleText/CollapsibleMarkdown';
@@ -80,6 +80,10 @@ interface TextBlock {
 }
 
 type MessageSurfaceBlock = TextBlock | FileCitationContentBlock;
+
+function citationIdentity(citation: FileCitationContentBlock) {
+  return JSON.stringify([citation.upload_ref ?? citation.filename, citation.locator]);
+}
 
 function legacyCitationMarker(citation: FileCitationContentBlock): string {
   const locator = formatFileCitationLocator(citation.locator);
@@ -525,6 +529,7 @@ function MessageTextSurface({
   const renderAsStreaming = isStreaming || smoothText !== displayText;
   const shouldTruncate = isUser && legacyCitations.visibleText.split('\n').length > 16;
 
+  const segmentKey = occurrenceKey();
   if (
     !legacyCitations.visibleText &&
     parsed.attachments.length === 0 &&
@@ -551,15 +556,15 @@ function MessageTextSurface({
         }`}
       >
         <MessageAttachments attachments={parsed.attachments} assistant={!isUser} />
-        {legacyCitations.segments.map((segment, index) =>
+        {legacyCitations.segments.map((segment) =>
           segment.type === 'file_citation' ? (
             <MessageFileCitations
-              key={`citation:${segment.upload_ref ?? segment.filename}:${index}`}
+              key={segmentKey(citationIdentity(segment))}
               citations={[segment]}
             />
           ) : segment.text.trim() ? (
             <CopyableContent
-              key={`text:${index}`}
+              key={segmentKey('text')}
               textContent={segment.text}
               copyTooltip="复制消息"
             >
@@ -628,12 +633,13 @@ function MessageSurfaceSequence({
     }
   }
 
+  const groupKey = occurrenceKey();
   return (
     <>
-      {groups.map((group, index) =>
+      {groups.map((group) =>
         group.type === 'text' ? (
           <MessageTextSurface
-            key={`text:${index}`}
+            key={groupKey('text')}
             texts={group.texts}
             isUser={isUser}
             isCallback={isCallback}
@@ -645,7 +651,7 @@ function MessageSurfaceSequence({
           />
         ) : (
           <div
-            key={`citations:${index}`}
+            key={groupKey(citationIdentity(group.citations[0]))}
             className={[
               'disco-message-row',
               isUser ? 'is-user' : 'is-assistant',

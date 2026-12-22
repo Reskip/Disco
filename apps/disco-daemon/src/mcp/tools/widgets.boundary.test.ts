@@ -246,12 +246,25 @@ describe('widget MCP/service boundary', () => {
 
   it('keeps studio clarification and credentials in chat without minting a form', async () => {
     const fixture = makeBoundaryApp();
-    await callThroughMcp(fixture.app, 'disco_widgets_request_env_vars', {
-      names: ['HUBSPOT_API_KEY'], reason: '连接来源',
-    }, true);
-    await callThroughMcp(fixture.app, 'disco_ask_questions', {
-      questions: [{ id: 'mode', question: '你想看哪一个？', options: [{ label: 'A' }, { label: 'B' }] }],
-    }, true);
+    await callThroughMcp(
+      fixture.app,
+      'disco_widgets_request_env_vars',
+      {
+        names: ['HUBSPOT_API_KEY'],
+        reason: '连接来源',
+      },
+      true
+    );
+    await callThroughMcp(
+      fixture.app,
+      'disco_ask_questions',
+      {
+        questions: [
+          { id: 'mode', question: '你想看哪一个？', options: [{ label: 'A' }, { label: 'B' }] },
+        ],
+      },
+      true
+    );
     expect(fixture.createdEvents).toHaveLength(0);
     expect(fixture.rows.size).toBe(0);
   });

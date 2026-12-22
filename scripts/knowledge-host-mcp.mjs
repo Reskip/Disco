@@ -294,9 +294,13 @@ export function createKnowledgeHostClient(config, fetcher = fetch) {
   };
 }
 
+export function knowledgeHostConfigPath() {
+  // biome-ignore lint/suspicious/noUndeclaredEnvVars: Host tools run outside Turbo with a private connection config.
+  return process.env.DISCO_KNOWLEDGE_HOST_CONFIG;
+}
+
 async function main() {
-  // biome-ignore lint/suspicious/noUndeclaredEnvVars: Codex starts this standalone MCP process outside Turbo tasks.
-  const configPath = process.env.DISCO_KNOWLEDGE_HOST_CONFIG;
+  const configPath = knowledgeHostConfigPath();
   if (!configPath)
     throw new Error('请配置 DISCO_KNOWLEDGE_HOST_CONFIG，指向运行时目录中的受限连接凭据文件');
   let config;

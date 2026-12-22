@@ -6,7 +6,7 @@ describe('filteredToolRegistrationProxy', () => {
   it('does not register methods outside the authenticated audience', () => {
     const registerTool = vi.fn();
     const server = { registerTool } as unknown as McpServer;
-    const scoped = filteredToolRegistrationProxy(server, name => name === 'disco_allowed');
+    const scoped = filteredToolRegistrationProxy(server, (name) => name === 'disco_allowed');
     const register = scoped.registerTool.bind(scoped) as unknown as (
       name: string,
       config: Record<string, unknown>,

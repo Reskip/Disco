@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { getDiscoAccessToken, getAuthHeaders, getCurrentUserIdFromJwt } from './authHeaders';
+import { getAuthHeaders, getCurrentUserIdFromJwt, getDiscoAccessToken } from './authHeaders';
 
 function jwtWithPayload(payload: Record<string, unknown>): string {
   const encode = (value: unknown) =>

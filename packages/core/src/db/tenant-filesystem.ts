@@ -257,7 +257,8 @@ async function assertOpenedInodeWithinRoot(
  * canonical tenant filesystem root). This closes two attacks at once:
  *
  *   - Terminal swap: if the path was replaced by a symlink after the walk saw a
- *     regular file, `open` fails with `ELOOP` and we refuse it.
+ *     regular file, `open` fails with `ELOOP` on systems with O_NOFOLLOW.
+ *     Otherwise check the terminal entry and compare its identity to the descriptor.
  *   - Intermediate-directory swap: if an ancestor directory was replaced by a
  *     symlink so the path resolves to an inode OUTSIDE the tenant root, the
  *     `allowedRoot` containment check (see `assertOpenedInodeWithinRoot`) fails
@@ -271,9 +272,15 @@ async function openRegularFileNoFollow(
   absolutePath: string,
   allowedRoot: string
 ): Promise<FileHandle> {
+  // Windows has no O_NOFOLLOW. Refuse reparse links before open and
+  // verify the file we obtained is the regular file inspected here.
+  const before = fsConstants.O_NOFOLLOW ? undefined : await lstat(absolutePath);
+  if (before && !before.isFile()) {
+    throw new UnsafeArchivePathError(`Refusing to open a non-regular file: ${absolutePath}`);
+  }
   let handle: FileHandle;
   try {
-    handle = await open(absolutePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    handle = await open(absolutePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
       throw new UnsafeArchivePathError(
@@ -284,7 +291,7 @@ async function openRegularFileNoFollow(
   }
   try {
     const info = await handle.stat();
-    if (!info.isFile()) {
+    if (!info.isFile() || (before && (before.dev !== info.dev || before.ino !== info.ino))) {
       throw new UnsafeArchivePathError(`Refusing to read a non-regular file: ${absolutePath}`);
     }
     await assertOpenedInodeWithinRoot(handle, info, absolutePath, allowedRoot);

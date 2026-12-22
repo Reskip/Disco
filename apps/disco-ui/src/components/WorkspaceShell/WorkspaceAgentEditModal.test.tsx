@@ -1,6 +1,6 @@
+import type { Agent } from '@disco-live/client';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntApp } from 'antd';
-import type { Agent } from '@disco-live/client';
 import { describe, expect, it, vi } from 'vitest';
 import { LocaleProvider } from '../../contexts/LocaleContext';
 import { WorkspaceAgentEditModal } from './WorkspaceAgentEditModal';

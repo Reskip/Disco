@@ -7,7 +7,8 @@ import type { TenantID } from '../types/tenant';
  * mixed revisions intentionally listen on different Socket.IO server events.
  */
 export const REALTIME_RELAY_VERSION = 3 as const;
-export const REALTIME_RELAY_EVENT = `disco:feathers-publication:v${REALTIME_RELAY_VERSION}` as const;
+export const REALTIME_RELAY_EVENT =
+  `disco:feathers-publication:v${REALTIME_RELAY_VERSION}` as const;
 export const MAX_REALTIME_RELAY_BYTES = 512 * 1024;
 
 /** Bounded JSON envelope sent over the existing HA realtime relay. */

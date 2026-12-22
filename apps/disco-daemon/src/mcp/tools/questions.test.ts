@@ -62,12 +62,22 @@ describe('disco_ask_questions', () => {
     await handler({ questions: [{ id: 'a', question: '从哪儿读取？' }] });
     expect(appendSystemMessage).not.toHaveBeenCalled();
     const plan = planQuestions({
-      name: '记录', style: 'A | B', source: '本地', initial: '无历史',
-      autoUpdate: false, frequency: '仅手动', updateMode: '无需同步', configuration: '对话编辑',
+      name: '记录',
+      style: 'A | B',
+      source: '本地',
+      initial: '无历史',
+      autoUpdate: false,
+      frequency: '仅手动',
+      updateMode: '无需同步',
+      configuration: '对话编辑',
     });
     await requestQuestions(ctx, plan);
     const call = vi.mocked(appendSystemMessage).mock.calls[0]![0];
-    expect(call).toMatchObject({ role: 'assistant', type: 'assistant', metadata: { widget_plan: plan.widgetPlan } });
+    expect(call).toMatchObject({
+      role: 'assistant',
+      type: 'assistant',
+      metadata: { widget_plan: plan.widgetPlan },
+    });
     expect(call.metadata?.widget).toBeUndefined();
     expect(call.content).toContain('| 是否自动更新 | 否 |');
     expect(call.content).toContain('A \\| B');

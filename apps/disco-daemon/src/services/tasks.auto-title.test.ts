@@ -119,7 +119,7 @@ function statusPatchCall(sessionsPatch: ReturnType<typeof vi.fn>) {
 describe('TasksService auto-title', () => {
   it.each([TaskStatus.QUEUED, TaskStatus.RUNNING])(
     'auto-titles an untitled session when a %s task is created',
-    async status => {
+    async (status) => {
       const { service, sessionsPatch } = makeService({ session: { title: undefined } });
 
       await service.create(makeTask({ status }), { provider: 'rest' });
@@ -277,7 +277,7 @@ describe('TasksService auto-title', () => {
 
   it.each([TaskStatus.FAILED, TaskStatus.STOPPED])(
     'keeps the create-time title when execution ends %s',
-    async status => {
+    async (status) => {
       const { service, sessionsPatch, session } = makeService({
         session: { title: undefined },
       });
@@ -289,7 +289,9 @@ describe('TasksService auto-title', () => {
       });
 
       expect(session.title).toBe(DERIVED_TITLE);
-      expect(sessionsPatch.mock.calls.filter(call => call[1]?.title !== undefined)).toHaveLength(1);
+      expect(sessionsPatch.mock.calls.filter((call) => call[1]?.title !== undefined)).toHaveLength(
+        1
+      );
     }
   );
 });

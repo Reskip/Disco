@@ -29,6 +29,7 @@ export function wikiDocument(
     if (value && /^(?:#[a-f\d]{3,8}|(?:rgb|hsl)a?\([\d.%, /+-]+\))$/i.test(value))
       colors[key] = value;
   }
+  // Paint the document canvas explicitly. Transparent dark frames can default to black.
   return `<!doctype html><html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -46,7 +47,6 @@ export function wikiDocument(
 }
 * {box-sizing:border-box}
 html,body {margin:0;overflow:hidden}
-/* A transparent dark iframe can acquire a black default canvas. */
 html,body,body>main,body>main>article {background:var(--paper)!important}
 body {font:17px/1.93 system-ui,"Microsoft YaHei",sans-serif;color:var(--ink);overflow-wrap:anywhere}
 main {display:flow-root}

@@ -41,7 +41,7 @@ export function photoCase(source: KnowledgeEntryDetail, p: PhotoEvidence) {
   )
     return;
   const link = photoLink(source.markdown);
-  if (!link || !link[2].includes(p.id)) return;
+  if (!link?.[2].includes(p.id)) return;
   const ratio = link[1].match(/(\d+)\s*[∶:：]\s*(\d+)/u);
   const [width, height] = p.size;
   if (!ratio || +ratio[1] * height !== +ratio[2] * width) return;

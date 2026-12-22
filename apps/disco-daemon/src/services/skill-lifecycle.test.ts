@@ -1,30 +1,30 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createDefaultDiscoAgentProfile } from '@disco/core';
+import { prepareDiscoAgentRuntimeContext } from '@disco/core/agent-runtime';
 import {
   AgentRepository,
-  createUser,
   createDatabase,
+  createUser,
   runMigrations,
   SkillLifecycleRepository,
   type TenantScopeAwareDatabase,
 } from '@disco/core/db';
-import { createDefaultDiscoAgentProfile } from '@disco/core';
-import { prepareDiscoAgentRuntimeContext } from '@disco/core/agent-runtime';
 import type { Agent, UserID } from '@disco/core/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AgentCapabilitiesService } from './agent-capabilities.js';
+import {
+  CodexSkillsService,
+  clearCodexSkillCatalogCache,
+  resolveCodexSkillRuntimeEntries,
+} from './codex-skills.js';
 import {
   adoptExistingAgentSkill,
   installManagedDiscoSkill,
   patchManagedDiscoSkill,
 } from './skill-lifecycle.js';
-import { AgentCapabilitiesService } from './agent-capabilities.js';
-import {
-  CodexSkillsService,
-  resolveCodexSkillRuntimeEntries,
-  clearCodexSkillCatalogCache,
-} from './codex-skills.js';
 
 const createdRoots: string[] = [];
 

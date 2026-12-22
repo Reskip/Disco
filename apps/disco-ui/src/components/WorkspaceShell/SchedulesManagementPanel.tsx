@@ -21,6 +21,7 @@ import {
   Table,
   Tag,
   Typography,
+  theme,
 } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScheduleModal } from '../ScheduleModal';
@@ -40,6 +41,7 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
   client,
   currentUser,
 }) => {
+  const { token } = theme.useToken();
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [mcpServers, setMcpServers] = useState<MCPServer[]>([]);
@@ -416,7 +418,7 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
                 <div
                   key={run.at}
                   style={{
-                    borderTop: '1px solid var(--ant-color-border-secondary)',
+                    borderTop: `1px solid ${token.colorBorderSecondary}`,
                     paddingBlock: 10,
                     overflowWrap: 'anywhere',
                   }}

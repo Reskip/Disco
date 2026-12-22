@@ -1,9 +1,7 @@
 import { matchPath } from 'react-router-dom';
 import { surfaceTitle } from '../branding/brand';
 
-export type RouteSurfaceId =
-  | 'workspace'
-  | 'marketplace';
+export type RouteSurfaceId = 'workspace' | 'marketplace';
 
 export interface RouteSurfaceDefinition {
   id: RouteSurfaceId;
@@ -80,10 +78,7 @@ export const WORKSPACE_SURFACE = defineSurface({
   branding: 'dynamic',
 });
 
-export const SURFACE_REGISTRY = [
-  MARKETPLACE_SURFACE,
-  WORKSPACE_SURFACE,
-] as const;
+export const SURFACE_REGISTRY = [MARKETPLACE_SURFACE, WORKSPACE_SURFACE] as const;
 
 export function getRouteSurface(pathname: string): RouteSurfaceDefinition {
   return (

@@ -1,19 +1,16 @@
-import { drainUsage } from './usage.js';
-import { transcript, due } from './conversation-delta.js';
-import { isSessionExecuting } from '@disco/core/types';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { resolveDiscoUserWorkspaceDirectory } from '@disco/core';
 import {
   type DiscoConfig,
+  expandHomePath,
   getDataHome,
   getDiscoHome,
-  resolveTenantDataRootFromConfig,
   resolveDataHomeFromConfig,
-  expandHomePath,
   resolveMultiTenancyConfig,
+  resolveTenantDataRootFromConfig,
   resolveTenantsBaseFolderFromConfig,
   userWorkspacesDirectory,
 } from '@disco/core/config';
@@ -48,9 +45,10 @@ import type {
   Upload,
   UserID,
 } from '@disco/core/types';
+import { isSessionExecuting } from '@disco/core/types';
 import { getUploadStagingStore } from '../utils/upload-staging.js';
 import { archiveEvidence } from './archive-evidence.js';
-import { publishEvidence, publishNote } from './summary-publication.js';
+import { due, transcript } from './conversation-delta.js';
 import { extractKnowledgeDocument } from './documents.js';
 import {
   type ArticlePlan,
@@ -70,13 +68,6 @@ import {
   provisionOpenVikingOwner,
 } from './openviking.js';
 import { canSummarize, organization, retryDate } from './organization.js';
-import {
-  queuedProgress,
-  inSummaryBatch,
-  requestedGenerations,
-  sourceQueue,
-  type SourceTurn,
-} from './summary-queue.js';
 import { photoCase, photoMaterial } from './photo-illustration.js';
 import {
   fuseSearchRanks,
@@ -92,8 +83,8 @@ import {
 import {
   ASSISTANT_ONLY_REASON,
   compareHostRolloutSource,
-  discoConversationSource,
   conversationText,
+  discoConversationSource,
   type HostAttachmentReference,
   type HostAttachmentResolution,
   type HostRolloutSource,
@@ -107,6 +98,15 @@ import {
   resolveHostAttachment,
 } from './sources.js';
 import { exportHostSqliteThread, hostSqliteThreads } from './sources-sqlite-worker-client.js';
+import { publishEvidence, publishNote } from './summary-publication.js';
+import {
+  inSummaryBatch,
+  queuedProgress,
+  requestedGenerations,
+  type SourceTurn,
+  sourceQueue,
+} from './summary-queue.js';
+import { drainUsage } from './usage.js';
 import { readEvidenceArchive, readEvidenceMap } from './verified-uploads.js';
 
 export interface KnowledgeRuntimeConfig {
@@ -479,8 +479,7 @@ export class KnowledgeRuntime {
       return;
     const source = await this.library.get(owner, id);
     if (
-      !source ||
-      source.entry.kind !== 'conversation' ||
+      source?.entry.kind !== 'conversation' ||
       source.entry.historical ||
       source.contentHash !== version ||
       end > source.markdown.length

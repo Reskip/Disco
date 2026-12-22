@@ -1,6 +1,10 @@
 import { join, resolve } from 'node:path';
 import { resolveDiscoUserWorkspaceDirectory } from '@disco/core';
-import { type DiscoConfig, getUserWorkspacesRoot, resolveMultiTenancyConfig } from '@disco/core/config';
+import {
+  type DiscoConfig,
+  getUserWorkspacesRoot,
+  resolveMultiTenancyConfig,
+} from '@disco/core/config';
 import {
   and,
   eq,

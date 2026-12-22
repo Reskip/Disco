@@ -85,10 +85,19 @@ export async function handleCodexLookupTokenPricing(
     const officialSource = /^https:\/\/(?:[^/]+\.)?(?:openai\.com|developers\.openai\.com)\//i.test(
       sourceUrl
     );
-    if (parsed.found !== true || input === null || cached === null || output === null || !officialSource) {
+    if (
+      parsed.found !== true ||
+      input === null ||
+      cached === null ||
+      output === null ||
+      !officialSource
+    ) {
       return {
         success: false,
-        error: { code: 'OFFICIAL_PRICING_NOT_FOUND', message: 'Official model pricing was not found' },
+        error: {
+          code: 'OFFICIAL_PRICING_NOT_FOUND',
+          message: 'Official model pricing was not found',
+        },
       };
     }
     return {

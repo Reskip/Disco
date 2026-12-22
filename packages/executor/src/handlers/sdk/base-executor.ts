@@ -6,8 +6,8 @@
  */
 
 import {
-  DISCO_USER_ENV_KEYS_VAR,
   type ApiKeyName,
+  DISCO_USER_ENV_KEYS_VAR,
   stripProviderCredentialEnvironment,
 } from '@disco/core/config';
 import { generateId, sanitizeDbError, shortId } from '@disco/core/db';
@@ -24,8 +24,8 @@ import type {
   TaskSteeringHint,
 } from '@disco/core/types';
 import { MessageRole, PROVIDER_CREDENTIAL_FIELDS } from '@disco/core/types';
-import { createFeathersBackedRepositories } from '../../db/feathers-repositories.js';
 import { readGitState } from '@disco/git';
+import { createFeathersBackedRepositories } from '../../db/feathers-repositories.js';
 import { formatExecutorFailure } from '../../safe-executor-error.js';
 import type { StreamingCallbacks } from '../../sdk-handlers/base/types.js';
 import { normalizeRawSdkResponse } from '../../sdk-handlers/normalizer-factory.js';

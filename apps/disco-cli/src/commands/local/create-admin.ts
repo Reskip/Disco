@@ -46,8 +46,7 @@ export default class LocalCreateAdmin extends Command {
       default: DEVELOPMENT_DEFAULT_ADMIN_USER.unix_username,
     }),
     'dev-default': Flags.boolean({
-      description:
-        'Development/test only: use admin / admin. Refused when NODE_ENV=production.',
+      description: 'Development/test only: use admin / admin. Refused when NODE_ENV=production.',
       default: false,
     }),
   };

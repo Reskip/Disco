@@ -53,18 +53,18 @@ import {
   builtin,
   CREATE_WIDGET_TITLE,
   HOME_GAP,
-  tileGrid,
   place,
   resize,
+  tileGrid,
   tileName,
-  withoutTile,
   type Workspace,
+  withoutTile,
   workspace,
 } from './homeLayout';
 import type { HomePageProps } from './types';
+import { useDesktopWorkspace } from './useDesktopWorkspace';
 import { ChatRebuildNotice, WidgetPlanSummary, WidgetSettings } from './WidgetAssistant';
 import { WidgetStudioPane } from './WidgetStudioPane';
-import { useDesktopWorkspace } from './useDesktopWorkspace';
 import './HomeDesktop.css';
 
 const newId = 'add-custom';

@@ -3,7 +3,7 @@ import { generateId } from '../../lib/ids';
 import type { Agent, AgentID, AgentState, PatchAgentInput, UserID } from '../../types';
 import type { Database } from '../client';
 import { deleteFrom, insert, select, update } from '../database-wrapper';
-import { agents, type AgentInsert, type AgentRow } from '../schema';
+import { type AgentInsert, type AgentRow, agents } from '../schema';
 import {
   attachHiddenTenant,
   currentTenantInsert,
@@ -48,7 +48,7 @@ export class AgentRepository {
   constructor(private db: Database) {}
 
   private resolveId(id: string): Promise<string> {
-    return resolveByShortIdPrefix(id, 'Agent', async pattern => {
+    return resolveByShortIdPrefix(id, 'Agent', async (pattern) => {
       const rows = await select(this.db)
         .from(agents)
         .where(like(agents.agent_id, pattern))
@@ -122,9 +122,7 @@ export class AgentRepository {
           ? { description: data.description?.trim() || null }
           : {}),
         ...(data.emoji !== undefined ? { emoji: data.emoji?.trim() || null } : {}),
-        ...(data.avatar_url !== undefined
-          ? { avatar_url: data.avatar_url?.trim() || null }
-          : {}),
+        ...(data.avatar_url !== undefined ? { avatar_url: data.avatar_url?.trim() || null } : {}),
         ...(data.archived !== undefined ? { archived: data.archived } : {}),
         ...(data.state !== undefined ? { state: data.state } : {}),
         ...(data.error_message !== undefined ? { error_message: data.error_message } : {}),

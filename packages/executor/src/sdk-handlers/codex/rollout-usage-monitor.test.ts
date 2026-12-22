@@ -88,12 +88,12 @@ describe('CodexRolloutUsageMonitor', () => {
       rolloutPath,
       `${tokenCountLine({
         timestamp: '2026-08-24T10:01:30.000Z',
-      total: 1_450,
-      last: 450,
-      input: 1_300,
-      output: 150,
-      lastInput: 400,
-      lastOutput: 50,
+        total: 1_450,
+        last: 450,
+        input: 1_300,
+        output: 150,
+        lastInput: 400,
+        lastOutput: 50,
       })}\n`,
       'utf8'
     );

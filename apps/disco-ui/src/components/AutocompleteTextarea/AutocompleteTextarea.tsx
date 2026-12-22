@@ -570,14 +570,7 @@ export const AutocompleteTextarea = React.forwardRef<
       }
 
       return options;
-    }, [
-      triggerType,
-      fileResults,
-      emojiResults,
-      slashCommandResults,
-      query,
-      filterUsers,
-    ]);
+    }, [triggerType, fileResults, emojiResults, slashCommandResults, query, filterUsers]);
 
     const popoverAnchorKey = `${popoverPlacement}:${popoverAnchor[0]}:${popoverAnchor[1]}`;
 
@@ -742,13 +735,7 @@ export const AutocompleteTextarea = React.forwardRef<
         fileSearchSeqRef.current += 1;
         setHighlightedIndex(-1);
       },
-      [
-        onChange,
-        searchFiles,
-        searchEmojis,
-        slashCommands,
-        skills,
-      ]
+      [onChange, searchFiles, searchEmojis, slashCommands, skills]
     );
 
     /**
@@ -866,9 +853,7 @@ export const AutocompleteTextarea = React.forwardRef<
               if (highlightedIndex >= 0) {
                 const item = autocompleteOptions[highlightedIndex];
                 if (!('heading' in item)) {
-                  handleSelect(
-                    item as FileResult | UserResult | EmojiResult | SlashCommandResult
-                  );
+                  handleSelect(item as FileResult | UserResult | EmojiResult | SlashCommandResult);
                 }
               } else if (autocompleteOptions.length > 0) {
                 // If nothing highlighted, highlight first non-heading item
@@ -890,20 +875,14 @@ export const AutocompleteTextarea = React.forwardRef<
               if (highlightedIndex >= 0) {
                 const item = autocompleteOptions[highlightedIndex];
                 if (!('heading' in item)) {
-                  handleSelect(
-                    item as FileResult | UserResult | EmojiResult | SlashCommandResult
-                  );
+                  handleSelect(item as FileResult | UserResult | EmojiResult | SlashCommandResult);
                 }
               } else {
                 // Nothing highlighted - select first non-heading item (like Slack)
                 const firstItem = autocompleteOptions.find((item) => !('heading' in item));
                 if (firstItem) {
                   handleSelect(
-                    firstItem as
-                      | FileResult
-                      | UserResult
-                      | EmojiResult
-                      | SlashCommandResult
+                    firstItem as FileResult | UserResult | EmojiResult | SlashCommandResult
                   );
                 }
               }
@@ -1112,9 +1091,7 @@ export const AutocompleteTextarea = React.forwardRef<
               <div
                 key={itemKey}
                 onClick={() =>
-                  handleSelect(
-                    item as FileResult | UserResult | EmojiResult | SlashCommandResult
-                  )
+                  handleSelect(item as FileResult | UserResult | EmojiResult | SlashCommandResult)
                 }
                 style={{
                   padding: `${token.paddingXS}px ${token.paddingSM}px`,

@@ -1,16 +1,7 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type {
-  MessageCreate,
-  ScheduleCreateData,
-  SchedulePatchData,
-} from '../types/index.js';
+import type { MessageCreate, ScheduleCreateData, SchedulePatchData } from '../types/index.js';
 import { MessageRole } from '../types/index.js';
-import type {
-  DiscoClient,
-  ClientInput,
-  MessagesService,
-  SchedulesService,
-} from './index.js';
+import type { ClientInput, DiscoClient, MessagesService, SchedulesService } from './index.js';
 
 type ScheduleCreateInput = Parameters<SchedulesService['create']>[0];
 type SchedulePatchInput = Parameters<SchedulesService['patch']>[1];

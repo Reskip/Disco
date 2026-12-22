@@ -475,7 +475,14 @@ function thinkingAfterToolLabel(toolUse: ToolUseBlock): string {
 }
 
 export const AgentChain = React.memo<AgentChainProps>(
-  ({ messages, isTaskRunning = false, taskCompleted = false, taskInProgress = isTaskRunning, isLatest, client }) => {
+  ({
+    messages,
+    isTaskRunning = false,
+    taskCompleted = false,
+    taskInProgress = isTaskRunning,
+    isLatest,
+    client,
+  }) => {
     const { token } = theme.useToken();
     const [expanded, setExpanded] = useState(false);
     const renderDetails = useCollapsibleContent(expanded);

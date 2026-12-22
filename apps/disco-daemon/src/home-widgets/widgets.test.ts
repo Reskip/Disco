@@ -917,7 +917,7 @@ describe('private home widgets', () => {
         plans: [],
         run: '',
         render: 'return {props:{kcal:data.kcal}}',
-        ui: 'return `<output>${props.kcal}-${width}-${dark}</output>`',
+        ui: `return \`<output>\${props.kcal}-\${width}-\${dark}</output>\``,
       };
       const hidden = { ...card, name: '未摆放', id: 'w-' + 'b'.repeat(32) };
       await service.save(owner, { ...home, widgets: [card, hidden] });
@@ -937,8 +937,7 @@ describe('private home widgets', () => {
   );
   it('retains counter output and reports unsupported tags before claiming a successful preview', async () => {
     const box = { width: 480, height: 200 };
-    const counter =
-      'return {html:`<output>${event==="inc"?1:0}</output><button data-action="inc">+1</button>`}';
+    const counter = `return {html:\`<output>\${event==="inc"?1:0}</output><button data-action="inc">+1</button>\`}`;
     await expect(checkScene(counter, {}, box, true, 'inc')).resolves.toEqual({
       controls: ['inc'],
       html: '<output>1</output><button data-action="inc">+1</button>',

@@ -66,9 +66,9 @@ describe('local display scale', () => {
     for (const scale of DISPLAY_SCALE_OPTIONS) {
       expect(saveDisplayScale('user-a', scale)).toBe(scale);
 
-      expect(
-        document.documentElement.style.getPropertyValue('--disco-chat-effective-width')
-      ).toBe(`calc(748px / ${scale})`);
+      expect(document.documentElement.style.getPropertyValue('--disco-chat-effective-width')).toBe(
+        `calc(748px / ${scale})`
+      );
 
       const root = document.getElementById('root');
       expect(root?.style.zoom).toBe(String(scale));

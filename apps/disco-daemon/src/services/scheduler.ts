@@ -37,13 +37,7 @@
  *   Schedule context.
  */
 
-import type { HomeWidgetUsage } from '@disco/core/types';
-import { textBlocks } from '../home-widgets/conversations.js';
-import { WidgetError } from '../home-widgets/schema.js';
-import type { KnowledgeRuntime } from '../knowledge/runtime.js';
-import { HomeWidgetService } from '../home-widgets/service.js';
 import { mkdir } from 'node:fs/promises';
-
 import { materializeAgenticToolConfiguration } from '@disco/agentic-tools/config';
 import {
   resolveDiscoAgentSessionWorkingDirectory,
@@ -57,11 +51,11 @@ import {
 import { analyticsLogger } from '@disco/core/analytics';
 import {
   type DeploymentAgenticToolPolicy,
+  getUserWorkspacesRoot,
   InvalidScheduleAgenticToolConfigError,
   isDeploymentAgenticToolAvailable,
   isTenantAgenticToolEnabled,
   normalizePersistedScheduleAgenticToolConfig,
-  getUserWorkspacesRoot,
   unixUserModeRequiresExecutionHomeKey,
 } from '@disco/core/config';
 import {
@@ -76,10 +70,10 @@ import {
   generateId,
   getCurrentTenantId,
   isDatabaseUniqueConstraintError,
+  MessagesRepository,
   runWithSystemDatabaseScope,
   runWithTenantContext,
   runWithTenantDatabaseScope,
-  MessagesRepository,
   ScheduleRepository,
   SessionMCPServerRepository,
   SessionRepository,
@@ -89,6 +83,7 @@ import {
 import { BadRequest, Forbidden } from '@disco/core/feathers';
 import type {
   Agent,
+  HomeWidgetUsage,
   MCPServerID,
   PersistedScheduleAgenticToolConfig,
   Schedule,
@@ -119,6 +114,10 @@ import {
 } from '@disco/core/utils/cron';
 import Handlebars from 'handlebars';
 import type { Application } from '../declarations';
+import { textBlocks } from '../home-widgets/conversations.js';
+import { WidgetError } from '../home-widgets/schema.js';
+import { HomeWidgetService } from '../home-widgets/service.js';
+import type { KnowledgeRuntime } from '../knowledge/runtime.js';
 import {
   materializedAgenticToolConfigurationToScheduleConfig,
   scheduleAgenticToolConfigToSource,

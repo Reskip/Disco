@@ -4,7 +4,7 @@
  * payload integrity checking. No database required.
  */
 
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -26,6 +26,7 @@ import {
   writeManifest,
 } from './tenant-archive';
 import type { TenantDatabaseIdentity } from './tenant-catalog';
+import { linkFixture } from './tenant-link-fixture';
 
 /** A syntactically valid SHA-256 hex digest for fixtures that need one. */
 const HEX = sha256Hex('fixture');
@@ -243,7 +244,7 @@ describe('verifyArchiveIntegrity', () => {
     // Materialise the directory and symlink and verify passes.
     const files = filesDir(scratch);
     await mkdir(join(files, 'sub'), { recursive: true });
-    await symlink('x', join(files, 'sub', 'link'));
+    await linkFixture('x', join(files, 'sub', 'link'));
     const ok = await verifyArchiveIntegrity(scratch, manifest);
     expect(ok.ok).toBe(true);
 

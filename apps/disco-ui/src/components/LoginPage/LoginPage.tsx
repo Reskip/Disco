@@ -64,7 +64,6 @@ export function LoginPage({ onLogin, loading = false, error }: LoginPageProps) {
         alignItems: 'center',
         justifyContent: 'center',
         background: token.colorBgLayout,
-        padding: 'clamp(12px, 3vw, 24px)',
         boxSizing: 'border-box',
         position: 'relative',
         overflow: 'auto',
@@ -78,7 +77,7 @@ export function LoginPage({ onLogin, loading = false, error }: LoginPageProps) {
           type="text"
           icon={<TranslationOutlined />}
           aria-label={t('language')}
-          style={{ position: 'absolute', top: 16, right: 16, zIndex: 2 }}
+          style={{ position: 'absolute', zIndex: 2 }}
         >
           {locale === 'zh-CN' ? t('simplifiedChinese') : t('english')}
         </Button>
@@ -90,7 +89,6 @@ export function LoginPage({ onLogin, loading = false, error }: LoginPageProps) {
         highlights={{ intensity: 'subtle' }}
         style={{
           width: '100%',
-          maxWidth: 420,
           borderRadius: token.borderRadiusLG,
           boxShadow: token.boxShadowSecondary,
           border: `1px solid ${token.colorBorderSecondary}`,

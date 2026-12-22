@@ -199,9 +199,9 @@ describe('WorkspaceSidebar', () => {
     );
   });
 
-  it.each([0,1])('对话菜单仅保留归档入口 %i',async(index)=>{
+  it.each([0, 1])('对话菜单仅保留归档入口 %i', async (index) => {
     renderSidebar();
-    fireEvent.click(screen.getAllByRole('button',{name:'对话操作'})[index]);
+    fireEvent.click(screen.getAllByRole('button', { name: '对话操作' })[index]);
     await waitFor(() => expect(screen.getByText('归档')).toBeVisible());
     expect(screen.queryByText('归纳到知识百科')).not.toBeInTheDocument();
   });

@@ -42,10 +42,7 @@ describe('SessionComposerDropZone', () => {
       </SessionComposerDropZone>
     );
 
-    fireEvent.drop(
-      screen.getByLabelText('对话文件拖放区域'),
-      withFiles([textFile])
-    );
+    fireEvent.drop(screen.getByLabelText('对话文件拖放区域'), withFiles([textFile]));
 
     expect(onFilesDrop).toHaveBeenCalledWith([textFile]);
   });

@@ -1209,7 +1209,7 @@ describe('knowledge library management', () => {
     });
     renderMaterials();
     fireEvent.click(await screen.findByRole('checkbox', { name: '选择 产品讨论' }));
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索知识库' }), {
+    fireEvent.change(screen.getByLabelText('搜索知识库'), {
       target: { value: '临时筛选' },
     });
     toggleFilters();
@@ -1222,7 +1222,10 @@ describe('knowledge library management', () => {
       ['笔记 1 篇索引失败', 'index_error', 'notes'],
       ['笔记 2 篇整理失败', 'summary_error', 'notes'],
     ]) {
-      fireEvent.click(await screen.findByRole('button', { name: label, exact: true }));
+      const action = await screen.findByText(label, { selector: 'button' });
+      expect(action).toBeVisible();
+      expect(action).toHaveAccessibleName(label);
+      fireEvent.click(action);
       await waitFor(() =>
         expect(knowledgeApi.catalog).toHaveBeenLastCalledWith(
           '',
@@ -1235,7 +1238,7 @@ describe('knowledge library management', () => {
         )
       );
       expect(screen.getByText('已选 1 份')).toBeInTheDocument();
-      expect(screen.getByRole('textbox', { name: '搜索知识库' })).toHaveValue('');
+      expect(screen.getByLabelText('搜索知识库')).toHaveValue('');
     }
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '处理状态' }));
     expect(
@@ -1462,17 +1465,22 @@ describe('knowledge library management', () => {
       id === 'note-a' ? primary : id === 'note-b' ? source : DETAIL
     );
     renderMaterials('note-a');
-    fireEvent.click(await screen.findByRole('button', { name: '原始摘要' }));
+    fireEvent.click(await screen.findByText('原始摘要', { selector: 'button' }));
     expect(await screen.findByText('中间摘要正文')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '最初资料' }));
+    fireEvent.click(screen.getByText('最初资料', { selector: 'button' }));
     await screen.findByText(/原始记录/);
-    fireEvent.click(screen.getByRole('button', { name: '返回上一份资料：原始摘要' }));
+    fireEvent.click(screen.getByLabelText('返回上一份资料：原始摘要', { selector: 'button' }));
     expect(await screen.findByText('中间摘要正文')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '编辑' }));
-    const editor = await screen.findByRole('textbox', { name: 'Markdown 正文' });
+    const editor = await screen.findByLabelText('Markdown 正文', { selector: 'textarea' });
     fireEvent.change(editor, { target: { value: '尚未保存的人工总结' } });
-    expect(screen.queryByRole('button', { name: /返回上一份资料/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '最初资料' })).toHaveAttribute('target', '_blank');
+    expect(
+      screen.queryByLabelText(/返回上一份资料/, { selector: 'button' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('最初资料', { selector: 'a[href]' })).toHaveAttribute(
+      'target',
+      '_blank'
+    );
     expect(editor).toHaveValue('尚未保存的人工总结');
     expect(knowledgeApi.save).not.toHaveBeenCalled();
   });

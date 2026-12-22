@@ -59,7 +59,9 @@ export function protectExternalWidgetMessageWrites(loadMessage: WidgetMessageLoa
     const message = await loadMessage(String(context.id) as MessageID);
     const widget = message?.metadata?.widget;
     const isWidget =
-      message?.type === 'widget_request' || widget !== undefined || !!message?.metadata?.widget_plan;
+      message?.type === 'widget_request' ||
+      widget !== undefined ||
+      !!message?.metadata?.widget_plan;
     if (!isWidget) return context;
 
     if (context.method === 'patch') {

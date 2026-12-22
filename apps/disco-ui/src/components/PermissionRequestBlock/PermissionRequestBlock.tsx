@@ -8,13 +8,13 @@
  * - Visual indication that system is waiting
  */
 
+import { CheckOutlined, ClockCircleOutlined, CloseOutlined, LockOutlined } from '@ant-design/icons';
 import {
   type Message,
   type PermissionRequestContent,
   PermissionScope,
   PermissionStatus,
 } from '@disco-live/client';
-import { CheckOutlined, ClockCircleOutlined, CloseOutlined, LockOutlined } from '@ant-design/icons';
 import { Button, Card, Descriptions, Space, Typography, theme } from 'antd';
 import type React from 'react';
 import { getToolDisplayName } from '../../utils/toolDisplayName';

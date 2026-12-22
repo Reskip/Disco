@@ -1,6 +1,6 @@
+import { join } from 'node:path';
 import type { DiscoConfig } from '@disco/core/config';
 import type { UploadStagingStore } from '@disco/core/types';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { S3UploadStagingStore } from './s3-upload-staging-store.js';
 import { getUploadLimits } from './upload.js';

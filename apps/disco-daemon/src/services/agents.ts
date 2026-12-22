@@ -1,9 +1,9 @@
 import { mkdirSync, rmSync } from 'node:fs';
-import { getUserWorkspacesRoot } from '@disco/core/config';
 import {
   resolveDiscoAgentWorkspaceDirectory,
   resolveDiscoUserWorkspaceDirectory,
 } from '@disco/core';
+import { getUserWorkspacesRoot } from '@disco/core/config';
 import {
   AgentRepository,
   generateId,

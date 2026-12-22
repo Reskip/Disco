@@ -1,8 +1,9 @@
 import type { KnowledgePassage } from '@disco/core/types';
-import { sessionPath, type SessionID } from '@disco-live/client';
+import { type SessionID, sessionPath } from '@disco-live/client';
 import { Button, Spin, Typography, theme } from 'antd';
 import { createContext, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { occurrenceKey } from '../../utils/occurrenceKey';
 import { KnowledgeNoteContent } from './KnowledgeNoteContent';
 import { knowledgeApi } from './knowledgeApi';
 
@@ -138,6 +139,7 @@ export function PassageContent({
         pane.clientHeight * 0.33
       : 0;
   }, [data]);
+  const rowKey = occurrenceKey();
   const label =
     data &&
     { archive: '已归档会话', session: '原会话', codex: 'Codex 会话', snapshot: '会话存档' }[
@@ -212,13 +214,13 @@ export function PassageContent({
                   定位引用
                 </Button>
               )}
-              {data.messages.map(({ role, at, text, highlight: h }, i) => {
+              {data.messages.map(({ role, at, text, highlight: h }) => {
                 if (role !== 'user' && !h && /^::browser-complete\{[^\n]*\}$/u.test(text.trim()))
                   return null;
                 const mine = role === 'user';
                 return (
                   <article
-                    key={at + i}
+                    key={rowKey(`${role}:${at}`)}
                     style={{
                       marginBlock: 22,
                       overflowWrap: 'anywhere',

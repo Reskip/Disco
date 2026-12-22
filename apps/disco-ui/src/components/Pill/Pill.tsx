@@ -1,10 +1,10 @@
-import type { ContextUsageSnapshot } from '@disco/core/types';
 import {
   ClockCircleOutlined,
   PercentageOutlined,
   RobotOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
+import type { ContextUsageSnapshot } from '@disco/core/types';
 import { Collapse, Popover, Tooltip, theme } from 'antd';
 import type React from 'react';
 import { resolveContextWindowPercentage } from '../../utils/contextWindow';

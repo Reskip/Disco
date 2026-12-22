@@ -1,7 +1,7 @@
 import type { Agent, DiscoClient } from '@disco-live/client';
 import { useLayoutEffect, useState } from 'react';
 import { peekView, readView, viewScope, writeView } from '../utils/viewCache';
-import { visibleAgents } from './sidebarSnapshots';
+import { visibleAgents, watchSidebarConnection } from './sidebarSnapshots';
 
 const key = 'sidebar:agents';
 const empty: Agent[] = [];
@@ -97,15 +97,22 @@ export function useSidebarAgents(
     service?.on('patched', upsert);
     service?.on('updated', upsert);
     service?.on('removed', remove);
-    client?.io?.on('connect', reload);
-    reload();
+    const stop =
+      client &&
+      watchSidebarConnection(
+        client,
+        () => {
+          generation++;
+        },
+        reload
+      );
     return () => {
       disposed = true;
       service?.removeListener('created', upsert);
       service?.removeListener('patched', upsert);
       service?.removeListener('updated', upsert);
       service?.removeListener('removed', remove);
-      client?.io?.off('connect', reload);
+      stop?.();
     };
   }, [client, owner, scope, showError]);
   return data && data.owner === owner && data.scope === scope ? data.agents : empty;

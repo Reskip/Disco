@@ -9,9 +9,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import path from 'node:path';
 import { resolveDiscoUserWorkspaceDirectory } from '@disco/core';
 import { getUserWorkspacesRoot, userWorkspacesDirectory } from '@disco/core/config';
-import path from 'node:path';
 import {
   AgentRepository,
   getCurrentTenantId,
@@ -117,26 +117,43 @@ function fingerprintSkillFiles(skillDirectory: string): string {
     .update(
       files
         .sort((left, right) => left.path.localeCompare(right.path, 'en'))
-        .map(file => `${file.path}\0${file.content}`)
+        .map((file) => `${file.path}\0${file.content}`)
         .join('\0')
     )
     .digest('hex');
 }
 
 // 'shared' is the historical record name for skills shared within ONE account.
-export function personalSkillDirectory(owner: string, slug: string, env?: NodeJS.ProcessEnv): string {
-  if (!/^[a-z0-9_-]{1,64}$/u.test(owner) || !/^[a-z0-9_-][a-z0-9._-]{0,71}$/iu.test(slug) || slug.endsWith('.')) {
+export function personalSkillDirectory(
+  owner: string,
+  slug: string,
+  env?: NodeJS.ProcessEnv
+): string {
+  if (
+    !/^[a-z0-9_-]{1,64}$/u.test(owner) ||
+    !/^[a-z0-9_-][a-z0-9._-]{0,71}$/iu.test(slug) ||
+    slug.endsWith('.')
+  ) {
     throw new BadRequest('Invalid personal skill location');
   }
-  const parent = env && env !== process.env && env.DISCO_DATA_HOME
-    ? userWorkspacesDirectory(path.resolve(env.DISCO_DATA_HOME))
-    : getUserWorkspacesRoot(getCurrentTenantId());
+  const parent =
+    env && env !== process.env && env.DISCO_DATA_HOME
+      ? userWorkspacesDirectory(path.resolve(env.DISCO_DATA_HOME))
+      : getUserWorkspacesRoot(getCurrentTenantId());
   const root = resolveDiscoUserWorkspaceDirectory(parent, owner);
   const metadata = path.join(root, '.disco');
   const skills = path.join(metadata, 'skills');
   const directory = path.join(skills, slug);
-  for (const item of [parent, root, metadata, skills, directory, path.join(directory, 'SKILL.md')]) {
-    if (lstatSync(item, { throwIfNoEntry: false })?.isSymbolicLink()) throw new BadRequest('Linked skill path');
+  for (const item of [
+    parent,
+    root,
+    metadata,
+    skills,
+    directory,
+    path.join(directory, 'SKILL.md'),
+  ]) {
+    if (lstatSync(item, { throwIfNoEntry: false })?.isSymbolicLink())
+      throw new BadRequest('Linked skill path');
   }
   return directory;
 }
@@ -177,7 +194,7 @@ async function resolveOwnedAgent(
   ownerUserId: UserID
 ): Promise<Agent> {
   const agent = await new AgentRepository(db).findOwnedById(agentId, ownerUserId);
-  if (!agent || agent.state !== 'ready') {
+  if (agent?.state !== 'ready') {
     throw new NotFound('Agent workspace not found');
   }
   return agent;
@@ -192,7 +209,7 @@ function normalizedSupportingFiles(
   files: DiscoSkillInstallInput['files']
 ): Array<{ relativePath: string; target: string; content: string }> {
   const seen = new Set<string>(['skill.md']);
-  return (files ?? []).map(file => {
+  return (files ?? []).map((file) => {
     const relativePath = normalizeRelative(file.relative_path);
     const key = relativePath.toLowerCase();
     if (seen.has(key)) {
@@ -354,13 +371,18 @@ export async function installManagedDiscoSkill(
       ? path.join(agent!.workspace_path, 'skills', slug)
       : personalSkillDirectory(options.actorUserId, slug, options.env);
   const repository = new SkillLifecycleRepository(options.db);
-  const existing = (await repository.findRecord(id)) ?? (scope === 'shared'
-    ? (await repository.findRecords()).find(r => r.scope === 'shared' && r.owner_user_id === options.actorUserId && r.slug === slug)
-    : undefined) ?? null;
-  if (existing && existing.owner_user_id !== options.actorUserId) throw new NotFound('Skill not found');
+  const existing =
+    (await repository.findRecord(id)) ??
+    (scope === 'shared'
+      ? (await repository.findRecords()).find(
+          (r) => r.scope === 'shared' && r.owner_user_id === options.actorUserId && r.slug === slug
+        )
+      : undefined) ??
+    null;
+  if (existing && existing.owner_user_id !== options.actorUserId)
+    throw new NotFound('Skill not found');
   const now = new Date().toISOString();
-  const source =
-    options.input.source ?? (scope === 'shared' ? 'disco-shared' : 'agent-installed');
+  const source = options.input.source ?? (scope === 'shared' ? 'disco-shared' : 'agent-installed');
   const description =
     options.input.description?.trim() || parseSkillDescription(skillMarkdown, '暂无说明。');
   const stagingDirectory = `${skillDirectory}.staging-${process.pid}-${Date.now()}`;
@@ -446,9 +468,7 @@ async function resolveManagedSkillDirectory(
   record: DiscoSkillLifecycleRecord
 ): Promise<string> {
   if (record.scope === 'shared') {
-    if (
-      record.owner_user_id !== options.actorUserId
-    ) {
+    if (record.owner_user_id !== options.actorUserId) {
       throw new NotFound('Skill not found');
     }
     return personalSkillDirectory(options.actorUserId, record.slug, options.env);
@@ -474,11 +494,7 @@ export async function patchManagedDiscoSkill(
     }
     rmSync(skillDirectory, { recursive: true, force: true });
     if (existing.scope === 'agent' && existing.agent_id) {
-      const agent = await resolveOwnedAgent(
-        options.db,
-        existing.agent_id,
-        options.actorUserId
-      );
+      const agent = await resolveOwnedAgent(options.db, existing.agent_id, options.actorUserId);
       setAgentSkillRuntimeEnabled(agent.workspace_path, existing.slug, false);
     }
     const uninstalled: DiscoSkillLifecycleRecord = {
@@ -529,11 +545,7 @@ export async function patchManagedDiscoSkill(
   if (contentChanged || descriptionChanged) actions.push('update');
   if (statusChanged) actions.push(status === 'enabled' ? 'enable' : 'disable');
   if (statusChanged && existing.scope === 'agent' && existing.agent_id) {
-    const agent = await resolveOwnedAgent(
-      options.db,
-      existing.agent_id,
-      options.actorUserId
-    );
+    const agent = await resolveOwnedAgent(options.db, existing.agent_id, options.actorUserId);
     setAgentSkillRuntimeEnabled(agent.workspace_path, existing.slug, status === 'enabled');
   }
   if (
@@ -569,9 +581,14 @@ export async function patchManagedDiscoSkill(
 
 export async function listManagedDiscoSkills(
   db: SkillLifecycleDatabase,
-  filter: { ownerUserId: UserID; scope?: DiscoSkillScope; agentId?: string; includeUninstalled?: boolean }
+  filter: {
+    ownerUserId: UserID;
+    scope?: DiscoSkillScope;
+    agentId?: string;
+    includeUninstalled?: boolean;
+  }
 ): Promise<DiscoSkillLifecycleRecord[]> {
-  return (await new SkillLifecycleRepository(db).findRecords()).filter(record => {
+  return (await new SkillLifecycleRepository(db).findRecords()).filter((record) => {
     if (record.owner_user_id !== filter.ownerUserId) return false;
     if (filter.scope && record.scope !== filter.scope) return false;
     if (filter.agentId && record.agent_id !== filter.agentId) return false;

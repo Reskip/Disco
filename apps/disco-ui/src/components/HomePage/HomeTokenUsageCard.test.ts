@@ -296,8 +296,7 @@ describe('dashboard request plan', () => {
     find: (params: { query: Record<string, unknown> }) => Promise<unknown>,
     tiles: string,
     date = monday
-  ) =>
-    loadUsageRows({ service: () => ({ find }) } as never, 'owner', date, tiles, () => true);
+  ) => loadUsageRows({ service: () => ({ find }) } as never, 'owner', date, tiles, () => true);
 
   it('only queries visible tiles and sums complete pages once per distinct period', async () => {
     const calls: Record<string, unknown>[] = [];

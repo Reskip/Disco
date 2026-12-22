@@ -315,9 +315,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('tenant portability (Postgr
     // The restored tenant matches the proof again, and files are byte-identical.
     const verifyAfter = await verifyTenant(db, { archivePath: archive, filesystemRoot: fsRoot });
     expect(verifyAfter.match).toBe(true);
-    expect(await readFile(join(fsRoot, 'users', 'session-a', 'file-a.txt'), 'utf8')).toBe(
-      'alpha'
-    );
+    expect(await readFile(join(fsRoot, 'users', 'session-a', 'file-a.txt'), 'utf8')).toBe('alpha');
 
     // Re-running the import is idempotent (no changes, no error).
     const importedAgain = await importTenant(db, { archivePath: archive, filesystemRoot: fsRoot });

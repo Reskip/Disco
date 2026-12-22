@@ -138,9 +138,9 @@ describe('UsersService.find exact-username hardening', () => {
     const service = new UsersService(db);
     await service.create({ username: 'target', password: 'password-123' });
 
-    await expect(
-      service.find({ provider: 'rest', query: { username: 'target' } })
-    ).rejects.toThrow(/Authentication required/);
+    await expect(service.find({ provider: 'rest', query: { username: 'target' } })).rejects.toThrow(
+      /Authentication required/
+    );
   });
 
   dbTest('rejects authenticated non-admin lookup for another username', async ({ db }) => {

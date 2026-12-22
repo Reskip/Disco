@@ -1,4 +1,4 @@
-import type { DiscoClient, AuthCheckResult } from '@disco-live/client';
+import type { AuthCheckResult, DiscoClient } from '@disco-live/client';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { describe, expect, it, vi } from 'vitest';

@@ -135,13 +135,21 @@ describe('ordinary conversation widget studio', () => {
 describe('WidgetPlanSummary', () => {
   it('shows scope and token estimate before accepting a single history replay', async () => {
     const layout = await import('./homeLayout');
-    const confirm = vi.spyOn(layout.homeAPI, 'confirmRebuild').mockResolvedValue({ok:true});
+    const confirm = vi.spyOn(layout.homeAPI, 'confirmRebuild').mockResolvedValue({ ok: true });
     const done = vi.fn();
     const card = {
-      ...blankCard([]),name:'记录',
-      plans:[{key:'sync',name:'更新',cron:'0 * * * *',prompt:'private-instructions',
-              source:{kind:'account' as const,from:'chats' as const,timezone:'UTC',days:7}}],
-      rebuild:{action:'sync',token:'one-use',count:30,low:1800,high:5200}
+      ...blankCard([]),
+      name: '记录',
+      plans: [
+        {
+          key: 'sync',
+          name: '更新',
+          cron: '0 * * * *',
+          prompt: 'private-instructions',
+          source: { kind: 'account' as const, from: 'chats' as const, timezone: 'UTC', days: 7 },
+        },
+      ],
+      rebuild: { action: 'sync', token: 'one-use', count: 30, low: 1800, high: 5200 },
     };
     render(<ChatRebuildNotice user="owner" card={card} done={done} />);
     fireEvent.click(screen.getByText('查看范围与用量'));
@@ -150,8 +158,8 @@ describe('WidgetPlanSummary', () => {
     expect(screen.queryByText(/private-instructions/)).toBeNull();
     expect(confirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('确认重新整理'));
-    await waitFor(()=>expect(done).toHaveBeenCalledOnce());
-    expect(confirm).toHaveBeenCalledWith('owner',card.id,'sync','one-use');
+    await waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(confirm).toHaveBeenCalledWith('owner', card.id, 'sync', 'one-use');
     confirm.mockRestore();
   });
 
@@ -175,16 +183,33 @@ describe('WidgetPlanSummary', () => {
     expect(container).toHaveTextContent('今日记录');
     expect(container).toHaveTextContent('每 30 分钟，每天 48 次');
     expect(container).toHaveTextContent('模型分析我今天的聊天记录');
-    expect(container).not.toHaveTextContent(/JSON|内部指令|检索词|指定会话名称|从所有会话|后台用量/);
+    expect(container).not.toHaveTextContent(
+      /JSON|内部指令|检索词|指定会话名称|从所有会话|后台用量/
+    );
     rerender(<WidgetPlanSummary card={card} plan={{ ...task, paused: true }} />);
     expect(container).toHaveTextContent('已暂停');
     expect(container).not.toHaveTextContent('每天 48 次');
-    rerender(<WidgetPlanSummary card={card} plan={{...plan, agent: true, request: undefined, prompt: task.prompt}} />);
+    rerender(
+      <WidgetPlanSummary
+        card={card}
+        plan={{ ...plan, agent: true, request: undefined, prompt: task.prompt }}
+      />
+    );
     expect(container).toHaveTextContent('普通会话权限');
     expect(container).not.toHaveTextContent('内部指令');
-    rerender(<WidgetPlanSummary card={card} plan={{
-      ...plan, request: {url: 'https://example.org/steps?hidden=private', method: 'POST', body: 'payload'},
-    }} />);
+    rerender(
+      <WidgetPlanSummary
+        card={card}
+        plan={{
+          ...plan,
+          request: {
+            url: 'https://example.org/steps?hidden=private',
+            method: 'POST',
+            body: 'payload',
+          },
+        }}
+      />
+    );
     expect(container).toHaveTextContent('向 example.org 发送请求数据');
     expect(container).not.toHaveTextContent(/hidden|private|payload|steps/);
   });

@@ -28,7 +28,9 @@ export function isValidEnvVarScope(scope: string): scope is EnvVarScope {
 /** Reject unsupported scopes at the service boundary. */
 export function assertEnvVarScope(scope: string): asserts scope is EnvVarScope {
   if (!isValidEnvVarScope(scope)) {
-    throw new Error(`Invalid env var scope '${scope}'. Valid values: ${ENV_VAR_SCOPES.join(', ')}.`);
+    throw new Error(
+      `Invalid env var scope '${scope}'. Valid values: ${ENV_VAR_SCOPES.join(', ')}.`
+    );
   }
 }
 

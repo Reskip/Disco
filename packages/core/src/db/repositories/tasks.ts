@@ -61,8 +61,8 @@ import {
   RepositoryError,
   resolveByShortIdPrefix,
 } from './base';
-import { visibleSessionReferenceAccessExists } from './session-access';
 import { deepMerge } from './merge-utils';
+import { visibleSessionReferenceAccessExists } from './session-access';
 
 function executorOwnsTask(row: Pick<TaskRow, 'status' | 'executor_connected_at'>): boolean {
   return (

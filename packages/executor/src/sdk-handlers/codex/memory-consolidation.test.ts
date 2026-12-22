@@ -40,7 +40,7 @@ const decision = {
   sources: [2],
   reason: '归纳',
   title: '交付',
-  body: '周末除外。',
+  sections: [{ label: '', text: '周末除外。' }],
 };
 const retire = {
   personalBasis: 'reference',
@@ -48,7 +48,7 @@ const retire = {
   sources: [1],
   reason: '资料',
   title: '',
-  body: '',
+  sections: [],
 };
 
 describe('one-pass reading of imported memories', () => {
@@ -70,6 +70,29 @@ describe('one-pass reading of imported memories', () => {
       ],
     });
   });
+  it('keeps independent decisions readable without duplicating a source or adding headings to simple preferences', async () => {
+    const snap = await get();
+    const sections = [
+      { label: '时段', text: '改约时优先上午。' },
+      { label: '共享', text: '只发送给本人。' },
+    ];
+    const edit = vi.fn(async () => JSON.stringify({ groups: [retire, { ...decision, sections }] }));
+    const input = await consolidateSnapshot(snap, edit);
+    expect(input.decisions?.[1]).toMatchObject({
+      id: 'current',
+      content: '**时段**　改约时优先上午。\n\n**共享**　只发送给本人。',
+    });
+    const simple = await consolidateSnapshot(snap, async () =>
+      JSON.stringify({ groups: [retire, decision] })
+    );
+    expect(simple.decisions?.[1]?.content).toBe('周末除外。');
+    const withCondition = await consolidateSnapshot(snap, async () =>
+      JSON.stringify({
+        groups: [retire, { ...decision, sections: [{ label: '改约时', text: '优先上午。' }] }],
+      })
+    );
+    expect(withCondition.decisions?.[1]?.content).toBe('**改约时**　优先上午。');
+  });
   it('keeps incomplete, repeated, cross-source plans out of the live library', async () => {
     const snap = await get();
     for (const groups of [
@@ -77,7 +100,18 @@ describe('one-pass reading of imported memories', () => {
       [retire, retire],
       [retire, { ...retire, sources: [2] }],
       [{ ...decision, action: 'merge', sources: [1, 2] }],
-      [{ ...decision, body: '' }, retire],
+      [retire, { ...decision, sections: [] }],
+      [retire, { ...decision, sections: [{ label: '', text: '  ' }] }],
+      [
+        retire,
+        {
+          ...decision,
+          sections: [
+            { label: '甲', text: '内容' },
+            { label: '甲', text: '重复' },
+          ],
+        },
+      ],
       [retire, { ...decision, personalBasis: 'reference' }],
     ])
       await expect(
@@ -134,7 +168,9 @@ describe('one-pass reading of imported memories', () => {
       'task',
       'old'
     );
-    const edited = JSON.stringify({ groups: [retire, { ...decision, body: final }] });
+    const edited = JSON.stringify({
+      groups: [retire, { ...decision, sections: [{ label: '', text: final }] }],
+    });
     const edit = vi.fn(async (text: string, _stage: string) => {
       expect(text).toContain(long);
       expect(text).toContain('原有规则');

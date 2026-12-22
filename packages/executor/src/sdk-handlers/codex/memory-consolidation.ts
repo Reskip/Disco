@@ -73,7 +73,7 @@ const plan = z.strictObject({
       action: z.enum(['keep', 'revise', 'merge', 'archive']),
       sources: z.array(z.number().int()),
       title: z.string(),
-      body: z.string(),
+      sections: z.array(z.strictObject({ label: z.string(), text: z.string() })),
       reason: z.string(),
     })
   ),
@@ -90,9 +90,10 @@ export function editorialInput({ entries, profiles }: Snapshot, draft?: Draft) {
     '先判定个人依据 personalBasis。preference 是个人取舍，standing_agreement 是此人要求反复遵守的做法，personal_fact 是换人就不成立且以后仍要用的个人事实。reason 指明这种个人差异。仅仅“有用、能避坑、以后可能要查”不能作为个人依据。',
     '先把姓名和所属项目拿掉，换个用户使用同一工具，这条仍然成立吗？成立的是 reference，包括工具能力、安装与版本、已知缺陷、一次验证、样本表现、排错方法、操作手册、项目交接和索引。即使针对私人环境也一样。推断的纯资料直接归档，不能借改写为提醒或禁令来保留。混合来源只取个人差异，其余回原会话查。',
     '对每一项都做第二个判断。同一个人下次换一个新任务，还要主动照做吗？只适用于某一次委托、某个样本或已经结束的安排的要求和特许全部留在原会话。即便用户明确说过，也不要在正文复述后再附上“仅限当时”。同段出现的长期偏好单独保留。仍在持续的边界和使约定生效的条件必须保留。',
-    '再跨文档合并重复，只写现在怎么做。一个决定只归一个主题。把涉及同一对象和同一用途的纠正、条件、例外放一起。不同场景不要按领域强行合并。已经独立、简洁的偏好保留原文。个人约定保全触发、动作、目标、核验和例外。写清持续授权的对象与范围和需另行授权的动作，不得扩大或缩小。',
+    '再跨文档合并重复，只写现在怎么做。一个决定只归一个主题。把涉及同一对象和同一用途的纠正、条件、例外放一起。不同场景不要按领域强行合并。已经独立、简洁且没有转述的偏好保留原文。个人约定保全触发、动作、目标、核验和例外。写清持续授权的对象与范围和需另行授权的动作，不得扩大或缩小。',
     '每个判断只保留与通行做法不同的部分。无需列出所有仍应遵守的常规注意事项。个人基线只记如何选对、核验和用对。必要参数名和个人数值要准确。每种资料明确允许与禁止的用途都保留，概括时不能丢掉某一种禁用场景。去掉易变统计、版本、路径、历史结果和操作步骤。',
-    '每个来源编号恰好出现一次。keep 保留原文。只有推断类 agent-inference 的纯资料用 reference 和 archive。明确要求不能擅自删除，有无法消解的歧义则用 keep。keep 和 archive 的 title 与 body 留空。revise 给替换内容。合并同一决定用 merge，来源等级、范围和有效期必须一致，首项为主。用户明确的个人约定不允许归档，冲突未解时保持原意。',
+    '每个来源编号恰好出现一次。keep 保留原文。只有推断类 agent-inference 的纯资料用 reference 和 archive。明确要求不能擅自删除，有无法消解的歧义则用 keep。keep 和 archive 用空标题和空 sections。revise 给替换内容。合并同一决定用 merge，来源等级、范围和有效期必须一致，首项为主。用户明确的个人约定不允许归档，冲突未解时保持原意。',
+    '每个来源只有一个去向，但它可能包含几件独立的事。改写与合并时按下次要做的决定组织 sections。只有一个决定时 label 留空，直接写 text。多件事各给一个能看出区别的短 label。个人取舍、做事方法、权限范围是不同问题，分开写。条件、例外和动作紧挨着。同一问题的要求写进同一小节，别按句子或步骤拆碎。段落之间不要重述。程序负责排版，写纯文本。',
     JSON.stringify({
       profiles: profiles?.map(({ field, summary, body }) => ({ field, summary, body })),
       entries: entries.map(({ topic, scope, source, expiresAt, body }, i) => ({
@@ -108,12 +109,29 @@ export function editorialInput({ entries, profiles }: Snapshot, draft?: Draft) {
       ? [
           '现在是终审。先独立核查个人依据。尤其审查推断条目有没有把技术限制、过去测试和操作经验错误当成个人选择，这些应归档。核对提纲、被归档和被合并的原文中有没有遗漏的个人取舍、明确条件、禁止用途、持续许可或例外。先剔除只属于原任务的安排、个案和特许。不要按旧文逐句改写。保留有助执行的判别细节。若一条总原则不能唯一推出已指明的具体情形，直接点明容易误判的情形，不要只写抽象上位词。',
           JSON.stringify({ draft }),
-          '输出每个来源的最终决定。正文每句都要能直接改变下次的执行。只留下这个人要的结果和关键边界，用口语化短句，相关决定一段，段间空一行。保留决定性的反例。不要把各自独立的偏好、任务规则和授权都塞进一篇。对独立且已经写好的偏好原样保留。即使内容正确，遇到引用、转述和记录时间也要按现行做法改写。逐句检查：没有这句话，换个任务我本来会做错什么？答不出就拿掉。正文不要再出现临时场景、历史纠正、任务中才需要问的事项、通用规范、假设和说明书。短标题，直接写做法，不转述用户，不写审核过程。keep 指完整保留对应原文。每个编号恰好出现一次。',
+          '输出每个来源的最终决定。正文每句都要能直接改变下次的执行。只留下这个人要的结果和关键边界，用口语化短句，相关决定一段，段间空一行。保留决定性的反例。不要把各自独立的偏好、任务规则和授权都塞进一篇。开头直接说决定，不用背景引出方法。省去人尽皆知的因果解释、待核清单、操作过程和不改变结论的保留意见。完整保留具体易误判的情形，尤其不要用抽象总称吞掉已明确的例外。即使内容正确，遇到引用、转述和记录时间也要按现行做法改写。逐句检查：没有这句话，换个任务我本来会做错什么？答不出就拿掉。正文不要再出现临时场景、历史纠正、任务中才需要问的事项、通用规范、假设和说明书。短标题，直接写做法，不转述用户，不写审核过程。keep 指完整保留对应原文。每个编号恰好出现一次。',
         ]
       : [
-          '先出决策提纲。通读全部原文，筛掉参考信息，按独立的个人选择或约定归并。改写和合并的 body 只列会反复影响未来独立任务的关键选择，用简短动宾短语给出提纲，把一次性要求和普遍常识彻底剔除。终审会重新读到全部原文，提纲无需替代原文。连同没有要保留内容的来源一起交给终审。',
+          '先出决策提纲。通读全部原文，筛掉参考信息，按独立的个人选择或约定归并。改写和合并的各节只列会反复影响未来独立任务的关键选择，用简短动宾短语给出提纲，把一次性要求和普遍常识彻底剔除。终审会重新读到全部原文，提纲无需替代原文。连同没有要保留内容的来源一起交给终审。',
         ]),
   ].join('\n');
+}
+
+// A source has one revision history, even if it carries several independent decisions.
+function renderSections(sections: Draft['groups'][number]['sections']) {
+  const labels = new Set<string>();
+  return sections
+    .map(({ label, text }) => {
+      const heading = label.trim();
+      const body = text.trim();
+      if (!body) throw new Error('Empty memory section');
+      if (sections.length === 1 && !heading) return body;
+      if (!heading || /[\r\n*]/u.test(heading) || labels.has(heading))
+        throw new Error('Invalid memory heading');
+      labels.add(heading);
+      return `**${heading}**　${body}`;
+    })
+    .join('\n\n');
 }
 
 function validate(snapshot: Snapshot, { groups }: Draft) {
@@ -147,7 +165,7 @@ function validate(snapshot: Snapshot, { groups }: Draft) {
       )
     )
       throw new Error('Inconsistent memory scope');
-    const content = group.body.trim(),
+    const content = renderSections(group.sections),
       topic = group.title.trim();
     if (!topic || /[\r\n]/u.test(topic) || !content) throw new Error('Invalid replacement');
     decisions.push({

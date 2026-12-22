@@ -407,6 +407,8 @@
   font-size: var(--disco-reading-size);
   line-height: var(--disco-reading-line);
 }
+/* Ant Typography wraps Markdown and otherwise resets the reader to the control size. */
+.disco-agent-edit-modal :is(.disco-document-reader, .memory-scroll article) > .ant-typography,
 .disco-agent-edit-modal :is(.disco-document-reader, .memory-scroll article) .markdown-content {
   font: inherit;
 }
@@ -430,12 +432,12 @@
 .disco-agent-edit-modal
   :is(.disco-document-reader, .memory-scroll article)
   .markdown-content
-  :is(p, li) {
+  :is(p, ul, ol, li, blockquote) {
   font-size: inherit;
   line-height: inherit;
 }
 .disco-agent-edit-modal :is(.disco-document-reader, .memory-scroll article) .markdown-content > p {
-  margin-bottom: 12px;
+  margin: 0 0 12px;
 }
 
 @container (max-width: 560px) {

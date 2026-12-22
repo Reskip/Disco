@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { Form } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import { AgenticToolConfigForm } from './AgenticToolConfigForm';
@@ -37,7 +37,7 @@ function renderForm(agenticTool: 'codex' | 'gemini' | 'opencode') {
 }
 
 describe('AgenticToolConfigForm reasoning effort', () => {
-  it.each(['codex', 'opencode'] as const)(
+  it.each(['codex'] as const)(
     'renders the exact five effort levels for %s with inherited runtime configuration',
     (agenticTool) => {
       renderForm(agenticTool);
@@ -46,27 +46,4 @@ describe('AgenticToolConfigForm reasoning effort', () => {
       );
     }
   );
-
-  it('omits the control for unsupported tools', () => {
-    renderForm('gemini');
-    expect(screen.queryByTestId('effort-selector')).not.toBeInTheDocument();
-  });
-
-  it('fails form validation for an incomplete OpenCode pair', async () => {
-    const onFinish = vi.fn();
-    render(
-      <Form
-        initialValues={{ modelConfig: { mode: 'exact', model: 'gpt-test' } }}
-        onFinish={onFinish}
-      >
-        <AgenticToolConfigForm agenticTool="opencode" />
-        <button type="submit">Save</button>
-      </Form>
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    expect(await screen.findByText(/exact OpenCode provider and model/i)).toBeInTheDocument();
-    await waitFor(() => expect(onFinish).not.toHaveBeenCalled());
-  });
 });

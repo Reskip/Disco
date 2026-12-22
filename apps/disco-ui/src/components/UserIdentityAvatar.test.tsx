@@ -4,19 +4,19 @@ import { describe, expect, it } from 'vitest';
 import { getUserInitials, UserIdentityAvatar } from './UserIdentityAvatar';
 
 const makeUser = (overrides: Partial<User> = {}): User =>
-  ({ user_id: 'u1', name: 'Ada Lovelace', email: 'ada@example.com', ...overrides }) as User;
+  ({ user_id: 'u1', name: 'Ada Lovelace', username: 'ada', ...overrides }) as User;
 
 describe('getUserInitials', () => {
   it('uses first and last name initials for multi-word names', () => {
-    expect(getUserInitials({ name: 'Ada Lovelace', email: 'x@y.z' } as User)).toBe('AL');
+    expect(getUserInitials({ name: 'Ada Lovelace', username: 'xyz' } as User)).toBe('AL');
   });
 
   it('falls back to the first two letters of a single name', () => {
-    expect(getUserInitials({ name: 'Rusty', email: 'x@y.z' } as User)).toBe('RU');
+    expect(getUserInitials({ name: 'Rusty', username: 'xyz' } as User)).toBe('RU');
   });
 
-  it('derives initials from the email local part when there is no name', () => {
-    expect(getUserInitials({ email: 'scout@disco.live' } as User)).toBe('SC');
+  it('derives initials from the username when there is no name', () => {
+    expect(getUserInitials({ username: 'scout' } as User)).toBe('SC');
   });
 
   it('returns a placeholder when there is no identity', () => {
@@ -25,7 +25,7 @@ describe('getUserInitials', () => {
 });
 
 describe('UserIdentityAvatar fallback', () => {
-  it('renders initials when there is no slack image', () => {
+  it('renders initials when there is no profile photo', () => {
     render(<UserIdentityAvatar user={makeUser()} />);
     expect(screen.getByText('AL')).toBeInTheDocument();
   });
@@ -36,7 +36,7 @@ describe('UserIdentityAvatar fallback', () => {
     expect(screen.queryByText('🦊')).not.toBeInTheDocument();
   });
 
-  it('renders the slack image when available', () => {
+  it('renders the profile photo when available', () => {
     render(
       <UserIdentityAvatar
         user={makeUser({ avatar_url: 'https://img/avatar.png', avatar_source: 'slack' })}

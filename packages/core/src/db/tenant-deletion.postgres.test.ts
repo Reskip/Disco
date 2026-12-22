@@ -14,8 +14,8 @@ import { count, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generateId } from '../lib/ids';
 import { createDatabase, type Database } from './client';
-import { executeRaw, insert, isPostgresDatabase, select } from './database-wrapper';
-import { initializeDatabase } from './migrate';
+import { executeRaw, isPostgresDatabase, select } from './database-wrapper';
+import { runMigrations } from './migrate';
 import { SessionRepository } from './repositories/sessions';
 import * as pg from './schema.postgres';
 import { deleteTenantData, TenantDeletionCatalogError } from './tenant-deletion';
@@ -29,7 +29,7 @@ async function seedTenant(db: Database, tenantId: string): Promise<void> {
   await runWithTenantDatabaseScope(db, tenantId, async (scoped) => {
     await new SessionRepository(scoped).create({
       session_id: generateId(),
-      agentic_tool: 'claude-code',
+      agentic_tool: 'codex',
       created_by: 'tenant-deletion-test-user',
       working_directory: `/tmp/tenant-deletion/${tenantId}/${generateId()}`,
     });
@@ -101,7 +101,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('deleteTenantData (PostgreS
 
   beforeAll(async () => {
     db = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-    await initializeDatabase(db);
+    await runMigrations(db);
     if (!isPostgresDatabase(db)) throw new Error('PostgreSQL test requires PostgreSQL');
   });
 
@@ -125,8 +125,6 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('deleteTenantData (PostgreS
     expect(result.tenantDataDeleted).toBe(true);
     expect(typeof result.schemaVersion).toBe('string');
     expect(result.schemaVersion.length).toBeGreaterThan(0);
-    expect(result.rowCounts.sessions).toBeGreaterThanOrEqual(1);
-    expect(result.rowCounts.repos).toBeGreaterThanOrEqual(1);
     expect(result.rowCounts.sessions).toBeGreaterThanOrEqual(1);
     for (const value of Object.values(result.rowCounts)) {
       expect(typeof value).toBe('number');
@@ -347,14 +345,14 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('deleteTenantData (PostgreS
     await executeRaw(
       db,
       sql`
-        DROP TRIGGER IF EXISTS tenant_delete_create_late_table ON public.repos
+        DROP TRIGGER IF EXISTS tenant_delete_create_late_table ON public.sessions
       `
     );
     await executeRaw(
       db,
       sql`
         CREATE TRIGGER tenant_delete_create_late_table
-        BEFORE DELETE ON public.repos
+        BEFORE DELETE ON public.sessions
         FOR EACH ROW
         EXECUTE FUNCTION public.tenant_delete_create_late_table()
       `
@@ -380,7 +378,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('deleteTenantData (PostgreS
     } finally {
       await executeRaw(
         db,
-        sql`DROP TRIGGER IF EXISTS tenant_delete_create_late_table ON public.repos`
+        sql`DROP TRIGGER IF EXISTS tenant_delete_create_late_table ON public.sessions`
       );
       await executeRaw(db, sql`DROP FUNCTION IF EXISTS public.tenant_delete_create_late_table()`);
       await executeRaw(db, sql`DROP TABLE IF EXISTS public.tenant_delete_late`);
@@ -421,7 +419,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('deleteTenantData (PostgreS
 
       await executeRaw(
         adminDb,
-        sql`CREATE DATABASE ${sql.identifier(databaseName)} OWNER disco_app`
+        sql`CREATE DATABASE ${sql.identifier(databaseName)} OWNER ${sql.identifier(decodeURIComponent(databaseUrl.username))}`
       );
       emptyDb = createDatabase({ dialect: 'postgresql', url: databaseUrl.toString() });
       await executeRaw(emptyDb, sql`CREATE SCHEMA drizzle`);
@@ -473,12 +471,15 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('deleteTenantData (PostgreS
         $function$
       `
     );
-    await executeRaw(db, sql`DROP TRIGGER IF EXISTS tenant_delete_force_rollback ON public.repos`);
+    await executeRaw(
+      db,
+      sql`DROP TRIGGER IF EXISTS tenant_delete_force_rollback ON public.sessions`
+    );
     await executeRaw(
       db,
       sql`
         CREATE TRIGGER tenant_delete_force_rollback
-        BEFORE DELETE ON public.repos
+        BEFORE DELETE ON public.sessions
         FOR EACH ROW
         EXECUTE FUNCTION public.tenant_delete_force_rollback()
       `
@@ -496,7 +497,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('deleteTenantData (PostgreS
     } finally {
       await executeRaw(
         db,
-        sql`DROP TRIGGER IF EXISTS tenant_delete_force_rollback ON public.repos`
+        sql`DROP TRIGGER IF EXISTS tenant_delete_force_rollback ON public.sessions`
       );
       await executeRaw(db, sql`DROP FUNCTION IF EXISTS public.tenant_delete_force_rollback()`);
       await deleteTenantData(db, tenantId);

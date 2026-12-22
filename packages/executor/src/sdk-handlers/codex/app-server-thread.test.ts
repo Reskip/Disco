@@ -218,7 +218,7 @@ describe('Codex app-server thread adapter', () => {
         sandboxMode: 'danger-full-access',
         approvalPolicy: 'never',
         networkAccessEnabled: true,
-        additionalDirectories: ['E:\\Disco\\data\\disco\\worktrees\\user-1'],
+        additionalDirectories: ['E:\\Disco\\data\\disco\\users\\user-1'],
       },
       config: { model_provider: 'disco_openai_https' },
     });
@@ -243,7 +243,7 @@ describe('Codex app-server thread adapter', () => {
         config: expect.objectContaining({
           sandbox_workspace_write: expect.objectContaining({
             network_access: true,
-            writable_roots: ['E:\\Disco\\data\\disco\\worktrees\\user-1'],
+            writable_roots: ['E:\\Disco\\data\\disco\\users\\user-1'],
           }),
         }),
       })
@@ -777,7 +777,7 @@ describe('Codex app-server thread adapter', () => {
     ];
     const thread = new CodexAppServerThread({
       threadOptions: {
-        workingDirectory: 'E:\\Disco\\worktrees\\user-reskip\\standalone\\session-1',
+        workingDirectory: 'E:\\Disco\\users\\user-owner\\standalone\\session-1',
         sandboxMode: 'workspace-write',
         approvalPolicy: 'never',
         networkAccessEnabled: true,

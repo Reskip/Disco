@@ -23,6 +23,7 @@ import {
   sql,
   type TenantScopeAwareDatabase,
   taskUsageLedger,
+  sessions,
   users,
 } from '@disco/core/db';
 import type {
@@ -45,6 +46,10 @@ const ALL_DIMENSIONS: LeaderboardDimension[] = ['user', 'model', 'tool'];
 
 const VALID_BUCKETS = new Set<DateBucket>(['30s', 'minute', 'hour', 'day', 'week', 'month']);
 const MAX_LIMIT = 10_000;
+
+// Historical automatic approval checks remain auditable, but are not user usage.
+// NULL model names on older ordinary tasks must still contribute to the totals.
+const includedUsage = sql`coalesce(lower(${taskUsageLedger.model}), '') <> 'codex-auto-review'`;
 
 function sampledBucketStart(date: Date, bucket: NonNullable<LeaderboardQuery['bucket']>): string {
   const milliseconds = date.getTime();
@@ -162,7 +167,7 @@ export class LeaderboardService {
   ): Promise<LeaderboardResult> {
     const start = parseOptionalDate(query.startDate, 'startDate');
     const end = parseOptionalDate(query.endDate, 'endDate');
-    const conditions: SQL[] = [];
+    const conditions: SQL[] = [includedUsage];
     const userFilter = stringFilter(
       taskUsageLedger.user_id,
       normalizeStringFilterValues(query.userId, query.userIds)
@@ -180,9 +185,29 @@ export class LeaderboardService {
     }
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
+    // Host usage blocks never cross a UTC hour. For complete hours their final
+    // counters suffice, avoiding a year's worth of per-call JSON for the heatmap.
+    const wholeHours =
+      bucket !== '30s' &&
+      bucket !== 'minute' &&
+      (!start || start.getTime() % 3_600_000 === 0) &&
+      !end;
+    const usageSamples = wholeHours
+      ? sql`CASE WHEN ${taskUsageLedger.task_id} LIKE 'hc:%' THEN NULL ELSE ${taskUsageLedger.token_usage_samples} END`.mapWith(
+          taskUsageLedger.token_usage_samples
+        )
+      : taskUsageLedger.token_usage_samples;
+
     // biome-ignore lint/suspicious/noExplicitAny: Database union cannot expose a shared dynamic select type.
     let rowsQuery = (this.db as any)
       .select({
+        // Qualify the outer column explicitly. Single-table selects may otherwise
+        // drop its qualifier and compare the inner session id with itself.
+        scheduled: sql`EXISTS (
+          SELECT 1 FROM ${sessions} AS scheduled_session
+          WHERE scheduled_session.session_id = "task_usage_ledger"."session_id"
+            AND scheduled_session.is_scheduled = TRUE
+        )`,
         taskId: taskUsageLedger.task_id,
         sessionId: taskUsageLedger.session_id,
         createdAt: taskUsageLedger.task_created_at,
@@ -192,11 +217,12 @@ export class LeaderboardService {
         totalTokens: taskUsageLedger.total_tokens,
         cacheReadTokens: taskUsageLedger.cache_read_tokens,
         cacheCreationTokens: taskUsageLedger.cache_creation_tokens,
-        tokenUsageSamples: taskUsageLedger.token_usage_samples,
+        tokenUsageSamples: usageSamples,
       })
       .from(taskUsageLedger);
     if (whereClause) rowsQuery = rowsQuery.where(whereClause);
     const rows = (await rowsQuery) as Array<{
+      scheduled?: boolean;
       taskId: string;
       sessionId: string;
       createdAt: Date;
@@ -210,6 +236,7 @@ export class LeaderboardService {
     }>;
 
     interface BucketAccumulator {
+      knowledge: number;
       input: number;
       output: number;
       total: number;
@@ -233,6 +260,7 @@ export class LeaderboardService {
       if (input <= 0 && output <= 0 && total <= 0 && cacheRead <= 0 && cacheCreation <= 0) return;
       const key = sampledBucketStart(observedAt, bucket);
       const accumulator = buckets.get(key) ?? {
+        knowledge: 0,
         input: 0,
         output: 0,
         total: 0,
@@ -246,12 +274,19 @@ export class LeaderboardService {
       accumulator.total += Math.max(0, total);
       accumulator.cacheRead += Math.max(0, cacheRead);
       accumulator.cacheCreation += Math.max(0, cacheCreation);
-      accumulator.taskIds.add(row.taskId);
-      accumulator.sessionIds.add(row.sessionId);
+      // Imported counters are accounting records, not Disco tasks or conversations.
+      const background = /^(kb|wg):/.test(row.taskId);
+      if (background || row.scheduled) accumulator.knowledge += Math.max(0, total);
+      if (!background && !/^(hc|wd):/.test(row.taskId)) {
+        accumulator.taskIds.add(row.taskId);
+        accumulator.sessionIds.add(row.sessionId);
+      }
       buckets.set(key, accumulator);
     };
 
     for (const row of rows) {
+      // The live session join stops matching after retention prunes its history.
+      if (row.tokenUsageSamples?.[0]?.scheduled) row.scheduled = true;
       const samples = [...(row.tokenUsageSamples ?? [])]
         .filter((sample) => Number.isFinite(Date.parse(sample.observedAt)))
         .sort((left, right) => Date.parse(left.observedAt) - Date.parse(right.observedAt));
@@ -302,6 +337,7 @@ export class LeaderboardService {
       .map(([bucketKey, accumulator]) => ({
         bucket: bucketKey,
         totalTokens: accumulator.total,
+        ...(accumulator.knowledge > 0 ? { knowledgeTokens: accumulator.knowledge } : {}),
         totalInputTokens: accumulator.input,
         totalOutputTokens: accumulator.output,
         totalCacheReadTokens: accumulator.cacheRead,
@@ -379,7 +415,7 @@ export class LeaderboardService {
     }
 
     // Build WHERE conditions
-    const conditions: SQL[] = [];
+    const conditions: SQL[] = [includedUsage];
 
     const userFilter = stringFilter(
       taskUsageLedger.user_id,
@@ -440,8 +476,14 @@ export class LeaderboardService {
           'total_cache_creation_tokens'
         ),
       totalCost: sql<number>`COALESCE(SUM(${taskUsageLedger.cost_usd}), 0.0)`.as('total_cost'),
-      taskCount: sql<number>`COUNT(DISTINCT ${taskUsageLedger.task_id})`.as('task_count'),
-      sessionCount: sql<number>`COUNT(DISTINCT ${taskUsageLedger.session_id})`.as('session_count'),
+      taskCount:
+        sql<number>`COUNT(DISTINCT ${taskUsageLedger.task_id}) FILTER (WHERE ${taskUsageLedger.task_id} NOT LIKE 'hc:%' AND ${taskUsageLedger.task_id} NOT LIKE 'kb:%' AND ${taskUsageLedger.task_id} NOT LIKE 'wg:%' AND ${taskUsageLedger.task_id} NOT LIKE 'wd:%')`.as(
+          'task_count'
+        ),
+      sessionCount:
+        sql<number>`COUNT(DISTINCT ${taskUsageLedger.session_id}) FILTER (WHERE ${taskUsageLedger.task_id} NOT LIKE 'hc:%' AND ${taskUsageLedger.task_id} NOT LIKE 'kb:%' AND ${taskUsageLedger.task_id} NOT LIKE 'wg:%' AND ${taskUsageLedger.task_id} NOT LIKE 'wd:%')`.as(
+          'session_count'
+        ),
       totalDurationMs: sql<number>`COALESCE(SUM(${taskUsageLedger.duration_ms}), 0)`.as(
         'total_duration_ms'
       ),
@@ -490,6 +532,11 @@ export class LeaderboardService {
     const sortField = sortBy === 'tokens' ? sql`total_tokens` : sql`total_cost`;
     const metricOrder = sortOrder === 'desc' ? desc(sortField) : asc(sortField);
     const orderClauses = bucketExpr ? [asc(sql`bucket`), metricOrder] : [metricOrder];
+
+    // Break ties on the group keys so equal totals cannot straddle pages in arbitrary order.
+    if (includeUser) orderClauses.push(asc(taskUsageLedger.user_id));
+    if (includeModel) orderClauses.push(asc(taskUsageLedger.model));
+    if (includeTool) orderClauses.push(asc(taskUsageLedger.agentic_tool));
 
     // Execute aggregation query. Optionally LEFT JOIN users for display info.
     // Cast required: Database is a LibSQL|Postgres union; TypeScript cannot narrow the union

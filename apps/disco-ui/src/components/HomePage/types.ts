@@ -1,15 +1,28 @@
 import type { DiscoClient, User } from '@disco-live/client';
-import type { AgenticToolOption } from '../../types';
 import type { WorkspaceTeammateCreateInput } from '../WorkspaceShell/WorkspaceTeammateCreateModal';
 
 export interface HomePageProps {
   client: DiscoClient | null;
   connected?: boolean;
   currentUser?: User | null;
-  availableAgents?: AgenticToolOption[];
   creating?: boolean;
   mobileMinimal?: boolean;
+  editingHome?: boolean;
+  onEditHome?: (editing: boolean) => void;
+  shelfHost?: HTMLElement | null;
+  studio?: {
+    sid: string;
+    id: string;
+    close?: () => void;
+    nameDraft?: (value: string) => void;
+    host: HTMLElement;
+    status: string;
+    authorize: (value?: { url: string; enter: (value: string) => boolean }) => void;
+  };
+  openStudio?: (id: string, name: string, fresh?: boolean) => Promise<void>;
+  onPublished?: () => void;
   onSessionClick: (sessionId: string) => void;
   onNewSession: () => void;
   onCreateTeammate?: (input: WorkspaceTeammateCreateInput) => Promise<void>;
+  onOpenKnowledge?: () => void;
 }

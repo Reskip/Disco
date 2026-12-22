@@ -116,14 +116,14 @@ describe('runExistingTask', () => {
 describe('normalizeMessageSource', () => {
   it('derives disco provenance for every external request', () => {
     expect(normalizeMessageSource('disco', { provider: 'rest' })).toBe('disco');
-    expect(normalizeMessageSource('gateway', { provider: 'rest' })).toBe('disco');
+    expect(normalizeMessageSource('gateway' as unknown as 'disco', { provider: 'rest' })).toBe('disco');
     expect(normalizeMessageSource(undefined, { provider: 'socketio' })).toBe('disco');
     expect(normalizeMessageSource('bogus' as unknown as 'disco', { provider: 'rest' })).toBe('disco');
   });
 
   it('preserves valid provenance only for trusted internal requests', () => {
     expect(normalizeMessageSource('disco', {})).toBe('disco');
-    expect(normalizeMessageSource('gateway', {})).toBe('gateway');
+    expect(normalizeMessageSource('gateway' as unknown as 'disco', {})).toBeUndefined();
   });
 
   it('omits absent or invalid provenance for internal requests', () => {

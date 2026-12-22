@@ -13,9 +13,7 @@ export default defineConfig({
     'db/index': 'src/db/index.ts',
     'db/session-guard': 'src/db/session-guard.ts', // Defensive programming for deleted sessions
     'tenant-portability/index': 'src/tenant-portability/index.ts',
-    'git/index': 'src/git/index.ts',
     'git/pure': 'src/git/pure.ts',
-    'git/exec': 'src/git/exec.ts',
     'api/index': 'src/api/index.ts',
     'codex/auth-file': 'src/codex/auth-file.ts', // Pure Codex auth.json schema inspection
     'config/index': 'src/config/index.ts',
@@ -40,7 +38,6 @@ export default defineConfig({
     'callbacks/child-completion-template': 'src/callbacks/child-completion-template.ts', // Parent session callback templates
     'client/index': 'src/client/index.ts', // Client-safe core entrypoint for browser/SDK consumers
     'models/browser': 'src/models/browser.ts', // Browser-safe model metadata only
-    'models/gemini-shared': 'src/models/gemini-shared.ts', // Shared Gemini metadata/constants
     'models/index': 'src/models/index.ts', // Model metadata (browser-safe)
     'sessions/index': 'src/sessions/index.ts', // Session config defaults resolution
     'coordination/index': 'src/coordination/index.ts', // Pure distributed-work identity and delay mechanics
@@ -74,9 +71,7 @@ export default defineConfig({
   shims: true, // Enable shims for import.meta.url in CJS builds
   // Don't bundle agent SDKs and Node.js-only dependencies
   external: [
-    '@anthropic-ai/claude-agent-sdk',
     '@openai/codex-sdk',
-    '@google/gemini-cli-core',
     '@google/genai',
     'node:fs',
     'node:fs/promises',

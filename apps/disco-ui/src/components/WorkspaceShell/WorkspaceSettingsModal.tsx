@@ -52,7 +52,7 @@ import {
   Typography,
   Upload,
 } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale } from '../../contexts/LocaleContext';
 import { useOptionalTheme } from '../../contexts/ThemeContext';
 import { useCodexModels } from '../../hooks/useCodexModels';
@@ -70,8 +70,8 @@ import {
   hasCompleteTokenPricing,
   type TokenPricingDraft,
 } from '../../utils/tokenPricing';
-import { EffortSelector } from '../EffortSelector';
-import { type ModelConfig, ModelSelector } from '../ModelSelector';
+import type { ModelConfig } from '../ModelSelector';
+import { ModelSettingsFields } from '../ModelSelector/ModelSettingsFields';
 import { UserIdentityAvatar } from '../UserIdentityAvatar';
 import { ArchivedSessionsPanel } from './ArchivedSessionsPanel';
 import { RuntimeCapabilitiesPanel } from './RuntimeCapabilitiesPanel';
@@ -116,6 +116,7 @@ export interface WorkspaceSettingsModalProps {
   onDeleteUser?: (userId: string) => void | Promise<void>;
   initialTab?: string | null;
   initialArchivedSessionId?: string | null;
+  onOpenKnowledge?: () => void;
 }
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -148,6 +149,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   onDeleteUser,
   initialTab,
   initialArchivedSessionId,
+  onOpenKnowledge,
 }) => {
   const { token } = antdTheme.useToken();
   const { locale, setLocale } = useLocale();
@@ -173,7 +175,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   const [cnyPerUsd, setCnyPerUsd] = useState(DEFAULT_CNY_PER_USD);
   const [pricingAutoUpdate, setPricingAutoUpdate] = useState(true);
   const [passwordChanged, setPasswordChanged] = useState(false);
-  const [activeSettingsTab, setActiveSettingsTab] = useState('profile');
+  const [requestedTab, setActiveSettingsTab] = useState('profile');
   const [skills, setSkills] = useState<CodexSkillCatalogEntry[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState<string | null>(null);
@@ -188,6 +190,8 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   const [togglingSkillId, setTogglingSkillId] = useState<string | null>(null);
   const canManageUsers = currentUser?.role === 'superadmin' || currentUser?.role === 'admin';
   const currentUserIsSuperadmin = currentUser?.role === 'superadmin';
+  const activeSettingsTab =
+    requestedTab === 'codex' && !currentUserIsSuperadmin ? 'profile' : requestedTab;
 
   useEffect(() => {
     if (open && initialTab) setActiveSettingsTab(initialTab);
@@ -220,6 +224,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     (row) => row.source === 'manual' && !hasCompleteTokenPricing(row)
   );
   const watchedModel = Form.useWatch('modelConfig', modelForm);
+  const watchedTier = Form.useWatch('serviceTier', modelForm);
   const watchedEffort = Form.useWatch('effort', modelForm);
   const watchedAvatarUrl = Form.useWatch('avatar_url', profileForm);
 
@@ -290,24 +295,36 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     };
   }, [client, currentUser, open, profileForm]);
 
+  const skillRequest = useRef(0);
   const loadSkills = useCallback(async () => {
     if (!client) return;
+    const request = ++skillRequest.current;
     setSkillsLoading(true);
     setSkillsError(null);
     try {
-      const result = await client.service('codex-skills').find();
+      const result = await client.service('codex-skills').find({ query: {include_agent_skills: true} });
+      if (request !== skillRequest.current) return;
       setSkills(Array.isArray(result) ? result : result.data);
     } catch (error) {
-      setSkillsError(error instanceof Error ? error.message : '技能列表加载失败');
+      if (request === skillRequest.current) setSkillsError(error instanceof Error ? error.message : '技能列表加载失败');
     } finally {
-      setSkillsLoading(false);
+      if (request === skillRequest.current) setSkillsLoading(false);
     }
   }, [client]);
 
   useEffect(() => {
     if (!open || activeSettingsTab !== 'skills' || !client) return;
     void loadSkills();
-  }, [activeSettingsTab, client, loadSkills, open]);
+    const agents = client.service('agents');
+    agents?.on?.('patched', loadSkills);
+    agents?.on?.('removed', loadSkills);
+    return () => {
+      skillRequest.current++;
+      setSkills([]);
+      agents?.off?.('patched', loadSkills);
+      agents?.off?.('removed', loadSkills);
+    };
+  }, [activeSettingsTab, client, loadSkills, open, currentUser?.user_id, currentUser?.role]);
 
   const loadRuntimeCatalog = useCallback(async () => {
     if (!client) return;
@@ -493,6 +510,11 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     setTogglingSkillId(skill.id);
     setSkillsError(null);
     try {
+      if (skill.agent) {
+        await client.service('agent-capabilities').patch(skill.agent.capabilityId, {enabled}, {query:{agent_id:skill.agent.id}});
+        await loadSkills();
+        return;
+      }
       const updated = await client.service('codex-skills').patch(skill.id, { enabled });
       setSkills((current) => current.map((entry) => (entry.id === updated.id ? updated : entry)));
     } catch (error) {
@@ -503,7 +525,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   };
 
   const canManageSkill = (skill: CodexSkillCatalogEntry) =>
-    canManageUsers || skill.lifecycle?.owner_user_id === currentUser?.user_id;
+    skill.source === 'codex-sync'
+      ? currentUserIsSuperadmin
+      : !!currentUser && (skill.lifecycle ? skill.lifecycle.owner_user_id === currentUser.user_id : !!skill.agent);
 
   const uninstallSkill = async (skill: CodexSkillCatalogEntry): Promise<boolean> => {
     if (!client || !skill.lifecycle || !canManageSkill(skill)) return false;
@@ -660,70 +684,55 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     </div>
   );
 
+  const defaultDraft = {
+    ...watchedModel,
+    mode: watchedModel?.mode ?? 'alias',
+    model: watchedModel?.model || codex.catalog.default,
+    effort: watchedEffort ?? preferredEffort,
+    serviceTier: watchedTier ?? 'default',
+  } as const;
+  const defaultSelectionError = getCodexCatalogSelectionError(codex.catalog, defaultDraft);
   const modelPanel = (
     <div style={SETTINGS_SECTION_STYLE}>
       <Typography.Title level={4} style={{ marginTop: 0 }}>
-        模型与思考
+        新对话默认值
       </Typography.Title>
       <Typography.Paragraph type="secondary">
-        这些默认值用于新对话；桌面端可在会话输入框旁单独调整。
+        仅用于之后新建的对话。已有对话可在输入区单独调整。
       </Typography.Paragraph>
       <Form<ModelDefaultsValues> form={modelForm} layout="vertical" requiredMark={false}>
         <Form.Item name="modelConfig" hidden>
           <HiddenFormValue />
         </Form.Item>
-        <Form.Item label="默认模型">
-          <div style={{ width: 'min(100%, 360px)' }}>
-            <ModelSelector
-              value={{ ...watchedModel, effort: watchedEffort }}
-              onChange={(modelConfig) =>
-                modelForm.setFieldsValue({
-                  modelConfig,
-                  ...(modelConfig.effort ? { effort: modelConfig.effort } : {}),
-                })
-              }
-              agentic_tool="codex"
-              client={client}
-              catalogEnabled={open}
-              compact
-              showAdvisor={false}
-            />
-          </div>
-        </Form.Item>
-        <Form.Item label="默认思考深度" required>
-          <div style={{ width: 'min(100%, 240px)' }}>
-            <EffortSelector
-              client={client}
-              catalogEnabled={open}
-              codexModel={watchedModel?.model || codex.catalog.default}
-              value={watchedEffort ?? preferredEffort}
-              onChange={(effort) => effort && modelForm.setFieldValue('effort', effort)}
-              levels={effortLevels}
-              fallbackValue={preferredEffort}
-              allowInherited={false}
-              fullWidth
-              plain
-            />
-          </div>
-        </Form.Item>
         <Form.Item name="effort" hidden>
           <HiddenFormValue />
         </Form.Item>
-        <Form.Item name="serviceTier" label="默认响应模式">
-          <Segmented
-            options={[
-              { label: '普通', value: 'default' },
-              { label: '快速', value: 'fast' },
-            ]}
-          />
+        <Form.Item name="serviceTier" hidden>
+          <HiddenFormValue />
         </Form.Item>
+        <div style={{ maxWidth: 420, marginBottom: token.margin }}>
+          <ModelSettingsFields
+            tool="codex"
+            defaults
+            client={client ?? null}
+            catalogEnabled={open}
+            value={defaultDraft}
+            levels={effortLevels}
+            onChange={({ effort, serviceTier, ...modelConfig }) =>
+              modelForm.setFieldsValue({ modelConfig, effort, serviceTier })
+            }
+          />
+          {defaultSelectionError && (
+            <div role="status">
+              <Typography.Text type="warning">{defaultSelectionError}</Typography.Text>
+            </div>
+          )}
+        </div>
         <Button
           type="primary"
           className="disco-settings-save-button"
           loading={savingModels}
-          disabled={Boolean(
-            getCodexCatalogSelectionError(codex.catalog, { ...watchedModel, effort: watchedEffort })
-          )}
+          disabled={Boolean(defaultSelectionError)}
           onClick={() => void saveModelDefaults()}
         >
           保存默认值
@@ -746,6 +755,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
           <Typography.Text type="secondary">菜单、按钮和状态文字</Typography.Text>
         </div>
         <Select
+          aria-label="界面语言"
           value={locale}
           style={{ width: 170 }}
           options={[
@@ -761,6 +771,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
           <Typography.Text type="secondary">选择浅色或深色界面</Typography.Text>
         </div>
         <Segmented
+          aria-label="主题"
           value={themeMode === 'light' ? 'light' : 'dark'}
           options={[
             { label: '浅色', value: 'light' },
@@ -887,12 +898,14 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
 
   const codexPanel = (
     <div style={SETTINGS_SECTION_STYLE}>
-      <SharedCodexSettings client={client} canManage={canManageUsers} />
+      <SharedCodexSettings client={client} canManage={currentUserIsSuperadmin} />
     </div>
   );
 
   const skillsPanel = (
     <SkillsManagementPanel
+      key={currentUser?.user_id}
+      showOfficial={currentUserIsSuperadmin}
       skills={skills}
       skillsLoading={skillsLoading}
       skillsError={skillsError}
@@ -1136,7 +1149,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     { value: 'archives', label: '已归档会话' },
     ...(canManageUsers ? [{ value: 'capabilities', label: '能力目录' }] : []),
     { value: 'schedules', label: '计划任务' },
-    { value: 'codex', label: 'Codex 连接' },
+    ...(currentUserIsSuperadmin ? [{ value: 'codex', label: 'Codex 连接' }] : []),
     { value: 'pricing', label: 'Token 报价' },
     ...(canManageUsers ? [{ value: 'users', label: '家庭账号' }] : []),
   ];
@@ -1242,6 +1255,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                     currentUser={currentUser}
                     client={client}
                     onUpdateUser={onUpdateUser}
+                    onOpenKnowledge={onOpenKnowledge}
                   />
                 </div>
               ),
@@ -1292,15 +1306,19 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
               ),
               children: schedulesPanel,
             },
-            {
-              key: 'codex',
-              label: (
-                <span>
-                  <LinkOutlined /> Codex 连接
-                </span>
-              ),
-              children: codexPanel,
-            },
+            ...(currentUserIsSuperadmin
+              ? [
+                  {
+                    key: 'codex',
+                    label: (
+                      <span>
+                        <LinkOutlined /> Codex 连接
+                      </span>
+                    ),
+                    children: codexPanel,
+                  },
+                ]
+              : []),
             {
               key: 'pricing',
               label: (
@@ -1368,6 +1386,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
           </Form.Item>
           <Form.Item name="role" label="权限">
             <Segmented
+              aria-label="权限"
               block
               options={[
                 { label: '成员', value: 'member' },

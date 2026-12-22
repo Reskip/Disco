@@ -1,13 +1,27 @@
 import type { CodexWeeklyQuota } from '@disco/core/types';
 import type { DiscoClient } from '@disco-live/client';
-import { Card, Progress, Skeleton, Typography, theme } from 'antd';
+import { Card, Progress, Typography, theme } from 'antd';
 import { useEffect, useState } from 'react';
+import { peekHeader, saveHeader, viewScope } from '../../utils/viewCache';
 
 const UNAVAILABLE: CodexWeeklyQuota = {
   status: 'unavailable',
   remainingPercent: null,
   resetsAt: null,
 };
+
+type AvailableQuota = Extract<CodexWeeklyQuota, { status: 'ready' }>;
+const quotaTTL = 60 * 60_000;
+
+function usable(value?: CodexWeeklyQuota | null): value is AvailableQuota {
+  return (
+    value?.status === 'ready' &&
+    Number.isFinite(value.remainingPercent) &&
+    value.remainingPercent >= 0 &&
+    value.remainingPercent <= 100 &&
+    (value.resetsAt === null || Date.parse(value.resetsAt) > Date.now())
+  );
+}
 
 export function formatQuotaReset(value: string | null): string {
   if (!value) return '重置时间暂不可用';
@@ -24,32 +38,52 @@ export function formatQuotaReset(value: string | null): string {
   return `${part('month')} 月 ${part('day')} 日 ${part('hour')}:${part('minute')} 重置`;
 }
 
-export function HomeQuotaBar({
-  client,
-  connected,
-  currentUserId,
-}: {
+type QuotaProps = {
   client: DiscoClient | null;
   connected?: boolean;
   currentUserId?: string;
-}) {
+};
+
+export function HomeQuotaBar(props: QuotaProps) {
+  return <QuotaBar key={props.currentUserId} {...props} />;
+}
+
+function QuotaBar({ client, connected, currentUserId }: QuotaProps) {
   const { token } = theme.useToken();
-  const [quota, setQuota] = useState<CodexWeeklyQuota | null>(null);
+  const [quota, setQuota] = useState<CodexWeeklyQuota | null>(() => {
+    const cached =
+      currentUserId && viewScope(currentUserId)
+        ? peekHeader<CodexWeeklyQuota>('home:quota')
+        : undefined;
+    return usable(cached) ? cached : null;
+  });
   useEffect(() => {
-    setQuota(null);
     if (!client || !connected || !currentUserId) return;
+    const scope = viewScope(currentUserId);
+    if (scope !== viewScope()) return;
     let disposed = false;
     let pending = false;
     const refresh = async () => {
       if (pending || document.visibilityState === 'hidden') return;
       pending = true;
+      let result: CodexWeeklyQuota;
       try {
-        const result = await client.service('codex-quota').find();
-        if (!disposed) setQuota(result);
+        result = await client.service('codex-quota').find();
       } catch {
-        if (!disposed) setQuota(UNAVAILABLE);
+        result = UNAVAILABLE;
       } finally {
         pending = false;
+      }
+      if (disposed || scope !== viewScope()) return;
+      if (usable(result)) {
+        const expires = Math.min(
+          Date.now() + quotaTTL,
+          result.resetsAt ? Date.parse(result.resetsAt) : Infinity
+        );
+        saveHeader('home:quota', result, expires);
+        setQuota(result);
+      } else {
+        setQuota((previous) => (usable(previous) ? previous : UNAVAILABLE));
       }
     };
     void refresh();
@@ -64,6 +98,14 @@ export function HomeQuotaBar({
       window.removeEventListener('focus', onVisible);
     };
   }, [client, connected, currentUserId]);
+  useEffect(() => {
+    if (!quota?.resetsAt) return;
+    const timer = window.setTimeout(
+      () => setQuota(UNAVAILABLE),
+      Date.parse(quota.resetsAt) - Date.now()
+    );
+    return () => window.clearTimeout(timer);
+  }, [quota?.resetsAt]);
   const remaining = quota?.status === 'ready' ? quota.remainingPercent : null;
 
   return (
@@ -73,7 +115,7 @@ export function HomeQuotaBar({
       aria-label="本周额度"
       styles={{ body: { padding: '10px 14px' } }}
       style={{
-        marginBottom: 12,
+        marginBottom: 0,
         borderRadius: token.borderRadiusLG,
         borderColor: token.colorBorderSecondary,
         background: token.colorBgContainer,
@@ -96,7 +138,7 @@ export function HomeQuotaBar({
             quota ? (
               '暂无数据'
             ) : (
-              '读取中…'
+              '—'
             )
           ) : (
             <>
@@ -109,9 +151,7 @@ export function HomeQuotaBar({
           )}
         </Typography.Text>
         <div className="disco-home-quota-track" style={{ minWidth: 0, lineHeight: 0 }}>
-          {remaining === null ? (
-            <Skeleton.Input active={false} block style={{ height: 5, minWidth: 0 }} />
-          ) : (
+          {remaining !== null && (
             <Progress
               percent={remaining}
               showInfo={false}

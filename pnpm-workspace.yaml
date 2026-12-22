@@ -5,10 +5,6 @@ overrides:
   '@codemirror/state': 6.7.0
   '@codemirror/view': 6.43.0
   '@esbuild-kit/core-utils>esbuild': 0.25.4
-  '@google/genai': ^1.43.0
-  # Gemini core still uses Zod 3 APIs; keep it out of the workspace-wide Zod 4 override.
-  '@google/gemini-cli-core>zod': ^3.25.76
-  '@github/copilot': '>=1.0.43 <2'
   '@grpc/grpc-js': '>=1.14.4 <2'
   '@hono/node-server': '>=1.19.14 <2'
   '@isaacs/brace-expansion': '>=5.0.1 <6'
@@ -41,8 +37,6 @@ overrides:
   minimatch@<5.1.8: '>=5.1.8 <6'
   minimatch@>=10.0.0 <10.2.3: '>=10.2.3 <11'
   nanoid: '>=3.3.17 <4'
-  nextra-theme-docs>zod: 4.1.12
-  nextra>zod: 4.1.12
   npm-run-path: ^5.3.0
   path-to-regexp@<0.1.13: '>=0.1.13 <0.2'
   path-to-regexp@>=8.0.0 <8.4.2: '>=8.4.2 <9'
@@ -83,15 +77,15 @@ allowBuilds:
   'esbuild@0.25.4 || 0.25.12': true
   'keytar@7.9.0': true
   'node-pty@1.0.0': true
-  'opencode-ai@1.14.33': true
   'protobufjs@7.5.8 || 7.6.5': false
   'sharp@0.34.5': true
   'sqlite3@5.1.7': true
   'tree-sitter-bash@0.25.0': true
   # Scalar's React wrapper uses its Vue core; vue-demi selects the installed Vue runtime.
   'vue-demi@0.14.10': true
+  opencode-ai: set this to true or false
 patchedDependencies:
   streamdown@2.5.0: patches/streamdown@2.5.0.patch
 minimumReleaseAgeExclude:
-  - '@openai/codex-sdk@0.161.0'
-  - '@openai/codex@0.161.0-darwin-arm64 || 0.161.0-darwin-x64 || 0.161.0-linux-arm64 || 0.161.0-linux-x64 || 0.161.0-win32-arm64 || 0.161.0-win32-x64 || 0.161.0'
+  - '@openai/codex-sdk@0.177.3'
+  - '@openai/codex@0.177.3-darwin-arm64 || 0.177.3-darwin-x64 || 0.177.3-linux-arm64 || 0.177.3-linux-x64 || 0.177.3-win32-arm64 || 0.177.3-win32-x64 || 0.177.3'

@@ -9,16 +9,20 @@ describe('tenant agentic tool deployment boundary', () => {
     vi.spyOn(TenantAgenticToolSettingsRepository.prototype, 'find').mockResolvedValue({});
     const service = new TenantAgenticToolSettingsService(
       {} as TenantScopeAwareDatabase,
-      (tool) => tool === 'claude-code'
+      (tool) => tool === 'codex'
     );
 
-    await expect(service.get('codex')).resolves.toMatchObject({
+    const unavailable = new TenantAgenticToolSettingsService(
+      {} as TenantScopeAwareDatabase,
+      () => false
+    );
+    await expect(unavailable.get('codex')).resolves.toMatchObject({
       tool: 'codex',
       deployment_available: false,
       enabled: false,
     });
-    await expect(service.get('claude-code')).resolves.toMatchObject({
-      tool: 'claude-code',
+    await expect(service.get('codex')).resolves.toMatchObject({
+      tool: 'codex',
       deployment_available: true,
       enabled: true,
     });
@@ -27,7 +31,7 @@ describe('tenant agentic tool deployment boundary', () => {
   it('rejects enabling a package the deployment operator did not configure', async () => {
     const service = new TenantAgenticToolSettingsService(
       {} as TenantScopeAwareDatabase,
-      (tool) => tool === 'claude-code'
+      () => false
     );
 
     await expect(service.patch('codex', { enabled: true })).rejects.toThrow(

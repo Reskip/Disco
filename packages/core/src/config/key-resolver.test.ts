@@ -65,58 +65,13 @@ describe('resolveApiKey — per-tool credential scoping', () => {
     expect(codexResult.apiKey).toBe('codex-key');
     expect(codexResult.source).toBe('user');
 
-    // Codex asking for ANTHROPIC_API_KEY: scoped to its own bucket → NOT found
-    // even though the user has one stored under claude-code. No cross-tool or
-    // native/environment fallback is allowed.
-    const codexAnthropic = await resolveApiKey('ANTHROPIC_API_KEY', {
-      userId,
-      db,
-      tool: 'codex',
+    const legacyOnly = await createUserWithToolCreds(db, {
+      'claude-code': { OPENAI_API_KEY: encryptApiKey('wrong-bucket') },
     });
-    expect(codexAnthropic.apiKey).toBeUndefined();
-    // The complete Codex connection came from the user scope even though the
-    // caller requested a field that does not belong to that connection.
-    expect(codexAnthropic.source).toBe('user');
-    expect(codexAnthropic.useNativeAuth).toBe(false);
+    const result = await resolveApiKey('OPENAI_API_KEY', { userId: legacyOnly, db, tool: 'codex' });
+    expect(result.apiKey).toBeUndefined();
+    expect((await resolveApiKey('OPENAI_API_KEY', { userId, db })).apiKey).toBe('codex-key');
   });
-
-  dbTest('omitting tool infers the owning provider', async ({ db }) => {
-    const userId = await createUserWithToolCreds(db, {
-      'claude-code': { ANTHROPIC_API_KEY: encryptApiKey('claude-key') },
-    });
-
-    // No `tool` provided — the field identifies its typed provider bucket.
-    const result = await resolveApiKey('ANTHROPIC_API_KEY', { userId, db });
-    expect(result.apiKey).toBe('claude-key');
-    expect(result.source).toBe('user');
-  });
-
-  dbTest('tool=copilot resolves COPILOT_GITHUB_TOKEN from its own bucket', async ({ db }) => {
-    const userId = await createUserWithToolCreds(db, {
-      copilot: { COPILOT_GITHUB_TOKEN: encryptApiKey('copilot-key') },
-      // A nonsense entry under another bucket should never be returned even
-      // though a cross-bucket sweep would otherwise pick it up first.
-      'claude-code': { COPILOT_GITHUB_TOKEN: encryptApiKey('wrong-bucket') },
-    });
-
-    const result = await resolveApiKey('COPILOT_GITHUB_TOKEN', { userId, db, tool: 'copilot' });
-    expect(result.apiKey).toBe('copilot-key');
-    expect(result.source).toBe('user');
-  });
-
-  dbTest('tool=cursor resolves CURSOR_API_KEY from its own bucket', async ({ db }) => {
-    const userId = await createUserWithToolCreds(db, {
-      cursor: { CURSOR_API_KEY: encryptApiKey('cursor-key') },
-      // A nonsense entry under another bucket should never be returned even
-      // though a cross-bucket sweep would otherwise pick it up first.
-      'claude-code': { CURSOR_API_KEY: encryptApiKey('wrong-bucket') },
-    });
-
-    const result = await resolveApiKey('CURSOR_API_KEY', { userId, db, tool: 'cursor' });
-    expect(result.apiKey).toBe('cursor-key');
-    expect(result.source).toBe('user');
-  });
-
   dbTest('tenant-preferred selects the complete tenant connection atomically', async ({ db }) => {
     const userId = await createUserWithToolCreds(db, {
       codex: {
@@ -175,28 +130,6 @@ describe('resolveApiKey — per-tool credential scoping', () => {
         useNativeAuth: true,
         connection: {},
       });
-    }
-  );
-
-  dbTest(
-    'Claude authentication method selects one credential family atomically',
-    async ({ db }) => {
-      const credentials = {
-        'claude-code': {
-          ANTHROPIC_API_KEY: encryptApiKey('api-key'),
-          CLAUDE_CODE_OAUTH_TOKEN: encryptApiKey('subscription-token'),
-        },
-      };
-      const userId = await createUserWithToolCreds(db, credentials, {
-        'claude-code': 'subscription',
-      });
-      const result = await resolveApiKey('CLAUDE_CODE_OAUTH_TOKEN', {
-        userId,
-        db,
-        tool: 'claude-code',
-      });
-      expect(result.connection).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: 'subscription-token' });
-      expect(result.apiKey).toBe('subscription-token');
     }
   );
 });

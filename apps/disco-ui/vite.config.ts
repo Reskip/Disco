@@ -49,19 +49,13 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
     },
-    // Guard against @codemirror/state being duplicated across async chunks.
-    // manualChunks forces CM6 packages into the 'editor' chunk, but a nested
-    // dynamic import() inside that chunk can still cause Rollup to emit a
-    // second copy of @codemirror/state (breaking instanceof checks). Dedupe
-    // pins all resolutions to the same singleton regardless of chunk layout.
-    dedupe: ['@codemirror/state', '@codemirror/view'],
   },
 
   // Mark Node.js-only packages as external so they're not bundled
   build: {
     chunkSizeWarningLimit: 1000,
     rollupOptions: {
-      external: ['@openai/codex-sdk', '@anthropic-ai/claude-agent-sdk', '@google/gemini-cli-core'],
+      external: ['@openai/codex-sdk'],
       output: {
         // Coarse manual chunking so heavy single-use libs don't land in the
         // initial bundle. Tune as the app's hot path stabilizes; the goal
@@ -69,19 +63,9 @@ export default defineConfig({
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return undefined;
           if (id.includes('@ant-design') || /\/antd\//.test(id)) return 'antd';
-          if (id.includes('reactflow')) return 'reactflow';
-          // Keep the entire CM6 + lezer graph together so @codemirror/state
-          // is never split across chunks (lezer packages are CM6 peer deps).
-          if (
-            id.includes('@uiw/react-codemirror') ||
-            id.includes('@codemirror/') ||
-            id.includes('@lezer/')
-          )
-            return 'editor';
           if (id.includes('react-syntax-highlighter')) return 'syntax';
-          if (id.includes('emoji-picker-react') || id.includes('emojibase')) return 'emoji';
+          if (id.includes('emojibase')) return 'emoji';
           if (id.includes('@xterm/')) return 'xterm';
-          if (id.includes('@codesandbox/sandpack')) return 'sandpack';
           // Vega is only reached through the fenced `vega-lite` renderer. Keep
           // its full runtime in a named async chunk so static plugin
           // registration can never pull it into the initial Streamdown chunk.

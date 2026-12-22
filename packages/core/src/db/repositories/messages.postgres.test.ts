@@ -5,7 +5,7 @@ import { generateId } from '../../lib/ids';
 import { JSON_SANITIZER_LIMITS } from '../../utils/sanitize-json';
 import { createDatabase, type Database } from '../client';
 import { executeRaw, select } from '../database-wrapper';
-import { initializeDatabase } from '../migrate';
+import { runMigrations } from '../migrate';
 import { sanitizeDbError } from '../sanitize-error';
 import { messages as messagesTable } from '../schema';
 import { runWithTenantDatabaseScope } from '../tenant-scope';
@@ -25,7 +25,7 @@ describePostgres('MessagesRepository PostgreSQL Unicode persistence', () => {
   let db: Database;
   beforeAll(async () => {
     db = createDatabase({ url: postgresUrl!, dialect: 'postgresql' });
-    await initializeDatabase(db);
+    await runMigrations(db);
   });
 
   it('reproduces PostgreSQL rejection without exposing the parameter in diagnostics', async () => {

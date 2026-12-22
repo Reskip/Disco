@@ -64,7 +64,7 @@ it('preserves the session create failure for its caller', async () => {
 
   await act(async () => {
     await expect(
-      result.current.createSession({ agent_id: 'agent-1', agent: 'opencode' })
+      result.current.createSession({ agent_id: 'agent-1', agent: 'codex' })
     ).rejects.toBe(failure);
   });
   expect(result.current.error).toBe(failure.message);

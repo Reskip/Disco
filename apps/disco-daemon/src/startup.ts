@@ -7,6 +7,7 @@
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import {
   type DiscoConfig,
   getDiscoHome,
@@ -27,6 +28,7 @@ import type { Id, Paginated, Session, SessionID, Task, TenantContext } from '@di
 import { isTerminalTaskStatus, SessionStatus } from '@disco/core/types';
 import type { Application, SessionsServiceImpl, TasksServiceImpl } from './declarations.js';
 import { containAllTrackedExecutors } from './executor-tracking.js';
+import type { KnowledgeRuntime } from './knowledge/runtime.js';
 import { SchedulerService } from './services/scheduler.js';
 import { SessionQueueWorker } from './services/session-queue-worker.js';
 import { TaskRuntimeReconciler } from './services/task-runtime-reconciler.js';
@@ -40,6 +42,47 @@ function startupDebug(...args: unknown[]): void {
   if (DEBUG_STARTUP) {
     console.debug(...args);
   }
+}
+
+/** Standalone source deployments opt in with an operator-owned configuration file. */
+async function startHostUsageSync() {
+  const { DISCO_DATA_HOME, DISCO_HOST_CODEX_HOME, DISCO_CODEX_RUNTIME_HOME, DATABASE_URL } =
+    process.env;
+  if (!DISCO_DATA_HOME || !DISCO_HOST_CODEX_HOME || !DISCO_CODEX_RUNTIME_HOME || !DATABASE_URL) {
+    return;
+  }
+  const hostUsageConfig = path.join(DISCO_DATA_HOME, 'host-codex-usage.json');
+  const config = await fs.lstat(hostUsageConfig).catch(() => undefined);
+  if (!config?.isFile() || config.isSymbolicLink()) return;
+
+  // Keep native decompression and the local SQLite index off the HTTP event loop.
+  const entry = new URL('../../../scripts/host-codex-usage.mjs', import.meta.url);
+  let worker: Worker | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  function start() {
+    if (stopped) return;
+    try {
+      worker = new Worker(entry, {
+        workerData: { hostUsageConfig },
+        env: { DISCO_DATA_HOME, DISCO_HOST_CODEX_HOME, DISCO_CODEX_RUNTIME_HOME, DATABASE_URL },
+      });
+      worker.unref();
+      worker.on('error', (error) => console.warn('[host-usage] worker failed', error.name));
+      worker.once('exit', () => {
+        if (!stopped) timer = setTimeout(start, 30_000).unref();
+      });
+    } catch {
+      console.warn('[host-usage] worker unavailable, retrying');
+      timer = setTimeout(start, 30_000).unref();
+    }
+  }
+  start();
+  return async () => {
+    stopped = true;
+    clearTimeout(timer);
+    await worker?.terminate();
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -651,6 +694,21 @@ export async function startup(ctx: StartupContext): Promise<void> {
       : undefined;
   storageMaintenance?.start();
 
+  const knowledgeRuntime = app.get('knowledgeRuntime') as KnowledgeRuntime | undefined;
+  if (ctx.taskRuntimePolicy === 'standalone') knowledgeRuntime?.start();
+  const stopHostUsage =
+    ctx.taskRuntimePolicy === 'standalone' && process.env.DISCO_DB_DIALECT === 'postgresql'
+      ? await startHostUsageSync()
+      : undefined;
+  const voiceSummaryRuntime = app.get('voiceSummaryRuntime') as
+    | { start(): void; stop(): Promise<void> }
+    | undefined;
+  if (ctx.taskRuntimePolicy === 'standalone') voiceSummaryRuntime?.start();
+  const voiceReviewRuntime = app.get('voiceReviewRuntime') as
+    | { start(): void; stop(): Promise<void> }
+    | undefined;
+  if (ctx.taskRuntimePolicy === 'standalone') voiceReviewRuntime?.start();
+
   // 8. Graceful shutdown handler
   const shutdown = async (signal: string) => {
     console.log(`\n⏳ Received ${signal}, shutting down gracefully...`);
@@ -672,7 +730,11 @@ export async function startup(ctx: StartupContext): Promise<void> {
       // Stop durable Session queue discovery. Any in-flight database claim is
       // still safe; stop only prevents the next local scan.
       sessionQueueWorker?.stop();
+      await stopHostUsage?.();
       await storageMaintenance?.stop();
+      await knowledgeRuntime?.stop();
+      await voiceSummaryRuntime?.stop();
+      await voiceReviewRuntime?.stop();
 
       if (shouldContainLocalExecutorsOnShutdown(ctx.taskRuntimePolicy)) {
         // Preserve the historical standalone shutdown contract.

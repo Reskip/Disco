@@ -12,7 +12,6 @@
  */
 
 import type { AuthCheckResult, Message } from '@disco/core/types';
-import type { NormalizedSdkResponse, RawSdkResponse } from '../../types/sdk-response.js';
 import type {
   CreateSessionConfig,
   MessageRange,
@@ -159,26 +158,6 @@ export interface ITool {
     partialResult?: Partial<TaskResult>;
     reason?: string;
   }>;
-
-  // ============================================================
-  // Token Accounting (Required for all tools)
-  // ============================================================
-
-  /**
-   * Normalize raw SDK response to common format
-   *
-   * Converts tool-specific SDK response into a normalized structure
-   * with consistent field names and types across all agentic tools.
-   *
-   * This enables:
-   * - Consistent UI display
-   * - Cross-tool token accounting
-   * - Easier debugging
-   *
-   * @param rawResponse - Raw SDK response from executeTask/executePrompt
-   * @returns Normalized response with common structure
-   */
-  normalizedSdkResponse(rawResponse: RawSdkResponse): NormalizedSdkResponse;
 
   // ============================================================
   // Auth Check (optional — implement for pre-session validation)

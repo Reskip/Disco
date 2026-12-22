@@ -41,7 +41,7 @@ export function resolveStreamdownPackage() {
 export function computeSourceHash() {
   const { distDir } = resolveStreamdownPackage();
   const hash = createHash('sha256');
-  hash.update(readFileSync(THEME_CSS_PATH));
+  hash.update(readFileSync(THEME_CSS_PATH, 'utf8').replace(/\r\n/g, '\n'));
   for (const file of readdirSync(distDir).sort()) {
     if (!file.endsWith('.js')) continue;
     hash.update(file);

@@ -22,41 +22,6 @@ import {
   PROVIDER_CREDENTIAL_FIELDS,
 } from '../types';
 
-/**
- * Ambient environment surface (beyond the tool's own connection fields) that
- * can steer THAT tool's SDK toward a credential other than the resolved
- * connection. Scoped per tool on purpose: `GITHUB_TOKEN` is a governance
- * bypass for Copilot but a legitimate user-configured `gh`/git credential in
- * every other session, and `AWS_*`/`GOOGLE_APPLICATION_CREDENTIALS` are inert
- * for the Claude SDK once the `CLAUDE_CODE_USE_*` switches are stripped.
- */
-const PROVIDER_AMBIENT_ENV: Record<
-  ProviderConnectionTool,
-  { keys: readonly string[]; prefixes: readonly string[] }
-> = {
-  'claude-code': {
-    keys: [
-      'CLAUDE_CODE_USE_BEDROCK',
-      'CLAUDE_CODE_USE_VERTEX',
-      'CLOUD_ML_REGION',
-      'VERTEX_REGION_CLAUDE_3_5_HAIKU',
-    ],
-    prefixes: ['ANTHROPIC_VERTEX_'],
-  },
-  codex: { keys: [], prefixes: [] },
-  gemini: {
-    // The Gemini CLI also authenticates via GOOGLE_API_KEY and Vertex ADC.
-    keys: ['GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_GENAI_USE_VERTEXAI'],
-    prefixes: [],
-  },
-  copilot: {
-    // The Copilot CLI falls back to ambient GH_TOKEN / GITHUB_TOKEN.
-    keys: ['GITHUB_TOKEN', 'GH_TOKEN'],
-    prefixes: [],
-  },
-  cursor: { keys: [], prefixes: [] },
-};
-
 export type ProviderConnectionSource = 'user' | 'tenant' | 'none';
 
 export interface ResolvedProviderConnection {
@@ -87,15 +52,10 @@ async function resolveUserConnection(
   if (!row) return null;
   const data = row.data as {
     agentic_tools?: StoredAgenticTools;
-    agentic_auth_methods?: Partial<Record<'claude-code' | 'codex', AgenticAuthMethod>>;
+    agentic_auth_methods?: Partial<Record<'codex', AgenticAuthMethod>>;
   };
   const stored = data.agentic_tools?.[tool];
-  const configuredMethod =
-    tool === 'claude-code' || tool === 'codex' ? data.agentic_auth_methods?.[tool] : undefined;
-  const method =
-    configuredMethod ??
-    (tool === 'claude-code' && stored?.CLAUDE_CODE_OAUTH_TOKEN ? 'subscription' : 'api_key');
-  if (tool === 'codex' && method === 'subscription') {
+  if (data.agentic_auth_methods?.[tool] === 'subscription') {
     return { connection: {}, useNativeAuth: true };
   }
   if (!stored || Object.keys(stored).length === 0) return null;
@@ -103,10 +63,6 @@ async function resolveUserConnection(
   const connection: Record<string, string> = {};
   try {
     for (const field of PROVIDER_CONNECTION_FIELDS[tool]) {
-      if (tool === 'claude-code') {
-        if (method === 'subscription' && field !== 'CLAUDE_CODE_OAUTH_TOKEN') continue;
-        if (method === 'api_key' && field === 'CLAUDE_CODE_OAUTH_TOKEN') continue;
-      }
       const encrypted = stored[field];
       if (!encrypted) continue;
       const value = decryptApiKey(encrypted).trim();
@@ -210,23 +166,12 @@ export function stripProviderCredentialEnvironment<T extends Record<string, stri
 ): Record<string, string> {
   const canonical = canonicalTenantAgenticTool(tool);
   const stripKeys = new Set<string>();
-  const stripPrefixes: string[] = [];
-  if (isProviderConnectionTool(canonical)) {
-    for (const field of PROVIDER_CONNECTION_FIELDS[canonical]) {
-      stripKeys.add(field);
-    }
-    const ambient = PROVIDER_AMBIENT_ENV[canonical];
-    for (const key of ambient.keys) {
-      stripKeys.add(key);
-    }
-    stripPrefixes.push(...ambient.prefixes);
-  }
+  for (const field of PROVIDER_CONNECTION_FIELDS[canonical]) stripKeys.add(field);
 
   const output: Record<string, string> = {};
   for (const [key, value] of Object.entries(input)) {
     if (value === undefined) continue;
     if (stripKeys.has(key)) continue;
-    if (stripPrefixes.some((prefix) => key.startsWith(prefix))) continue;
     output[key] = value;
   }
   return output;

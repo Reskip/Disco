@@ -27,7 +27,7 @@ export function registerSkillTools(server: McpServer, ctx: McpContext): void {
     'disco_skills_list',
     {
       description:
-        'List managed skills visible in the current Disco scope. Agent sessions list that agent\'s private skills; standalone sessions list Disco shared skills.',
+        'List managed skills visible in the current Disco scope. Agent sessions list that agent\'s private skills; standalone sessions list Disco account-wide skills.',
       annotations: { readOnlyHint: true },
       inputSchema: z.object({
         targetAgentId: z
@@ -55,7 +55,7 @@ export function registerSkillTools(server: McpServer, ctx: McpContext): void {
     'disco_skills_install',
     {
       description:
-        'Install or update a reusable skill through Disco lifecycle management. In an agent session it belongs to that agent. In a standalone session it becomes Disco shared. Set targetAgentId only when the user explicitly names another owned agent.',
+        'Install or update a reusable skill through Disco lifecycle management. In an agent session it belongs to that agent. In a standalone session it is shared only within this user\'s account. Set targetAgentId only when the user explicitly names another owned agent.',
       annotations: { destructiveHint: false, idempotentHint: true },
       inputSchema: z.object({
         name: z.string().min(1).max(120),

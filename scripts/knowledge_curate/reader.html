@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<meta name="color-scheme" content="dark">
+<title>Disco · 知识试读</title>
+<style>
+:root{--bg:#25262c;--ink:#dddfe5;--faint:#a5a7b2;--accent:#d9bc87;--line:#3e404a;--panel:#2d2e36;--muted:#34363e;font-family:Inter,"Segoe UI","Microsoft YaHei UI",sans-serif;background:var(--bg);color:var(--ink)}
+*{box-sizing:border-box}body{margin:0}button,input{font:inherit;color:inherit}button{background:none;border:0;padding:0;text-align:left;cursor:pointer}button:hover,summary:hover{color:var(--accent)}button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+header{height:65px;border-bottom:1px solid var(--line);padding:0 4vw;display:flex;align-items:center;gap:16px;background:#292a31}header strong{letter-spacing:-.5px;font-size:24px}header i{display:inline-block;width:12px;height:12px;border-radius:3px;background:var(--accent);transform:rotate(45deg);margin:0 10px 2px 0}header span{color:var(--faint);font-size:14px;border-left:1px solid #53545d;padding-left:16px}header small{margin-left:auto;font-size:13px;color:var(--faint)}
+main{display:grid;grid-template-columns:clamp(300px,29vw,425px) minmax(0,1fr);height:calc(100dvh - 65px);max-width:1620px;margin:auto}aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:#292a31}#tools{padding:24px 21px 0}input{font-size:16px;padding:11px 13px;width:100%;border:1px solid #494b56;border-radius:10px;background:var(--bg)}nav{margin:18px 0 12px;display:flex;gap:5px;flex-wrap:wrap}nav button{padding:6px 12px;color:var(--faint);font-size:14px;border-radius:7px}nav button.chosen{background:#4e4636;color:#ecd09a}#count{font-size:13px;color:var(--faint);margin:0 0 12px 2px}
+#list,article{overflow:auto;scrollbar-width:thin;scrollbar-color:#50525d transparent}#list{padding:0 12px 30px;border-top:1px solid var(--line)}.pick{display:block;width:100%;padding:16px 13px;border-bottom:1px solid #373841;overflow-wrap:anywhere}.pick:hover{background:#31323a}.pick.current{background:#413d35;border-radius:10px;color:#f1d6a2}.pick b{display:block;font-weight:550;font-size:15px;line-height:1.6}.pick small{display:block;color:var(--faint);font-size:12px;padding-bottom:5px}.pick.current small{color:#c7b794}
+article{padding:0 5vw 70px}#inner{max-width:820px;margin:0 auto;overflow-wrap:anywhere}.overline{font-size:13px;color:var(--accent);letter-spacing:.4px;margin:42px 0 12px}h1{font-size:clamp(25px,2.35vw,37px);line-height:1.43;margin:0 0 26px;letter-spacing:-.3px}h2{font-size:19px;line-height:1.5;margin:30px 0 12px}p,li{line-height:1.86;font-size:16px;margin:0 0 14px}li::marker{color:var(--accent)}ol{padding-left:22px}.lead{border-left:3px solid var(--accent);padding:8px 0 8px 20px;color:#f2e4ca;font-weight:500;font-size:18px;line-height:1.85}details{margin:14px 0;border:1px solid var(--line);padding:14px 17px;border-radius:11px;background:#292a31}summary{cursor:pointer;font-size:15px;font-weight:500}details p{font-size:15px;margin:12px 0 0;color:#c7c9d0}.tag{color:var(--accent);font-size:13px;padding:1px 6px;vertical-align:1px;border-radius:5px;white-space:nowrap;background:#413b32;margin:1px 3px}#source{border:none;background:var(--panel);border-radius:16px;width:min(670px,calc(100vw - 26px));max-height:82dvh;color:inherit;padding:25px;overflow-wrap:anywhere}#source::backdrop{background:#111218b3}#source h2{margin:0;font-weight:550}#source p{white-space:pre-wrap;font-size:15px}#close{float:right;color:var(--accent);padding:2px 7px;position:sticky;top:0;background:var(--panel)}.sub{font-size:13px;color:var(--faint);margin:20px 0 6px;line-height:1.6}.more{display:block;color:var(--accent);padding:9px 0;line-height:1.6;font-size:15px}.tail{margin-top:36px;border-top:1px solid var(--line);padding-top:16px;font-size:13px;color:var(--faint);line-height:1.75}.back{display:none}.casejump{display:inline-block;padding:8px 14px;background:var(--muted);border-radius:8px;margin:0 6px 7px 0;font-size:14px;line-height:1.5}.correction{color:var(--accent)}table{width:100%;font-size:14px;table-layout:fixed;text-align:left;border-collapse:collapse;margin-top:15px}td,th{padding:9px 5px;border-bottom:1px solid var(--line)}th{font-weight:500;color:var(--faint)}th:first-child{width:14%}th:last-child{width:18%}
+@media(max-width:770px){header{height:54px;padding:0 18px;gap:10px}header strong{font-size:20px}header span{padding-left:10px;font-size:13px}header small{font-size:12px}main{height:calc(100dvh - 54px);display:block}aside,article{height:100%}article{padding:0 20px 50px}aside{border:0}body.reading aside,body:not(.reading) article{display:none}.back{display:block;padding:18px 0 0;color:var(--accent);font-size:15px}.overline{margin:24px 0 10px}h1{font-size:24px;margin-bottom:18px}.lead{padding:4px 0 4px 13px;font-size:17px}p,li{font-size:15px}#tools{padding:16px 15px 0}#source{padding:18px}.tag{font-size:12px}#list{padding:0 8px 40px}#inner{padding-bottom:40px}td,th{padding:8px 2px;font-size:12px}table{font-size:12px}}
+</style>
+</head>
+<body>
+<header><strong><i></i>Disco</strong><span>知识试读</span><small>来源引用</small></header>
+<main>
+<aside>
+<div id="tools"><input id="q" type="search" placeholder="搜索标题、正文、别名或来源编号" aria-label="搜索正文"><nav id="filter"></nav><div id="count" aria-live="polite"></div></div>
+<div id="list"></div>
+</aside>
+<article id="article"><div id="inner"></div></article>
+</main>
+<dialog id="source"><button type="button" id="close">关闭 ×</button><h2>来源引用</h2><div id="quotes"></div></dialog>
+<script type="application/json" id="payload">"__PAYLOAD__"</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),data=JSON.parse($('payload').textContent);
+const records=Object.values(data.articles),labels={method:'方法',case:'案例',fragment:'简记'};
+const featured=new Set(records.filter(a=>a.kind==='method').flatMap(m=>[m.id,...m.members]));
+featured.add(data.replay.article);
+const norm=s=>s.toLowerCase().replace(/[\s，,·:：_\-]/g,'');
+const corpus=a=>[a.title,...a.aliases,...['status','how','limits','history'].flatMap(k=>a[k].flatMap(x=>[x.text,...x.refs]))];
+const docs=records.map(a=>({a,title:norm(a.title),head:norm([a.title,...a.aliases].join(' ')),text:norm(corpus(a).join(' ')),tokens:new Set(corpus(a).join(' ').toLowerCase().match(/[a-z0-9]+(?:\.[0-9]+)*/g)||[])}));
+function scoreDoc(row,word){
+ if(!word)return 0;
+ if(row.title===word)return 18;
+ if(/^[a-z0-9.]+$/.test(word)&&row.tokens.has(word))return (row.a.kind==='case'?15:13)+(row.head.includes(word)?1:0);
+ if(row.title.includes(word))return 12;
+ if(row.head.includes(word))return 9;
+ if(row.text.includes(word))return 7;
+ return 0;
+}
+function matches(rows,query){
+ const words=query.trim().split(/[\s，,。？?、/]+/).map(norm).filter(Boolean);
+ const all=norm(query.trim());
+ if(!all)return rows;
+ return rows.map(row=>{
+   const hits=words.map(w=>scoreDoc(row,w));
+   const split=hits.length&&hits.every(Boolean)?hits.reduce((a,b)=>a+b,0)/hits.length:0;
+   return [row,Math.max(scoreDoc(row,all),split)];
+ }).filter(pair=>pair[1]>0).sort((a,b)=>b[1]-a[1]).map(pair=>pair[0]);
+}
+const unit=(tag,cls,text,parent)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!=null)el.textContent=text;if(parent)parent.appendChild(el);return el};
+const action=(text,cls,parent,fn)=>{const el=unit('button',cls,text,parent);el.type='button';el.onclick=fn;return el};
+const deep=Object.hasOwn(data.articles,location.hash.slice(1))?location.hash.slice(1):'';
+let filter=deep&&!featured.has(deep)?data.articles[deep].kind:'all',chosen=deep||records[0]?.id;
+if(deep)document.body.classList.add('reading');
+function reveal(refs){
+ const box=$('quotes');box.replaceChildren();
+ for(const code of refs){
+  const r=data.refs[code];unit('div','sub',code+'  ·  '+r.role+(r.time?'  ·  '+r.time+' 北京时间':''),box);
+  unit('p','','引用版本 '+r.contentHash.slice(0,10)+' · 原文位置 '+r.span.join('–')+'（UTF-16）',box);
+  const a=unit('a','more','在宿主机打开当前归档 ›',box);
+  a.href='http://127.0.0.1:3030/knowledge?entry='+encodeURIComponent(r.entryId);
+  a.target='_blank';a.rel='noopener noreferrer';
+ }
+ $('source').showModal();$('source').scrollTop=0;
+}
+function sentence(parent,tag,cls,line){
+ const p=unit(tag,cls,line.text,parent);
+ if(line.refs.length)action('依据 '+line.refs.length,'tag',p,()=>reveal(line.refs));
+ return p;
+}
+function related(a,body){
+ const rel=a.kind==='method'?a.members.map(x=>data.articles[x]):records.filter(b=>b.kind==='method'&&b.members.includes(a.id));
+ if(!rel.length)return;
+ unit('h2','',a.kind==='method'?'回到案例':'可以用在哪些判断里',body);
+ for(const b of rel)if(b){
+  const linked=(a.examples||[]).filter(row=>row.case===b.id);
+  if(!linked.length){action(b.title+'  ›','casejump',body,()=>select(b.id,true));continue}
+  const d=unit('details','',null,body);unit('summary','',b.title,d);
+  for(const row of linked)sentence(d,'p','',row);
+  action('阅读完整案例  ›','more',d,()=>select(b.id,true));
+ }
+}
+function display(a){
+ const inner=$('inner');inner.replaceChildren();
+ action('‹  返回目录','back',inner,()=>document.body.classList.remove('reading'));
+ if(!a){unit('h2','','没有找到匹配的内容',inner);return}
+ unit('div','overline',labels[a.kind]+'  /  '+a.info,inner);
+ unit('h1','',a.title,inner);
+ for(const s of a.status)sentence(inner,'p','lead',s);
+ if(a.how.length){
+  unit('h2','',a.kind==='method'?'怎么判断':'关键依据与做法',inner);
+  const list=unit('ol','',null,inner);for(const s of a.how)sentence(list,'li','',s);
+ }
+ if(a.limits.length){
+  unit('h2','',a.kind==='method'?'适用边界':'哪些还不能确定',inner);
+  for(const s of a.limits)sentence(inner,'p','',s);
+ }
+ if(a.history.length||a.proposal){
+  const panel=unit('details','',null,inner);unit('summary','',a.proposal?'这条方法是怎么改出来的':'查看旧判断和修正',panel);
+  if(a.proposal){sentence(panel,'p','',{...a.proposal,text:'初稿　'+a.proposal.text});}
+  for(const s of a.history)sentence(panel,'p','',s);
+  if(a.proposal)sentence(panel,'p','correction',{...a.status[0],text:'现在　'+a.status[0].text});
+ }
+ if(a.id===data.replay.article){
+  unit('h2','','同一问题的三次更新',inner);
+  for(const v of data.replay.versions){
+   const d=unit('details','',null,inner);
+   unit('summary','','第 '+v.revision+' 版　'+v.time.slice(5,16)+'　'+v.changed.map(x=>({status:'进度',how:'解法',limits:'保留项'})[x]).join('、'),d);
+   for(const k of ['status','how','limits'])for(const s of v.content[k])sentence(d,'p','',s);
+  }
+  for(const [ref,calc] of Object.entries(data.replay.tables)){
+   const d=unit('details','',null,inner);
+   unit('summary','','逐行复算　'+calc.full,d);
+   unit('p','','星号代表从整体结果反推的输入。去掉这些输入，剩下 '+calc.partial+'。',d);
+   action('原表来源 '+ref,'tag',d,()=>reveal([ref]));
+  }
+ }
+ related(a,inner);
+ unit('div','tail','点“依据”查看来源及定位。打开原文需要在宿主机登录 Disco，当前归档可能与引用版本不同。',inner);
+ $('article').scrollTop=0;
+}
+function select(id,navigate){
+ chosen=id;
+ if(navigate){filter=featured.has(id)?'all':data.articles[id].kind;$('q').value='';}
+ document.body.classList.add('reading');render();
+ if(navigate)$('list').querySelector('.current')?.scrollIntoView({block:'nearest'});
+}
+function render(){
+ const nav=$('filter');nav.replaceChildren();
+ for(const [key,title] of Object.entries({all:'主目录',...labels})){
+  const b=action(title,filter===key?'chosen':'',nav,()=>{filter=key;chosen=null;$('list').scrollTop=0;render()});
+  b.setAttribute('aria-pressed',String(filter===key));
+ }
+ const query=norm($('q').value),list=$('list');list.replaceChildren();
+ const available=matches(docs.filter(x=>filter==='all'?(query||featured.has(x.a.id)):x.a.kind===filter),$('q').value);
+ if(!available.some(x=>x.a.id===chosen))chosen=available[0]?.a.id;
+ $('count').textContent=available.length+' 条'+(filter==='all'&&!query?' · 方法和相关案例，搜索含全部简记':'');
+ for(const {a} of available){
+  const b=action('',a.id===chosen?'pick current':'pick',list,()=>select(a.id,false));
+  unit('small','',labels[a.kind]+'  ·  '+a.info,b);unit('b','',a.title,b)
+ }
+ if(!available.length)unit('p','sub','没有匹配内容。试试更短的名称、用空格分开的关键词或来源编号。',list);
+ display(data.articles[chosen]);
+}
+$('q').addEventListener('input',()=>{chosen=null;$('list').scrollTop=0;render()});
+$('close').onclick=()=>$('source').close();
+$('source').addEventListener('click',e=>{if(e.target===$('source'))$('source').close()});
+render();
+if(deep)$('list').querySelector('.current')?.scrollIntoView({block:'nearest'});
+</script>
+</body>
+</html>

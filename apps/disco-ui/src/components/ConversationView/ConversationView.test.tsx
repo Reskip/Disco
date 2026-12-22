@@ -60,22 +60,39 @@ vi.mock('use-stick-to-bottom', () => ({
     scrollToBottom: mockScrollToBottom,
     stopScroll: mockStopScroll,
     state: mockState,
+    isAtBottom: mockState.isAtBottom,
+    isNearBottom: mockState.isAtBottom,
   }),
 }));
 
 import { useSharedReactiveSession } from '../../hooks/useSharedReactiveSession';
+import * as cache from '../../utils/viewCache';
 import { ConversationView } from './ConversationView';
 
 vi.mock('../../hooks/useSharedReactiveSession', () => ({
   useSharedReactiveSession: vi.fn(),
 }));
 
+vi.mock('../MarkdownRenderer', () => ({
+  MarkdownRenderer: ({ content }: { content: string }) => <p>{content}</p>,
+}));
+
 vi.mock('../TaskBlock', () => ({
-  TaskBlock: ({ task, isExpanded, onExpandChange, taskMessagesLoaded, questionWidgets }: any) => {
+  TaskBlock: ({
+    task,
+    isExpanded,
+    onExpandChange,
+    taskMessagesLoaded,
+    taskMessages,
+    questionWidgets,
+  }: any) => {
     observeQuestionWidgets(task.task_id, questionWidgets);
     return (
       <section data-testid={`task-${task.task_id}`} data-expanded={String(isExpanded)}>
         <h2>{task.full_prompt}</h2>
+        {taskMessages.map((m: any) =>
+          typeof m.content === 'string' ? <p key={m.message_id}>{m.content}</p> : null
+        )}
         <button type="button" onClick={() => onExpandChange(task.task_id, !isExpanded)}>
           toggle {task.task_id}
         </button>
@@ -171,7 +188,230 @@ describe('ConversationView auto-scroll integration', () => {
 
   afterEach(() => {
     mockUseSharedReactiveSession.mockReset();
+    vi.restoreAllMocks();
+    cache.clearViewOwner();
     vi.unstubAllGlobals();
+  });
+
+  it('keeps one local greeting through provisioning and replies, scoped to the new studio', () => {
+    let state = makeState({ loading: true });
+    mockUseSharedReactiveSession.mockImplementation(() => ({ handle: null, state }));
+    const chat = (session: string, openingMessage?: string) => (
+      <ConversationView client={null} sessionId={session as any} openingMessage={openingMessage} />
+    );
+    const message = '你好，我是 **Disco 控件助手**。';
+    const { rerender } = render(chat('temporary', message));
+    expect(screen.getByTestId('conversation-opening')).toHaveTextContent('Disco 控件助手');
+    expect(screen.queryByLabelText('正在加载对话')).toBeNull();
+    rerender(chat('session-1', message));
+    state = makeState({ tasks: [makeTask('task-1', '第二个')] });
+    rerender(chat('session-1', message + ' '));
+    expect(screen.getAllByTestId('conversation-opening')).toHaveLength(1);
+    expect(screen.getByText('第二个')).toBeVisible();
+    rerender(chat('session-2'));
+    expect(screen.queryByTestId('conversation-opening')).toBeNull();
+  });
+
+  it('shows settled history before the socket is ready and lets a fresh sync replace it without scrolling again', () => {
+    cache.setViewOwner('local', 'tenant', 'user-1');
+    const task = makeTask('task-1', 'prompt');
+    const synced = (content: string) =>
+      makeState({
+        session: { session_id: 'session-1', created_by: 'user-1' },
+        tasks: [task],
+        messagesByTask: new Map([
+          ['task-1', [{ ...makeMessage('task-1'), type: 'assistant', content }]],
+        ]),
+        loadedTaskIds: new Set(['task-1']),
+      });
+    let state = synced('seen earlier');
+    mockUseSharedReactiveSession.mockImplementation(() => ({ handle: null, state }));
+    const panel = (model: string) => (
+      <ConversationView
+        client={null}
+        sessionId={'session-1' as any}
+        sessionModel={model}
+        currentUserId="user-1"
+      />
+    );
+    render(panel('first')).unmount();
+    state = null;
+    mockScrollToBottom.mockClear();
+    const { rerender } = render(panel('cached'));
+    expect(screen.getByText('seen earlier')).toBeVisible();
+    expect(screen.queryByLabelText('正在加载对话')).toBeNull();
+    expect(mockScrollToBottom).toHaveBeenCalledTimes(1);
+    mockState.isAtBottom = false;
+    mockState.escapedFromLock = true;
+    state = makeState({ loading: true });
+    rerender(panel('connecting'));
+    expect(screen.getByText('seen earlier')).toBeVisible();
+    state = synced('updated');
+    rerender(panel('synced'));
+    expect(screen.queryByText('seen earlier')).toBeNull();
+    expect(screen.getByText('updated')).toBeVisible();
+    expect(mockScrollToBottom).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('conversation-scroll-container').style.overflowAnchor).toBe('auto');
+    state = makeState({ session: state.session });
+    rerender(panel('empty'));
+    expect(cache.peekView('chat:session-1')).toBeUndefined();
+    expect(screen.queryByText('updated')).toBeNull();
+  });
+
+  it('does not display a late cache read after switching sessions or after server denial', async () => {
+    cache.setViewOwner('local', 'tenant', 'user-1');
+    let resolve!: (v: unknown) => void;
+    const late = new Promise<unknown>((done) => {
+      resolve = done;
+    });
+    vi.spyOn(cache, 'readView').mockReturnValueOnce(late);
+    const saved = {
+      owner: 'user-1',
+      turns: [{ task: makeTask('task-1', 'private'), messages: [makeMessage('task-1')] }],
+    };
+    let state = makeState({ loading: true });
+    mockUseSharedReactiveSession.mockImplementation(() => ({ handle: null, state }));
+    const panel = (id: string, owner = 'user-1') => (
+      <ConversationView client={null} sessionId={id as any} currentUserId={owner} />
+    );
+    const { rerender } = render(panel('session-1'));
+    state = makeState({ sessionId: 'session-2', loading: true });
+    rerender(panel('session-2'));
+    await act(async () => {
+      resolve(saved);
+      await late;
+    });
+    expect(screen.queryByText('private')).toBeNull();
+    await cache.writeView('chat:session-1', saved);
+    state = makeState({ loading: true });
+    rerender(panel('session-1', 'user-2'));
+    expect(screen.queryByText('private')).toBeNull();
+    rerender(panel('session-1'));
+    expect(screen.getByText('private')).toBeVisible();
+    state = makeState({ terminal: true, error: 'gone' });
+    rerender(
+      <ConversationView
+        client={null}
+        sessionId={'session-1' as any}
+        currentUserId="user-1"
+        sessionModel="gone"
+      />
+    );
+    expect(screen.queryByText('private')).toBeNull();
+    expect(cache.peekView('chat:session-1')).toBeUndefined();
+  });
+
+  it('hydrates from disk while loading and leaves a readable transcript on a transient failure', async () => {
+    cache.setViewOwner('local', 'tenant', 'user-1');
+    vi.spyOn(cache, 'readView').mockResolvedValueOnce({
+      owner: 'user-1',
+      turns: [{ task: makeTask('task-1', 'from disk'), messages: [makeMessage('task-1')] }],
+    });
+    let state = makeState({ loading: true });
+    mockUseSharedReactiveSession.mockImplementation(() => ({ handle: null, state }));
+    const panel = (model: string) => (
+      <ConversationView
+        client={null}
+        sessionId={'session-1' as any}
+        sessionModel={model}
+        currentUserId="user-1"
+      />
+    );
+    const { rerender } = render(panel('waiting'));
+    expect(await screen.findByText('from disk')).toBeVisible();
+    const scroll = screen.getByTestId('conversation-scroll-container');
+    expect(scroll.querySelector('.disco-conversation-transcript')).toHaveAttribute('inert');
+    state = makeState({ error: 'temporary disconnect' });
+    rerender(panel('disconnected'));
+    expect(screen.getByText('from disk')).toBeVisible();
+    expect(screen.getByText('对话更新失败')).toBeVisible();
+    state = makeState({
+      session: { session_id: 'session-1', created_by: 'user-1' },
+      tasks: [makeTask('task-2', 'online')],
+    });
+    rerender(panel('back'));
+    expect(screen.getByText('online')).toBeVisible();
+    expect(screen.queryByText('from disk')).toBeNull();
+    expect(scroll.querySelector('.disco-conversation-transcript')).not.toHaveAttribute('inert');
+  });
+
+  it('stores only the conversation projection without live jobs or hidden payloads', () => {
+    cache.setViewOwner('local', 'tenant', 'user-1');
+    const task = {
+      ...makeTask('task-1', 'hidden header'),
+      raw_sdk_response: 'hidden sdk',
+      permission_request: { tool_input: 'hidden permission' },
+    };
+    const other = { ...makeTask('task-2', 'hidden queue'), status: 'queued' };
+    const running = { ...makeTask('task-3', 'hidden live'), status: 'running' };
+    const message = makeMessage('task-1');
+    const state = makeState({
+      session: { session_id: 'session-1', created_by: 'user-1', mcp_token: 'hidden token' },
+      tasks: [task, other, running],
+      loadedTaskIds: new Set(['task-1']),
+      messagesByTask: new Map([
+        [
+          'task-1',
+          [
+            {
+              ...message,
+              type: 'assistant',
+              content: [
+                { type: 'text', text: 'hello' },
+                { type: 'file_citation', upload_ref: 'upl_example' },
+                { type: 'tool_use', name: 'Read', input: { details: 'hidden args' } },
+                { type: 'tool_result', content: 'hidden tool output' },
+              ],
+              metadata: { secret: 'hidden metadata' },
+            },
+            {
+              ...message,
+              message_id: 'pending',
+              type: 'permission_request',
+              content: 'hidden request',
+            },
+          ],
+        ],
+        [
+          'task-3',
+          [{ ...message, task_id: 'task-3', content: 'hidden running', type: 'assistant' }],
+        ],
+      ]),
+    });
+    mockUseSharedReactiveSession.mockImplementation(() => ({ handle: null, state }));
+    render(
+      <ConversationView client={null} sessionId={'session-1' as any} currentUserId="user-1" />
+    );
+    const output = JSON.stringify(cache.peekView('chat:session-1'));
+    expect(output).toContain('hello');
+    expect(output).toContain('upl_example');
+    expect(output).toContain('Read');
+    expect(output).not.toContain('hidden');
+  });
+
+  it('offers the latest-message shortcut only while reading previous content', () => {
+    const state = makeState({ loading: false, tasks: [makeTask('task-1', 'first task')] });
+    mockUseSharedReactiveSession.mockImplementation(() => ({ handle: null, state }));
+    const onReadingHistoryChange = vi.fn();
+    const { rerender } = render(
+      <ConversationView
+        client={null}
+        sessionId={'session-1' as any}
+        sessionModel="first"
+        onReadingHistoryChange={onReadingHistoryChange}
+      />
+    );
+    expect(onReadingHistoryChange).toHaveBeenLastCalledWith(false);
+    mockState.isAtBottom = false;
+    rerender(
+      <ConversationView
+        client={null}
+        sessionId={'session-1' as any}
+        sessionModel="next"
+        onReadingHistoryChange={onReadingHistoryChange}
+      />
+    );
+    expect(onReadingHistoryChange).toHaveBeenLastCalledWith(true);
   });
 
   it('exposes a working scrollToBottom and scrollToTop via onScrollRef', () => {

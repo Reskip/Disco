@@ -138,17 +138,32 @@ describe('useDiscoClient session-streams announce seam', () => {
     client.authenticate.mockReturnValue(authDeferred.promise);
     vi.mocked(createClient).mockReturnValue(client as never);
 
-    renderHook(() => useDiscoClient({ url: 'http://daemon.test', accessToken: 'access-token' }));
+    const { result } = renderHook(() =>
+      useDiscoClient({ url: 'http://daemon.test', accessToken: 'access-token' })
+    );
 
     // Drive the flow up to the pending authenticate() call.
     await waitFor(() => expect(client.authenticate).toHaveBeenCalled());
 
     // Pre-auth: announcing here would 401 — must NOT have fired yet.
+    expect(result.current.client).toBeNull();
     expect(create).not.toHaveBeenCalled();
 
     authDeferred.resolve({});
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(result.current.client).toBe(client);
     expect(create).toHaveBeenCalledWith({ capability: true });
+  });
+
+  it('makes the password change client available without requesting restricted services', async () => {
+    const { client, create } = makeSeamClient();
+    client.authenticate.mockResolvedValue({ user: { must_change_password: true } });
+    vi.mocked(createClient).mockReturnValue(client as never);
+    const { result } = renderHook(() =>
+      useDiscoClient({ url: 'http://daemon.test', accessToken: 'limited' })
+    );
+    await waitFor(() => expect(result.current.client).toBe(client));
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('re-announces on reconnect direct re-auth', async () => {

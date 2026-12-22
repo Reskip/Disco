@@ -6,7 +6,7 @@ import {
   AgentRepository,
   createUser,
   createDatabase,
-  initializeDatabase,
+  runMigrations,
   SkillLifecycleRepository,
   type TenantScopeAwareDatabase,
 } from '@disco/core/db';
@@ -20,7 +20,11 @@ import {
   patchManagedDiscoSkill,
 } from './skill-lifecycle.js';
 import { AgentCapabilitiesService } from './agent-capabilities.js';
-import { CodexSkillsService, clearCodexSkillCatalogCache } from './codex-skills.js';
+import {
+  CodexSkillsService,
+  resolveCodexSkillRuntimeEntries,
+  clearCodexSkillCatalogCache,
+} from './codex-skills.js';
 
 const createdRoots: string[] = [];
 
@@ -40,7 +44,7 @@ afterEach(async () => {
 async function testContext() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'disco-skill-lifecycle-'));
   createdRoots.push(root);
-  const agentWorkspace = path.join(root, 'worktrees', 'user-1', 'agent-a');
+  const agentWorkspace = path.join(root, 'users', 'user-1', 'agent-a');
   const dataHome = path.join(root, 'data');
   await mkdir(path.join(agentWorkspace, '.disco'), { recursive: true });
   await writeFile(
@@ -57,7 +61,7 @@ async function testContext() {
     'utf8'
   );
   const db = createDatabase({ url: `file:${path.join(root, 'test.db')}` });
-  await initializeDatabase(db);
+  await runMigrations(db);
   const actor = await createUser(db, {
     username: `owner-${path.basename(root).toLowerCase()}`,
     password: 'test-password',
@@ -311,7 +315,18 @@ describe('managed Disco skill lifecycle', () => {
       version: 1,
     });
     expect(
-      readFileSync(path.join(context.dataHome, 'skills', 'family-notes', 'SKILL.md'), 'utf8')
+      readFileSync(
+        path.join(
+          context.dataHome,
+          'users',
+          'user-' + context.actorUserId,
+          '.disco',
+          'skills',
+          'family-notes',
+          'SKILL.md'
+        ),
+        'utf8'
+      )
     ).toContain('Shared household notes');
 
     await expect(
@@ -323,17 +338,12 @@ describe('managed Disco skill lifecycle', () => {
         env: { DISCO_DATA_HOME: context.dataHome },
       })
     ).rejects.toThrow(/not found/i);
+    const service = new CodexSkillsService(context.db);
     await expect(
-      patchManagedDiscoSkill({
-        db: context.db,
-        actorUserId: other.user_id as UserID,
-        skillId: shared.id,
-        patch: { enabled: false },
-        allowSharedAdminOverride: true,
-        env: { DISCO_DATA_HOME: context.dataHome },
-      })
-    ).resolves.toMatchObject({ status: 'disabled' });
-
+      service.patch(shared.id, { enabled: false }, {
+        user: { user_id: other.user_id, role: 'superadmin' },
+      } as never)
+    ).rejects.toThrow(/not found/i);
     await expect(
       installManagedDiscoSkill({
         db: context.db,
@@ -373,6 +383,16 @@ describe('managed Disco skill lifecycle', () => {
         },
         agentParams
       );
+      vi.spyOn(AgentRepository.prototype, 'findAll').mockResolvedValue([context.agent]);
+      const panel = () =>
+        sharedService.find({ user, query: { include_agent_skills: true } } as never);
+      const listed = (await panel()).find((e) => e.agent);
+      expect(listed?.agent?.capabilityId).toBe(agentSkill.id);
+      context.agent.display_name = 'Renamed';
+      expect((await panel()).find((e) => e.agent)?.agent?.name).toBe('Renamed');
+      await agentService.patch(listed!.agent!.capabilityId, { enabled: false }, agentParams);
+      expect((await panel()).find((e) => e.agent)?.enabled).toBe(false);
+      await agentService.patch(agentSkill.id, { enabled: true }, agentParams);
       expect(agentSkill.lifecycle).toMatchObject({
         scope: 'agent',
         agent_id: context.agent.agent_id,
@@ -381,7 +401,7 @@ describe('managed Disco skill lifecycle', () => {
       expect(
         (await agentService.find(agentParams)).map((entry) => entry.lifecycle?.id).filter(Boolean)
       ).toContain(agentSkill.lifecycle!.id);
-      expect((await sharedService.find()).map((entry) => entry.id)).not.toContain(
+      expect((await sharedService.find(sharedParams)).map((entry) => entry.id)).not.toContain(
         agentSkill.lifecycle!.id
       );
       await expect(
@@ -425,8 +445,32 @@ describe('managed Disco skill lifecycle', () => {
         },
         sharedParams
       );
+      const second = await createUser(context.db, {
+        username: 'another-owner',
+        password: 'test-password',
+        name: 'Another user',
+      });
+      const otherParams = { user: { user_id: second.user_id, role: 'member' } } as never;
+      const other = await sharedService.create(
+        { name: sharedSkill.lifecycle!.name, skill_markdown: '# Second owner' },
+        otherParams
+      );
+      expect(other.id).not.toBe(sharedSkill.id);
+      expect((await sharedService.find(otherParams)).map((e) => e.id)).toEqual([other.id]);
+      await expect(sharedService.get(other.id, sharedParams)).rejects.toThrow(/not found/i);
+      await sharedService.patch(other.id, { enabled: false }, otherParams);
+      for (const ownerUserId of [context.actorUserId, second.user_id]) {
+        const entries = (await resolveCodexSkillRuntimeEntries(context.db, { ownerUserId })).filter(
+          (e) => e.path.includes('household-shared-helper')
+        );
+        expect(entries).toHaveLength(1);
+        expect(entries[0].path).toContain('user-' + ownerUserId);
+        expect(entries[0].enabled).toBe(ownerUserId === context.actorUserId);
+      }
       expect(sharedSkill.lifecycle).toMatchObject({ scope: 'shared', agent_id: null });
-      expect((await sharedService.find()).map((entry) => entry.id)).toContain(sharedSkill.id);
+      expect((await sharedService.find(sharedParams)).map((entry) => entry.id)).toContain(
+        sharedSkill.id
+      );
       expect(
         (await agentService.find(agentParams)).map((entry) => entry.lifecycle?.id).filter(Boolean)
       ).not.toContain(sharedSkill.id);

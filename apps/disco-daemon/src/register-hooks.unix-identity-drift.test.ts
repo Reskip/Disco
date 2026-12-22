@@ -241,23 +241,12 @@ describe.each(PROMPT_WRITES)('%s.create — session unix identity drift', (path)
       creatorUnixUsername: 'alice-renamed',
     });
 
-    // The branch-permission half of the chain is deliberately not stubbed: this
-    // asserts which hooks are registered, not what they decide. Pin the failure
-    // it does produce, so stubbing `branchRepository` later cannot turn the
-    // negative assertion below into a no-op against `undefined`.
-    const failure = await runCreateChain(harness, path).catch((error: Error) => error);
-
-    expect(String(failure)).toMatch(/is not a function/);
-    expect(String(failure)).not.toMatch(/Session security context has changed/);
+    await expect(runCreateChain(harness, path)).resolves.toBeUndefined();
     expect(harness.userReads).toBe(0);
     expect(harness.sessionReads).toBe(1);
   });
 
-  /**
-   * The inverse pin. Widening the guard costs one session read plus one user
-   * read per prompt, and the default deployment must not pay either.
-   */
-  it('reads neither session nor creator when RBAC and per-user identity are both off', async () => {
+  it('checks direct ownership once and skips delegated identity reads in simple mode', async () => {
     const harness = buildHarness({
       branchRbac: false,
       unixUserMode: 'simple',
@@ -265,7 +254,7 @@ describe.each(PROMPT_WRITES)('%s.create — session unix identity drift', (path)
     });
 
     await expect(runCreateChain(harness, path)).resolves.toBeUndefined();
-    expect(harness.sessionReads).toBe(0);
+    expect(harness.sessionReads).toBe(1);
     expect(harness.userReads).toBe(0);
   });
 });

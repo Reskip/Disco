@@ -1,0 +1,120 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { conceptCatalog, extractCases, planArticles, prepareArticle } from './editorial.js';
+import { KnowledgeLibrary } from './library.js';
+
+const owner = { tenantId: 'sandbox', userId: 'test-wiki' };
+const sample = {
+  source: 'disco' as const,
+  sourceId: 'one',
+  kind: 'conversation' as const,
+  title: '例子',
+  markdown: '选取同一组观察值。计算其中的平均数。',
+};
+const fact = {
+  domain: '数学',
+  section: '描述统计',
+  concept: '样本平均数',
+  conceptId: 'a'.repeat(64),
+  path: ['数学', '统计学', '描述统计'],
+  definition: '样本各观测值之和除以观测值个数。',
+  title: '样本均值计算',
+  aliases: ['均值'],
+  standalone: true,
+  study: false,
+  text: '按个数均摊总和。',
+  ranges: [
+    [0, 9],
+    [9, sample.markdown.length],
+  ],
+};
+const article = {
+  wikiHtml: '<p>用总和除以个数。[1.2]</p>',
+  paragraphs: [{ text: '用总和除以个数。', evidence: [1], passageNumbers: [2] }],
+};
+describe('wiki-v3 directory and original citations', () => {
+  let dir: string;
+  let library: KnowledgeLibrary;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'disco-wiki-v3-'));
+    library = new KnowledgeLibrary(dir);
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+  const prepare = async (rows = [fact]) => {
+    const src = (await library.upsertSource(owner, sample))!;
+    const drafts = extractCases({ pipeline: 'wiki-v3', cases: rows }, src, [], []);
+    for (const draft of drafts) await library.upsertSource(owner, draft);
+    const all = await library.snapshot(owner);
+    const plans = planArticles(all, new Set());
+    return { src, all, plans };
+  };
+  it('keeps the path separate from editorial level and distinct homonyms apart', async () => {
+    const other = { ...fact, conceptId: 'b'.repeat(64), path: ['数学', '概率论', '描述统计'] };
+    const { all, plans, src } = await prepare([fact, other]);
+    expect(plans).toHaveLength(2);
+    expect(conceptCatalog(all, src.entry.id).map((row) => row.path)).toEqual([
+      fact.path,
+      other.path,
+    ]);
+    for (const plan of plans) {
+      const work = (await prepareArticle(library, owner, plan))!;
+      expect(work.job.pipeline).toBe('wiki-v3');
+      expect(work.job.support[0].standalonePassages).toEqual([
+        [1, 1],
+        [1, 2],
+      ]);
+      expect(() =>
+        work.compose({
+          ...article,
+          paragraphs: [{ text: '无效脚注', evidence: [1], passageNumbers: [3] }],
+        })
+      ).toThrow();
+      const input = work.compose(article);
+      const published = (await library.upsertSource(owner, input))!;
+      const opened = await library.get(owner, published.entry.id, true);
+      expect(opened?.entry.edition?.wikiHtml).toBe(article.wikiHtml);
+      expect(opened?.entry.edition?.wikiCitations?.['1.2']).toMatchObject({
+        id: src.entry.id,
+        start: 9,
+        end: sample.markdown.length,
+        textHash: expect.any(String),
+      });
+      expect(opened?.entry.edition?.caseIds).toEqual([]);
+    }
+    const menu = await library.catalog(owner, { edition: 'wiki' });
+    expect(menu.overview.directory).toHaveLength(2);
+    expect(menu.entries.every((item) => !item.edition?.wikiHtml)).toBe(true);
+    const match = await library.catalog(owner, { edition: 'wiki', query: '统计学' });
+    expect(match.entries.map((item) => item.edition?.path)).toEqual([fact.path]);
+    expect((await library.catalog({ ...owner, userId: 'empty' }, { edition: 'wiki' })).total).toBe(
+      0
+    );
+    await library.upsertSource(owner, {
+      ...sample,
+      markdown: sample.markdown + '更正：其中一个观察有误。',
+    });
+    expect((await library.catalog(owner, { edition: 'wiki' })).total).toBe(0);
+  });
+  it('reuses an approved concept across sources, rejects loops and forged audit claims', async () => {
+    const { all, src } = await prepare();
+    const next = (await library.upsertSource(owner, {
+      ...sample,
+      sourceId: 'next',
+      markdown: sample.markdown + '另一个例子。',
+    }))!;
+    const make = (row: object) =>
+      extractCases({ pipeline: 'wiki-v3', cases: [{ ...fact, ...row }] }, next, all, []);
+    expect(() => make({ verifiedIndex: 0 })).toThrow();
+    expect(() => make({ path: ['数学', '统计学', '数学', '描述统计'] })).toThrow();
+    const [input] = make({ concept: '平均值' });
+    expect(input.edition.concept).toBe(fact.concept);
+    await library.upsertSource(owner, input);
+    const entries = await library.snapshot(owner);
+    expect(conceptCatalog(entries, src.entry.id)[0].cases).toHaveLength(2);
+    expect(planArticles(entries, new Set())).toHaveLength(1);
+  });
+});

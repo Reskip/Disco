@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   CodexSkillSettingsRepository,
+  AgentRepository,
   SkillLifecycleRepository,
   type TenantScopeAwareDatabase,
 } from '@disco/core/db';
@@ -107,14 +108,10 @@ describe('Codex skills catalog', () => {
             source: 'codex-sync',
             source_detail: 'Codex 官方插件 · browser',
           }),
-          expect.objectContaining({
-            name: 'family-helper',
-            source: 'disco-local',
-            available: true,
-          }),
         ])
       );
       expect(catalog.map((entry) => entry.name)).not.toContain('personal-summary');
+      expect(catalog.map((entry) => entry.name)).not.toContain('family-helper');
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -169,7 +166,9 @@ describe('Codex skills catalog', () => {
     const service = new CodexSkillsService({} as TenantScopeAwareDatabase);
 
     try {
-      const entries = await service.find();
+      await expect(service.find()).rejects.toThrow(/Authentication/);
+      expect(await service.find({user:{user_id:'ordinary-admin',role:'admin'}} as never)).toEqual([]);
+      const entries = await service.find({user:{user_id:'admin-1',role:'superadmin'}} as never);
       const documents = entries.find((entry) => entry.name === 'documents');
       expect(documents).toBeDefined();
       expect(documents).not.toHaveProperty('skillPath');
@@ -177,10 +176,15 @@ describe('Codex skills catalog', () => {
         service.patch(documents!.id, { enabled: false }, {
           user: { user_id: 'member-1', role: 'member' },
         } as never)
-      ).rejects.toThrow(/only administrators/i);
+      ).rejects.toThrow(/only superadministrators/i);
       await expect(
         service.patch(documents!.id, { enabled: false }, {
           user: { user_id: 'admin-1', role: 'admin' },
+        } as never)
+      ).rejects.toThrow(/only superadministrators/i);
+      await expect(
+        service.patch(documents!.id, { enabled: false }, {
+          user: { user_id: 'admin-1', role: 'superadmin' },
         } as never)
       ).resolves.toMatchObject({ id: documents!.id, enabled: false });
       expect(patch).toHaveBeenCalledWith(documents!.id, false, 'admin-1');
@@ -203,9 +207,13 @@ describe('Codex skills catalog', () => {
     await mkdir(nestedSession, { recursive: true });
     vi.spyOn(CodexSkillSettingsRepository.prototype, 'find').mockResolvedValue({});
     vi.spyOn(SkillLifecycleRepository.prototype, 'findRecords').mockResolvedValue([]);
+    vi.spyOn(AgentRepository.prototype,'findOwnedById').mockImplementation(async (_,owner) =>
+      owner === 'owner' ? {agent_id:'agt',created_by:owner,state:'ready',workspace_path:root,display_name:'Agent'} as never : null);
     try {
+      const other = await resolveCodexSkillRuntimeEntries({} as TenantScopeAwareDatabase, {ownerUserId:'other',agentId:'agt'});
+      expect(other.map(e=>e.path)).not.toContain(path.resolve(skillPath));
       const enabled = await resolveCodexSkillRuntimeEntries({} as TenantScopeAwareDatabase, {
-        workspacePath: nestedSession,
+        ownerUserId:'owner',agentId:'agt',
       });
       expect(enabled).toEqual(
         expect.arrayContaining([
@@ -222,7 +230,7 @@ describe('Codex skills catalog', () => {
         'utf8'
       );
       const disabled = await resolveCodexSkillRuntimeEntries({} as TenantScopeAwareDatabase, {
-        workspacePath: nestedSession,
+        ownerUserId:'owner',agentId:'agt',
       });
       expect(disabled).toEqual(
         expect.arrayContaining([

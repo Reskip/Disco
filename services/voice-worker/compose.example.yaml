@@ -1,0 +1,37 @@
+services:
+  disco-voice:
+    build:
+      context: ${VOICE_BUILD_CONTEXT:?Set an external build context containing source and the verified go2rtc binary}
+      args:
+        BASE_IMAGE: ${VOICE_BASE_IMAGE:-python:3.11-slim}
+        INSTALL_ASR: ${INSTALL_ASR:-false}
+        INSTALL_SPEAKER: ${INSTALL_SPEAKER:-true}
+    image: disco-voice:local
+    container_name: disco-voice
+    restart: unless-stopped
+    init: true
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    user: "1000:10"
+    env_file:
+      - ${VOICE_ENV_FILE:?Set an absolute environment-file path outside the checkout}
+    environment:
+      VOICE_DATA_ROOT: /data
+      HTTP_HOST: 192.168.5.200
+      HTTP_PORT: 1985
+      GO2RTC_BINARY: /usr/local/bin/go2rtc
+      GO2RTC_CONFIG: /config/go2rtc.yaml
+      WORKER_WORKDIR: /app
+      SUPERVISOR_STOP_TIMEOUT: 100
+    volumes:
+      - "${VOICE_DATA_ROOT_HOST:?Set an absolute NAS archive path}/audio:/data/audio"
+      - "${VOICE_DATA_ROOT_HOST:?Set an absolute NAS archive path}/state:/data/state"
+      - "${VOICE_DATA_ROOT_HOST:?Set an absolute NAS archive path}/transcripts:/data/transcripts"
+      - "${VOICE_DATA_ROOT_HOST:?Set an absolute NAS archive path}/spool:/data/spool"
+      - "${VOICE_CONFIG_ROOT_HOST:?Set an absolute external configuration directory}:/config:ro"
+      - "${VOICE_MODEL_ROOT_HOST:?Set an absolute external model directory}:/models:ro"
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    stop_grace_period: 120s

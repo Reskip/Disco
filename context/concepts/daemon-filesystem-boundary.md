@@ -13,6 +13,8 @@ Every observed direct I/O operation has an exact registry tuple (file, import, i
 
 Adapter placement under `apps/disco-daemon/src/host/local/` is necessary layering, **not an allowlist**. Local adapters need the same exact declarations as every other module. Host-account, POSIX-group, ACL-repair, and user-home symlink operations have been removed; managed Git and sandbox filesystem work cross typed executor boundaries.
 
+Each group in `scripts/daemon-filesystem-exceptions.json` covers a single source file, imported module, owner and boundary. The `calls` array records each stable ID, symbol, local name and exact operation. A call can supply a more specific rationale. Groups grant no wildcard access.
+
 ## Checker and workflow
 
 `scripts/check-daemon-filesystem-boundaries.mjs` starts at the production daemon entrypoint and follows local imports/re-exports plus checked-in workspace package `exports[*].source` mappings. It parses static imports, literal `require`, literal/non-literal dynamic imports, aliases, and exact calls. Its small capability manifest includes Node filesystem/process APIs and known path-capable APIs such as core Git/local actions, simple-git, multer disk storage, Express static files, watchers, and globbing. Pure `path.posix`, streams, and HTTP SDKs are not banned wholesale.
@@ -51,4 +53,25 @@ there are no `unix.sync-*` handlers or daemon host-identity operations.
 
 The checker still cannot see semantic path authority. In particular, daemon services resolve tenant layout strings and carry branch/repo cwd values from tenant-owned database records into typed executor payloads. That is intentional routing data, not daemon I/O: local executor processes launch from the executor package directory, and only executor commands consume workspace cwd. Review payload schemas and executor command handlers when changing this contract, because a string passed into an unmanifested dependency or remote launcher can become filesystem authority without a syntactic daemon capability.
 
-Executor-owned SDK session persistence and per-user home persistence are a separate architecture concern. This boundary does not claim that executor runtimes are filesystem-free; it claims the daemon runtime is free of tenant repo/branch/user/session filesystem readers, writers, cwd use, and permission-command arguments.
+Executor-owned SDK session persistence and per-user home persistence are a separate architecture concern. This boundary does not claim that executor runtimes are filesystem-free. Tenant repository/Git and permission mutations remain outside the daemon service layer; the explicitly registered account-owned knowledge storage and operator-bound host-history archival port are intentional additional responsibilities, not ambient permission to traverse user homes.
+
+## Knowledge archival and organization (2026-10-23)
+
+KnowledgeLibrary operations are class A storage capabilities: their trusted owner
+resolver, owner marker, safe relative paths and symlink checks enforce one
+account's portable library. Full JSONL streaming and revision preservation use
+those same checks. Operator-bound host Codex history uses read-only/query-only
+SQLite handles and fixed database names; it cannot accept a browser-selected
+Codex home. Catalog/export runs in a fixed hidden child process to keep large
+history scans off the daemon event loop. The child-process capability carries
+this explicit read-only host-history responsibility; a registry entry alone is
+not proof of it.
+
+The random SQLite export file in the protected runtime staging directory is
+class B temporary storage, with exclusive creation, streaming verification and
+finally cleanup. Its lifecycle review covers abandoned staging after a process
+crash. Per-owner, per-entry summary caches are class A derived service storage;
+their exact deletion capability excludes source archives and other entries, checks
+directory components, cancels the owned helper and prevents late resurrection.
+These classifications do not strengthen the operating-system isolation beyond
+the limitations documented in [knowledge-base.md](./knowledge-base.md).

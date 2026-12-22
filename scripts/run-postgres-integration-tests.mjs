@@ -32,7 +32,7 @@ if (!process.env.DISCO_TEST_POSTGRES_URL) {
 }
 if (!process.env.DISCO_TEST_POSTGRES_ADMIN_URL) {
   console.error(
-    'DISCO_TEST_POSTGRES_ADMIN_URL is required to create isolated databases and install test extensions.'
+    'DISCO_TEST_POSTGRES_ADMIN_URL is required to create and drop isolated test databases.'
   );
   process.exit(1);
 }
@@ -309,13 +309,6 @@ async function runIsolatedTest(entry, index) {
     await control.unsafe(
       `CREATE DATABASE ${quoteIdentifier(databaseName)} OWNER ${quoteIdentifier(appRole)}`
     );
-    if (shutdownSignal) return;
-    const isolatedAdmin = postgres(adminUrl, { max: 1 });
-    try {
-      await isolatedAdmin.unsafe('CREATE EXTENSION IF NOT EXISTS vector');
-    } finally {
-      await isolatedAdmin.end();
-    }
     if (shutdownSignal) return;
     const exitCode = await runVitest({
       workspaceRoot: entry.workspaceRoot,

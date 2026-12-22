@@ -12,7 +12,7 @@ const temporaryRoots: string[] = [];
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'disco-agent-runtime-'));
   temporaryRoots.push(root);
-  const agentWorkspace = path.join(root, 'worktrees', 'user-alpha', 'agents', 'helper');
+  const agentWorkspace = path.join(root, 'users', 'user-alpha', 'agents', 'helper');
   const sessionWorkspace = path.join(agentWorkspace, 'sessions', 'session-1');
   mkdirSync(path.join(agentWorkspace, '.disco', 'memory'), { recursive: true });
   mkdirSync(path.join(agentWorkspace, 'skills', 'house-rules'), { recursive: true });

@@ -12,7 +12,7 @@ import {
 } from './disco-workspace-paths';
 
 describe('Disco session workspace paths', () => {
-  const worktrees = join('E:', 'Disco', 'data', 'disco', 'worktrees');
+  const worktrees = join('E:', 'Disco', 'data', 'disco', 'users');
   const userRoot = resolveDiscoUserWorkspaceDirectory(worktrees, '01a02b01');
 
   it('places every standalone session in its own directory', () => {
@@ -28,7 +28,7 @@ describe('Disco session workspace paths', () => {
     const temporaryRoot = mkdtempSync(join(tmpdir(), 'disco-session-layout-'));
     try {
       const temporaryUserRoot = resolveDiscoUserWorkspaceDirectory(
-        join(temporaryRoot, 'worktrees'),
+        join(temporaryRoot, 'users'),
         'test'
       );
       const standaloneA = resolveDiscoStandaloneSessionWorkingDirectory(

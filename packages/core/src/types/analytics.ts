@@ -37,6 +37,8 @@ export interface LeaderboardEntry {
   model?: string;
   tool?: string;
   bucket?: string;
+  /** Subset of totalTokens, only on the sampled timeline. */
+  knowledgeTokens?: number;
   totalTokens: number;
   totalInputTokens: number;
   totalOutputTokens: number;

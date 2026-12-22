@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExecutorPayload } from '../payload-types.js';
-import {
-  executeCommand,
-  getRegisteredCommands,
-  hasCommand,
-} from './index.js';
+import { executeCommand, getRegisteredCommands, hasCommand } from './index.js';
 
 describe('executor command registry', () => {
   it('registers only the current execution-substrate commands', () => {
@@ -13,6 +9,7 @@ describe('executor command registry', () => {
       'agentic-tool.invoke',
       'workspace.files.list',
       'codex.auth-file',
+      'codex.models',
       'codex.generate-title',
       'codex.lookup-token-pricing',
     ]);
@@ -47,9 +44,10 @@ describe('executor command registry', () => {
   });
 
   it('returns a structured error for an unregistered command', async () => {
-    const result = await executeCommand(
-      { command: 'branch.files.read', params: {} } as unknown as ExecutorPayload
-    );
+    const result = await executeCommand({
+      command: 'branch.files.read',
+      params: {},
+    } as unknown as ExecutorPayload);
     expect(result.success).toBe(false);
     expect(result.error?.code).toBe('UNKNOWN_COMMAND');
   });

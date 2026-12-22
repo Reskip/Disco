@@ -19,7 +19,7 @@ function renderPanel(client: DiscoClient, onOpenAgenticToolSettings = vi.fn()) {
   return render(
     <AntApp>
       <MissingCredentialPanel
-        tool="claude-code"
+        tool="codex"
         client={client}
         onOpenAgenticToolSettings={onOpenAgenticToolSettings}
       />
@@ -37,11 +37,9 @@ describe('MissingCredentialPanel', () => {
 
     renderPanel(client);
 
-    expect(await screen.findByText(/couldn't verify your Claude Code connection/i)).toBeVisible();
-    expect(
-      screen.queryByRole('button', { name: /^Connect Claude Code$/i })
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Check Claude Code settings/i })).toBeEnabled();
+    expect(await screen.findByText(/暂时无法验证 Codex 连接/i)).toBeVisible();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /打开 Codex 设置/i })).toBeEnabled();
   });
 
   it('fails safe when the auth check request fails', async () => {
@@ -52,10 +50,8 @@ describe('MissingCredentialPanel', () => {
 
     renderPanel(client);
 
-    expect(await screen.findByText(/couldn't verify your Claude Code connection/i)).toBeVisible();
-    expect(
-      screen.queryByRole('button', { name: /^Connect Claude Code$/i })
-    ).not.toBeInTheDocument();
+    expect(await screen.findByText(/暂时无法验证 Codex 连接/i)).toBeVisible();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('offers the settings deep-link only after a definitive unauthenticated result', async () => {
@@ -67,26 +63,25 @@ describe('MissingCredentialPanel', () => {
     });
 
     renderPanel(client, onOpen);
-    fireEvent.click(await screen.findByRole('button', { name: /^Connect Claude Code$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^打开 Codex 设置$/i }));
 
-    expect(onOpen).toHaveBeenCalledWith('claude-code');
+    expect(onOpen).toHaveBeenCalledWith('codex');
   });
 
-  it('renders the key-console link at the 12px helper-text size', async () => {
+  it('does not show configuration actions without administrative access', async () => {
     const { client } = makeClient({
       status: 'unauthenticated',
       authenticated: false,
       method: 'none',
     });
-
-    renderPanel(client);
-
-    // Ant's Typography.Link applies its own font-size, so the action must carry
-    // an explicit inline 12px to match the adjacent helper text.
-    const consoleLink = await screen.findByRole('link', {
-      name: /Get one from Claude Code's console/i,
-    });
-    expect(consoleLink).toHaveStyle({ fontSize: '12px' });
+    render(
+      <AntApp>
+        <MissingCredentialPanel tool="codex" client={client} />
+      </AntApp>
+    );
+    expect(await screen.findByText(/请联系超级管理员/)).toBeVisible();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('deduplicates concurrent checks for the same client and tool', async () => {
@@ -98,13 +93,13 @@ describe('MissingCredentialPanel', () => {
 
     render(
       <AntApp>
-        <MissingCredentialPanel tool="claude-code" client={client} />
-        <MissingCredentialPanel tool="claude-code" client={client} />
+        <MissingCredentialPanel tool="codex" client={client} />
+        <MissingCredentialPanel tool="codex" client={client} />
       </AntApp>
     );
 
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     resolveCheck({ status: 'authenticated', authenticated: true, method: 'oauth' });
-    expect(await screen.findAllByText(/already connected/i)).toHaveLength(2);
+    expect(await screen.findAllByText(/连接已恢复/i)).toHaveLength(2);
   });
 });

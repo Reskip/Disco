@@ -53,18 +53,10 @@ describe('resolveSdkWatchdogConfig', () => {
       mode: 'observe',
       first_progress_timeout_ms: 180_000,
       abort_grace_ms: 15_000,
-      claude_idle_timeout_ms: 3_600_000,
     });
   });
 
-  it('supports disabling Claude idle without disabling first progress', () => {
-    expect(
-      resolveSdkWatchdogConfig({ sdk_watchdog: { claude_idle_timeout_ms: null } })
-        .claude_idle_timeout_ms
-    ).toBeNull();
-  });
-
-  it.each(['first_progress_timeout_ms', 'abort_grace_ms', 'claude_idle_timeout_ms'] as const)(
+  it.each(['first_progress_timeout_ms', 'abort_grace_ms'] as const)(
     'rejects invalid %s rather than silently changing policy',
     (key) => {
       expect(() => resolveSdkWatchdogConfig({ sdk_watchdog: { [key]: 0 } })).toThrow(

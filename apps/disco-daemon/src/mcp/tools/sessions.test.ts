@@ -353,51 +353,13 @@ describe('disco_sessions_spawn', () => {
 
     await disco_sessions_spawn({
       prompt: 'do the thing',
-      modelConfig: { model: 'claude-opus-4-6', effort: 'high' },
+      modelConfig: { model: 'gpt-5.4', effort: 'high' },
     });
 
     expect(spawnCalls).toHaveLength(1);
     expect(spawnCalls[0].data.modelConfig).toEqual({
-      model: 'claude-opus-4-6',
+      model: 'gpt-5.4',
       effort: 'high',
-    });
-  });
-
-  it('threads provider through SpawnConfig.modelConfig (OpenCode)', async () => {
-    const spawnCalls: Array<{ id: string; data: any }> = [];
-    const app = makeFakeApp({
-      sessions: {
-        spawn: async (id: string, data: any) => {
-          spawnCalls.push({ id, data });
-          return {
-            session_id: 'sess-child',
-            permission_config: { mode: 'acceptEdits' },
-          };
-        },
-      },
-      '/sessions/:id/prompt': {
-        // Returns a Task-shaped object — the route returns the entity directly.
-        create: async () => ({ task_id: 't1', status: 'running' }),
-      },
-    });
-
-    const { disco_sessions_spawn } = await registerAndCaptureHandlers(
-      { app, userId: 'user-1', sessionId: 'sess-parent' },
-      ['disco_sessions_spawn']
-    );
-
-    await disco_sessions_spawn({
-      prompt: 'do the thing',
-      modelConfig: { model: 'claude-sonnet-5', provider: 'anthropic' },
-    });
-
-    // Regression guard: without `provider` on SpawnConfig, Zod-validated input
-    // would reach the spawn service with provider set, but the service's merge
-    // would drop it (or TS would reject the field). This asserts the full
-    // shape survives the MCP → service boundary.
-    expect(spawnCalls[0].data.modelConfig).toEqual({
-      model: 'claude-sonnet-5',
-      provider: 'anthropic',
     });
   });
 });
@@ -435,15 +397,14 @@ describe('disco_sessions_prompt (subsession mode)', () => {
       sessionId: 'sess-target',
       prompt: 'delegated work',
       mode: 'subsession',
-      modelConfig: { model: 'claude-opus-4-6', effort: 'max', provider: 'anthropic' },
+      modelConfig: { model: 'gpt-5.4', effort: 'max' },
     });
 
     expect(spawnCalls).toHaveLength(1);
     expect(spawnCalls[0].id).toBe('sess-target');
     expect(spawnCalls[0].data.modelConfig).toEqual({
-      model: 'claude-opus-4-6',
+      model: 'gpt-5.4',
       effort: 'max',
-      provider: 'anthropic',
     });
   });
 });
@@ -599,17 +560,22 @@ describe('modelConfig schema (string shorthand coercion)', () => {
           ? { prompt: 'delegate' }
           : { sessionId: 'sess-target', prompt: 'delegate', mode: 'subsession' };
 
-      expect(schema.parse({ ...base, modelConfig: 'claude-opus-4-6' })).toMatchObject({
-        modelConfig: 'claude-opus-4-6',
+      expect(schema.parse({ ...base, modelConfig: 'gpt-5.4' })).toMatchObject({
+        modelConfig: 'gpt-5.4',
       });
       expect(
         schema.parse({
           ...base,
-          modelConfig: { mode: 'alias', model: 'claude-sonnet-5', effort: 'high' },
+          modelConfig: { mode: 'alias', model: 'gpt-5.4', effort: 'high' },
         })
       ).toMatchObject({
-        modelConfig: { mode: 'alias', model: 'claude-sonnet-5', effort: 'high' },
+        modelConfig: { mode: 'alias', model: 'gpt-5.4', effort: 'high' },
       });
+      const modelConfig = { model: 'gpt-6.3-astra', effort: 'ultra' };
+      expect(schema.parse({ ...base, modelConfig })).toMatchObject({ modelConfig });
+      expect(() =>
+        schema.parse({ ...base, modelConfig: { ...modelConfig, effort: 'persistent' } })
+      ).toThrow();
       expect(() => schema.parse({ ...base, modelConfig: '' })).toThrow();
     }
   );
@@ -646,7 +612,6 @@ describe('disco_models_list', () => {
     expect(find).toHaveBeenCalledWith(baseServiceParams);
     const all = JSON.parse((await disco_models_list({})).content[0].text);
     expect(Object.keys(all)).toEqual(AGENTIC_TOOL_NAMES);
-    await disco_models_list({ agenticTool: 'claude-code' });
     expect(find).toHaveBeenCalledTimes(2);
   });
 });

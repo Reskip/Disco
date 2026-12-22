@@ -5,8 +5,8 @@
  * User must change their password before continuing.
  */
 
-import type { User } from '@disco-live/client';
 import { LockOutlined, WarningOutlined } from '@ant-design/icons';
+import type { User } from '@disco-live/client';
 import { Alert, Form, Input, Modal, Typography, theme } from 'antd';
 import { useState } from 'react';
 import { getDiscoPortalContainer } from '@/utils/portalContainer';
@@ -14,14 +14,12 @@ import { getDiscoPortalContainer } from '@/utils/portalContainer';
 const { Text } = Typography;
 
 interface ForcePasswordChangeModalProps {
-  open: boolean;
   user: User | null;
   onChangePassword: (userId: string, newPassword: string) => Promise<void>;
   onLogout: () => void;
 }
 
 export function ForcePasswordChangeModal({
-  open,
   user,
   onChangePassword,
   onLogout,
@@ -63,7 +61,7 @@ export function ForcePasswordChangeModal({
           Password Change Required
         </span>
       }
-      open={open}
+      open
       onOk={handleSubmit}
       okText="Change Password"
       cancelText="Logout"

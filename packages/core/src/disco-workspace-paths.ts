@@ -6,7 +6,7 @@ function safeDirectorySegment(value: string, label: string): string {
   return normalized;
 }
 
-/** Canonical account directory under the configured Disco worktrees root. */
+/** Canonical account directory under the configured Disco users root. */
 export function resolveDiscoUserWorkspaceDirectory(worktreesRoot: string, userId: string): string {
   return join(normalize(worktreesRoot), `user-${safeDirectorySegment(userId, 'User ID')}`);
 }
@@ -32,7 +32,7 @@ export function resolveDiscoAgentSessionWorkingDirectory(
   return join(normalize(agentWorkspace), 'sessions', safeDirectorySegment(sessionId, 'Session ID'));
 }
 
-/** Locate the owning `worktrees/user-*` directory from any Disco workspace. */
+/** Locate the owning `users/user-*` directory from any Disco workspace. */
 export function resolveDiscoUserWorkspaceRoot(workspacePath: string): string | null {
   let current = normalize(workspacePath);
   while (true) {

@@ -12,7 +12,7 @@ import type {
 } from '@disco/core/types';
 import type { DiscoClient } from '@disco-live/client';
 import { Empty, Input, Modal, Segmented, Spin, Tag, Typography } from 'antd';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getDiscoPortalContainer } from '../../utils/portalContainer';
 import { HighlightedSearchText } from './HighlightedSearchText';
 import './WorkspaceSessionSearchModal.css';
@@ -59,12 +59,23 @@ export const WorkspaceSessionSearchModal: React.FC<WorkspaceSessionSearchModalPr
 }) => {
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<SessionSearchScope>('all');
-  const [results, setResults] = useState<SessionSearchMatch[]>([]);
+  const listId = useId();
+  const [matches, setMatches] = useState<{
+    query: string;
+    scope: SessionSearchScope;
+    data: SessionSearchMatch[];
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const requestIdRef = useRef(0);
   const normalizedQuery = query.trim();
+  const results =
+    open && matches?.query === normalizedQuery && matches.scope === scope ? matches.data : [];
+  const activeId = results[activeIndex] ? `${listId}-${activeIndex}` : undefined;
+  useLayoutEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeId]);
 
   useEffect(() => {
     if (!open) return;
@@ -74,27 +85,28 @@ export const WorkspaceSessionSearchModal: React.FC<WorkspaceSessionSearchModalPr
   useEffect(() => {
     if (!open || !client || [...normalizedQuery].length < 2) {
       requestIdRef.current += 1;
-      setResults([]);
+      setMatches(null);
       setLoading(false);
       setError(null);
       return;
     }
 
     const requestId = ++requestIdRef.current;
+    setMatches(null);
+    setLoading(true);
+    setError(null);
     const timer = window.setTimeout(() => {
-      setLoading(true);
-      setError(null);
       void client
         .service('session-search')
         .find({ query: { q: normalizedQuery, scope, limit: 60, offset: 0 } })
         .then((response: SessionSearchResult) => {
           if (requestId !== requestIdRef.current) return;
-          setResults(response.data);
+          setMatches({ query: normalizedQuery, scope, data: response.data });
           setActiveIndex(0);
         })
         .catch((reason: unknown) => {
           if (requestId !== requestIdRef.current) return;
-          setResults([]);
+          setMatches(null);
           setError(reason instanceof Error ? reason.message : String(reason));
         })
         .finally(() => {
@@ -102,7 +114,10 @@ export const WorkspaceSessionSearchModal: React.FC<WorkspaceSessionSearchModalPr
         });
     }, 240);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      requestIdRef.current += 1;
+      window.clearTimeout(timer);
+    };
   }, [client, normalizedQuery, open, scope]);
 
   const emptyDescription = useMemo(() => {
@@ -125,6 +140,7 @@ export const WorkspaceSessionSearchModal: React.FC<WorkspaceSessionSearchModalPr
       width="min(720px, calc(var(--disco-effective-vw, 100vw) - 36px))"
       footer={null}
       onCancel={onClose}
+      closable={{ 'aria-label': '关闭' }}
       destroyOnHidden
       className="disco-session-search-modal"
     >
@@ -133,12 +149,19 @@ export const WorkspaceSessionSearchModal: React.FC<WorkspaceSessionSearchModalPr
           autoFocus
           allowClear
           size="large"
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={activeId}
           aria-label="搜索对话"
           prefix={<SearchOutlined />}
           placeholder="搜索标题、消息、附件或智能体"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || loading)
+              return;
             if (event.key === 'ArrowDown' && results.length > 0) {
               event.preventDefault();
               setActiveIndex((previous) => (previous + 1) % results.length);
@@ -163,7 +186,13 @@ export const WorkspaceSessionSearchModal: React.FC<WorkspaceSessionSearchModalPr
         />
       </div>
 
-      <div className="disco-session-search-results" role="listbox" aria-label="搜索结果">
+      <div
+        id={listId}
+        aria-busy={loading}
+        className="disco-session-search-results"
+        role="listbox"
+        aria-label="搜索结果"
+      >
         {loading ? (
           <div className="disco-session-search-state" role="status">
             <Spin size="small" />
@@ -177,9 +206,11 @@ export const WorkspaceSessionSearchModal: React.FC<WorkspaceSessionSearchModalPr
               key={result.session_id}
               type="button"
               role="option"
+              id={`${listId}-${index}`}
+              tabIndex={-1}
               aria-selected={index === activeIndex}
               className={`disco-session-search-result${index === activeIndex ? ' is-active' : ''}`}
-              onMouseEnter={() => setActiveIndex(index)}
+              onMouseMove={() => setActiveIndex(index)}
               onClick={() => openResult(result)}
             >
               <span className="disco-session-search-result-icon">

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const base = JSON.parse(await readFile(join(root, 'packages/disco-live/package.json'), 'utf8'));
 const cli = JSON.parse(await readFile(join(root, 'apps/disco-cli/package.json'), 'utf8'));
-const integrations = ['claude', 'codex', 'copilot', 'gemini', 'opencode', 'cursor'];
+const integrations = ['codex'];
 const forbiddenBaseDependencies = [
   '@anthropic-ai/claude-agent-sdk',
   '@openai/codex-sdk',
@@ -82,53 +82,6 @@ for (const id of integrations) {
   }
 }
 
-const opencodeWrapper = JSON.parse(
-  await readFile(join(root, 'packages/disco-opencode/package.json'), 'utf8')
-);
-const opencodeRuntimeVersion = opencodeWrapper.dependencies?.['opencode-ai'];
-const opencodeToolManifest = JSON.parse(
-  await readFile(join(root, 'packages/agentic-tool-opencode/package.json'), 'utf8')
-);
-const opencodeKnownModels = await readFile(
-  join(root, 'packages/agentic-tool-opencode/src/shared/known-models.ts'),
-  'utf8'
-);
-const opencodeIntegration = await readFile(
-  join(root, 'packages/agentic-tool-opencode/src/shared/index.ts'),
-  'utf8'
-);
-const opencodeVersionOwners = {
-  'wrapper opencode-ai': opencodeRuntimeVersion,
-  'wrapper @opencode-ai/sdk': opencodeWrapper.dependencies?.['@opencode-ai/sdk'],
-  'tool devDependency @opencode-ai/sdk': opencodeToolManifest.devDependencies?.['@opencode-ai/sdk'],
-  OPENCODE_VERSION: opencodeKnownModels.match(/OPENCODE_VERSION\s*=\s*['"]([^'"]+)['"]/)?.[1],
-  'OPENCODE_INTEGRATION.sdkVersion': opencodeIntegration.match(
-    /sdkVersion:\s*['"]@opencode-ai\/sdk@([^'"]+)['"]/
-  )?.[1],
-};
-for (const [owner, version] of Object.entries(opencodeVersionOwners)) {
-  if (version !== opencodeRuntimeVersion || !EXACT_SEMVER.test(version ?? '')) {
-    failures.push(
-      `OpenCode version drift: ${owner} is ${version ?? 'missing'}, expected ${opencodeRuntimeVersion}`
-    );
-  }
-}
-for (const [path, expected] of [
-  ['docker/Dockerfile', `npm install -g opencode-ai@${opencodeRuntimeVersion}`],
-]) {
-  const contents = await readFile(join(root, path), 'utf8');
-  if (!contents.includes(expected)) {
-    failures.push(`${path}: OpenCode runtime must match ${opencodeRuntimeVersion}`);
-  }
-}
-// Everything publishable must sit in a namespace we own on npm.
-//
-// The six integration wrappers shipped briefly as `@disco/<tool>`. `@disco` is the
-// *private* workspace scope (@disco/core, @disco/git, @disco/agentic-tools, ...) and
-// is not a namespace this project owns on the registry, so `build.sh --publish`
-// died on the very first package with "404 Scope not found". Publishable packages
-// are `disco-live` or `@disco-live/*`; anything `@disco/*` is internal and must say
-// so with `private: true`.
 const PUBLISHABLE_NAME = /^(disco-live|@disco-live\/[a-z0-9-]+)$/;
 for (const parent of ['packages', 'apps']) {
   let entries;

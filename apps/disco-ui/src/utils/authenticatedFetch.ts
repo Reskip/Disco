@@ -1,6 +1,6 @@
+import { isDefiniteAuthFailure, isTransientConnectionError } from '@disco/core/utils/errors';
 import { createRestClient } from '@disco-live/client';
 import { getDaemonUrl } from '../config/daemon';
-import { isDefiniteAuthFailure, isTransientConnectionError } from './authErrors';
 import { isExpiringSoon, msUntilExpiry } from './jwtExpiry';
 import { RefreshUnrecoverableError, refreshTokensSingleFlight } from './singleFlightRefresh';
 import { getStoredAccessToken, getStoredRefreshToken } from './tokenRefresh';

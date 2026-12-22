@@ -15,7 +15,7 @@ import { SessionStatus } from '../types/session';
 import { TaskStatus } from '../types/task';
 import { createDatabase, type Database } from './client';
 import { isPostgresDatabase } from './database-wrapper';
-import { initializeDatabase } from './migrate';
+import { runMigrations } from './migrate';
 import {
   ScheduleRepository,
   SessionRepository,
@@ -45,7 +45,7 @@ async function seedTenant(db: Database, tenantId: string, enabled = true): Promi
       cron_expression: '* * * * *',
       timezone_mode: 'utc',
       prompt: 'recover me',
-      agentic_tool_config: { agentic_tool: 'claude-code' },
+      agentic_tool_config: { agentic_tool: 'codex' },
       enabled,
       next_run_at: Date.now() - 1_000,
       retention: 0,
@@ -63,7 +63,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('scheduler HA (PostgreSQL)'
 
   beforeAll(async () => {
     db = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-    await initializeDatabase(db);
+    await runMigrations(db);
     if (!isPostgresDatabase(db)) throw new Error('PostgreSQL test requires PostgreSQL');
   });
 
@@ -86,7 +86,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('scheduler HA (PostgreSQL)'
           const created = await sessions.create({
             session_id: generateId() as SessionID,
             created_by: seed.userId,
-            agentic_tool: 'claude-code',
+            agentic_tool: 'codex',
             status: SessionStatus.IDLE,
             is_scheduled: true,
             scheduled_run_at: scheduledRunAt,
@@ -109,7 +109,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('scheduler HA (PostgreSQL)'
       new SessionRepository(scoped).create({
         session_id: generateId() as SessionID,
         created_by: seed.userId,
-        agentic_tool: 'claude-code',
+        agentic_tool: 'codex',
       })
     );
     const taskId = generateId() as TaskID;
@@ -158,7 +158,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('scheduler HA (PostgreSQL)'
       new SessionRepository(scoped).create({
         session_id: generateId() as SessionID,
         created_by: a.userId,
-        agentic_tool: 'claude-code',
+        agentic_tool: 'codex',
         is_scheduled: true,
         scheduled_run_at: Date.now(),
         schedule_id: a.scheduleId,
@@ -168,7 +168,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('scheduler HA (PostgreSQL)'
       new SessionRepository(scoped).create({
         session_id: generateId() as SessionID,
         created_by: b.userId,
-        agentic_tool: 'claude-code',
+        agentic_tool: 'codex',
         is_scheduled: true,
         scheduled_run_at: Date.now(),
         schedule_id: b.scheduleId,

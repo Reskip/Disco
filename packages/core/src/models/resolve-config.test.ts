@@ -27,9 +27,9 @@ describe('resolveModelConfig', () => {
   });
 
   it('normalizes a minimal input (defaults mode to alias, stamps updated_at)', () => {
-    expect(resolveModelConfig({ model: 'claude-opus-4-6' }, { now })).toEqual({
+    expect(resolveModelConfig({ model: 'gpt-for-test' }, { now })).toEqual({
       mode: 'alias',
-      model: 'claude-opus-4-6',
+      model: 'gpt-for-test',
       updated_at: '2026-04-23T00:00:00.000Z',
     });
   });
@@ -81,12 +81,12 @@ describe('resolveModelConfig', () => {
 
   it('includes provider only when defined (omits the key otherwise)', () => {
     const withProvider = resolveModelConfig(
-      { model: 'claude-sonnet-5', provider: 'anthropic' },
+      { model: 'gpt-5.6-sol', provider: 'anthropic' },
       { now }
     );
     expect(withProvider).toHaveProperty('provider', 'anthropic');
 
-    const withoutProvider = resolveModelConfig({ model: 'claude-sonnet-5' }, { now });
+    const withoutProvider = resolveModelConfig({ model: 'gpt-5.6-sol' }, { now });
     expect(withoutProvider).not.toHaveProperty('provider');
   });
 
@@ -102,18 +102,18 @@ describe('resolveModelConfigPrecedence', () => {
   const now = new Date('2026-04-23T00:00:00.000Z');
 
   it('returns the first resolvable source', () => {
-    const explicit = { model: 'claude-opus-4-6', effort: 'max' as const };
-    const userDefault = { model: 'claude-sonnet-5', effort: 'medium' as const };
+    const explicit = { model: 'gpt-for-test', effort: 'max' as const };
+    const userDefault = { model: 'gpt-5.6-sol', effort: 'medium' as const };
     const result = resolveModelConfigPrecedence([explicit, userDefault], { now });
-    expect(result?.model).toBe('claude-opus-4-6');
+    expect(result?.model).toBe('gpt-for-test');
     expect(result?.effort).toBe('max');
   });
 
   it('falls through past sources with no model', () => {
     const noModel = { mode: 'alias' as const };
-    const userDefault = { model: 'claude-sonnet-5' };
+    const userDefault = { model: 'gpt-5.6-sol' };
     const result = resolveModelConfigPrecedence([undefined, noModel, userDefault], { now });
-    expect(result?.model).toBe('claude-sonnet-5');
+    expect(result?.model).toBe('gpt-5.6-sol');
   });
 
   it('returns undefined when every source is empty', () => {
@@ -123,25 +123,17 @@ describe('resolveModelConfigPrecedence', () => {
   it('does not mix fields across sources (first-wins, not merge)', () => {
     // Regression guard: the resolver picks ONE source and normalizes it.
     // It must NOT fall back to userDefault.effort when explicit has no effort.
-    const explicit = { model: 'claude-opus-4-6' }; // no effort
-    const userDefault = { model: 'claude-sonnet-5', effort: 'high' as const };
+    const explicit = { model: 'gpt-for-test' }; // no effort
+    const userDefault = { model: 'gpt-5.6-sol', effort: 'high' as const };
     const result = resolveModelConfigPrecedence([explicit, userDefault], { now });
-    expect(result?.model).toBe('claude-opus-4-6');
+    expect(result?.model).toBe('gpt-for-test');
     expect(result).not.toHaveProperty('effort');
   });
 });
 
 describe('getDefaultModelForTool', () => {
   it('returns the static default for tools that have one', () => {
-    expect(getDefaultModelForTool('claude-code')).toBe('claude-sonnet-5');
     expect(getDefaultModelForTool('codex')).toBe('gpt-5.6-sol');
-    expect(getDefaultModelForTool('gemini')).toBe('gemini-2.0-flash');
-    expect(getDefaultModelForTool('copilot')).toBe('claude-sonnet-4.6');
-  });
-
-  it('returns undefined for cursor / opencode', () => {
-    expect(getDefaultModelForTool('cursor')).toBeUndefined();
-    expect(getDefaultModelForTool('opencode')).toBeUndefined();
   });
 });
 
@@ -168,13 +160,13 @@ describe('resolveModelConfigWithFallback', () => {
 
   it('merges effort-only high-priority input onto the next model source', () => {
     const result = resolveModelConfigWithFallback(
-      'claude-code',
-      [{ effort: 'max' }, { model: 'claude-opus-4-6', effort: 'high' }],
+      'codex',
+      [{ effort: 'max' }, { model: 'gpt-for-test', effort: 'high' }],
       { now }
     );
     expect(result).toEqual({
       mode: 'alias',
-      model: 'claude-opus-4-6',
+      model: 'gpt-for-test',
       effort: 'max',
       updated_at: '2026-04-23T00:00:00.000Z',
     });
@@ -182,13 +174,13 @@ describe('resolveModelConfigWithFallback', () => {
 
   it('merges model-less input onto the tool fallback when no source has a model', () => {
     const result = resolveModelConfigWithFallback(
-      'claude-code',
+      'codex',
       [{ notes: 'Keep the default model', effort: 'max' }],
       { now }
     );
     expect(result).toEqual({
       mode: 'alias',
-      model: 'claude-sonnet-5',
+      model: 'gpt-5.6-sol',
       notes: 'Keep the default model',
       effort: 'max',
       updated_at: '2026-04-23T00:00:00.000Z',
@@ -196,12 +188,12 @@ describe('resolveModelConfigWithFallback', () => {
   });
 
   it('merges advisor-only input onto the tool fallback when no source has a model', () => {
-    const result = resolveModelConfigWithFallback('claude-code', [{ advisorModel: 'opus' }], {
+    const result = resolveModelConfigWithFallback('codex', [{ advisorModel: 'opus' }], {
       now,
     });
     expect(result).toEqual({
       mode: 'alias',
-      model: 'claude-sonnet-5',
+      model: 'gpt-5.6-sol',
       advisorModel: 'opus',
       updated_at: '2026-04-23T00:00:00.000Z',
     });
@@ -209,13 +201,13 @@ describe('resolveModelConfigWithFallback', () => {
 
   it('accumulates split model-less overrides onto the tool fallback', () => {
     const result = resolveModelConfigWithFallback(
-      'claude-code',
+      'codex',
       [{ advisorModel: 'opus' }, { effort: 'max' }],
       { now }
     );
     expect(result).toEqual({
       mode: 'alias',
-      model: 'claude-sonnet-5',
+      model: 'gpt-5.6-sol',
       effort: 'max',
       advisorModel: 'opus',
       updated_at: '2026-04-23T00:00:00.000Z',
@@ -224,17 +216,17 @@ describe('resolveModelConfigWithFallback', () => {
 
   it('preserves higher-priority model-less overrides when accumulating', () => {
     const result = resolveModelConfigWithFallback(
-      'claude-code',
+      'codex',
       [
         { advisorModel: 'opus' },
         { advisorModel: 'sonnet', effort: 'medium' },
-        { model: 'claude-haiku-4-5' },
+        { model: 'gpt-custom' },
       ],
       { now }
     );
     expect(result).toEqual({
       mode: 'alias',
-      model: 'claude-haiku-4-5',
+      model: 'gpt-custom',
       effort: 'medium',
       advisorModel: 'opus',
       updated_at: '2026-04-23T00:00:00.000Z',
@@ -248,13 +240,13 @@ describe('resolveModelConfigWithFallback', () => {
     // default) must NOT leak back in. The high-priority full config wins
     // first-wins, so advisor stays cleared.
     const result = resolveModelConfigWithFallback(
-      'claude-code',
-      [{ model: 'claude-opus-4-6' }, { model: 'claude-sonnet-5', advisorModel: 'opus' }],
+      'codex',
+      [{ model: 'gpt-for-test' }, { model: 'gpt-5.6-sol', advisorModel: 'opus' }],
       { now }
     );
     expect(result).toEqual({
       mode: 'alias',
-      model: 'claude-opus-4-6',
+      model: 'gpt-for-test',
       updated_at: '2026-04-23T00:00:00.000Z',
     });
     expect(result).not.toHaveProperty('advisorModel');
@@ -262,28 +254,16 @@ describe('resolveModelConfigWithFallback', () => {
 
   it('does not carry model-less mode/provider onto a fallback model', () => {
     const result = resolveModelConfigWithFallback(
-      'claude-code',
+      'codex',
       [{ mode: 'exact', provider: 'anthropic', effort: 'max' }],
       { now }
     );
     expect(result).toEqual({
       mode: 'alias',
-      model: 'claude-sonnet-5',
+      model: 'gpt-5.6-sol',
       effort: 'max',
       updated_at: '2026-04-23T00:00:00.000Z',
     });
     expect(result).not.toHaveProperty('provider');
-  });
-
-  it('returns undefined for cursor / opencode when sources are empty', () => {
-    expect(resolveModelConfigWithFallback('cursor', [undefined], { now })).toBeUndefined();
-    expect(resolveModelConfigWithFallback('opencode', [undefined], { now })).toBeUndefined();
-  });
-
-  it('still uses an explicit source for tools without a static default', () => {
-    const result = resolveModelConfigWithFallback('cursor', [{ model: 'composer-experimental' }], {
-      now,
-    });
-    expect(result?.model).toBe('composer-experimental');
   });
 });

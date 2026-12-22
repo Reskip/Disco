@@ -5,7 +5,7 @@
  * lookup so it matches the user's selected model.
  */
 
-import type { CodexSdkResponse } from '../../types/sdk-response.js';
+import type { TurnCompletedEvent as CodexSdkResponse } from '@openai/codex-sdk';
 import type { INormalizer, NormalizedSdkData } from '../base/normalizer.interface.js';
 import type { NormalizeOptions } from '../normalizer-factory.js';
 import { DEFAULT_CODEX_MODEL, getCodexContextWindowLimit } from './models.js';

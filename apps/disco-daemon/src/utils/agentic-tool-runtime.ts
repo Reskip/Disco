@@ -6,7 +6,7 @@ import {
 } from '@disco/core/types';
 
 export const REMOVED_AGENTIC_TOOL_RUNTIME_MESSAGE =
-  'This session uses the removed experimental Claude Code CLI integration. Its history remains readable, but it cannot be prompted, resumed, forked, spawned from, or restarted. Create a new session with a supported agentic tool.';
+  '此会话使用的执行引擎已停用。历史记录仍可查看，如需继续，请新建 Codex 会话。';
 
 /**
  * Narrow a persisted session tool to one that may be used for new work.

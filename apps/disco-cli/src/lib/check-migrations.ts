@@ -20,12 +20,14 @@
 
 import {
   checkMigrationStatus,
-  createDatabase,
+  createDatabaseAsync,
   formatPendingMigrationsMessage,
   getDatabaseUrl,
   type PendingMigrationsInfo,
 } from '@disco/core/db';
 import { extractDbFilePath } from '@disco/core/utils/path';
+
+import { closeCommandDatabase } from './close-database.js';
 
 export { formatPendingMigrationsMessage, type PendingMigrationsInfo };
 
@@ -42,18 +44,18 @@ export { formatPendingMigrationsMessage, type PendingMigrationsInfo };
 export async function getPendingMigrationsInfo(
   dbUrl: string = getDatabaseUrl()
 ): Promise<PendingMigrationsInfo | null> {
-  const db = createDatabase({ url: dbUrl });
-  const status = await checkMigrationStatus(db);
-
-  if (!status.hasPending) {
-    return null;
+  const db = await createDatabaseAsync({ url: dbUrl });
+  try {
+    const status = await checkMigrationStatus(db);
+    if (!status.hasPending) return null;
+    return {
+      dbUrl,
+      dbPath: extractDbFilePath(dbUrl),
+      pending: status.pending,
+    };
+  } finally {
+    await closeCommandDatabase(db);
   }
-
-  return {
-    dbUrl,
-    dbPath: extractDbFilePath(dbUrl),
-    pending: status.pending,
-  };
 }
 
 /** User-facing blocker shared by every CLI path that starts a daemon process. */

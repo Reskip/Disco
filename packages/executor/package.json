@@ -19,7 +19,6 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@disco/agentic-tool-opencode": "workspace:*",
     "@disco/agentic-tools": "workspace:*",
     "@disco/core": "workspace:*",
     "@disco/git": "workspace:*",
@@ -27,20 +26,17 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@cursor/sdk": "^1.0.26",
-    "@google/gemini-cli-core": "^0.40.0",
     "@google/genai": "^1.43.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@types/diff": "^6.0.0",
     "@types/node": "^24.6.0",
     "typescript": "^6.0.3",
     "vitest": "^4.1.10",
-    "@github/copilot-sdk": "^0.2.2",
-    "@anthropic-ai/claude-agent-sdk": "^0.3.197",
-    "@openai/codex-sdk": "^0.161.0"
+    "@openai/codex-sdk": "^0.177.3"
   },
   "files": [
     "dist",
+    "assets/widget-studio",
     "bin"
   ]
 }

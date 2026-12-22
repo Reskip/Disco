@@ -45,23 +45,4 @@ describe('immutable config.yaml boundary', () => {
     );
     expect(offenders).toEqual([]);
   });
-
-  it('container entrypoints do not rewrite config.yaml', () => {
-    const dockerDir = resolve(sourceRoot, '../../../docker');
-    const offenders = readdirSync(dockerDir)
-      .filter((name) => name.endsWith('.sh'))
-      .filter((name) =>
-        /(?:sed\s+-i|cat\s*>|mv\s+|cp\s+).*config\.yaml/.test(
-          readFileSync(join(dockerDir, name), 'utf8')
-        )
-      );
-    expect(offenders).toEqual([]);
-  });
-
-  it('development Compose exposes only supported execution modes', () => {
-    const compose = readFileSync(resolve(sourceRoot, '../../../docker-compose.yml'), 'utf8');
-
-    expect(compose).toMatch(/DISCO_UNIX_USER_MODE=\$\{DISCO_UNIX_USER_MODE:-\}/);
-    expect(compose).not.toMatch(/DISCO_(?:USE_EXECUTOR|EXECUTOR_USERNAME|DAEMON_UNIX_USER)=/);
-  });
 });

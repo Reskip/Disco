@@ -30,6 +30,7 @@ import type { ScheduleRepository } from '@disco/core/db';
 import { BadRequest, Forbidden, NotAuthenticated } from '@disco/core/feathers';
 import type { HookContext, Schedule } from '@disco/core/types';
 import { isTimezoneMode } from '@disco/core/types';
+import { isExecutorSessionTokenPayload } from '../auth/executor-session-token.js';
 
 /** Force external Schedule lists to the authenticated owner. */
 export function scopeSchedulesToCaller() {
@@ -91,6 +92,8 @@ export function validateScheduleConfig() {
     const current =
       context.method === 'patch' ? (context.params.schedule as Schedule | undefined) : undefined;
     const merged = { ...(current ?? {}), ...data } as Partial<Schedule>;
+    if (data.agentic_tool_config?.widget) throw new Forbidden('请在主页中配置控件');
+    if (current?.agentic_tool_config?.widget) throw new Forbidden('请通过编辑控件调整计划任务');
 
     // Use the dialect-agnostic cron helper. We pass the schedule's
     // effective tz so DST-sensitive crons get validated against the
@@ -145,7 +148,15 @@ export function validateScheduleConfig() {
  */
 export function ensureScheduleRunsAsCaller() {
   return (context: HookContext): HookContext => {
+    if (context.params.schedule?.agentic_tool_config?.widget && context.method !== 'get')
+      throw new Forbidden('此计划由主页控件管理，请通过编辑控件调整');
     if (!context.params.provider) return context;
+    if (
+      context.params.schedule?.agentic_tool_config?.widget &&
+      (context.params.user?._isServiceAccount ||
+        isExecutorSessionTokenPayload(context.params.authentication?.payload))
+    )
+      throw new Forbidden('请使用本人账号管理控件计划');
     if (context.params.user?._isServiceAccount) return context;
 
     const user = context.params.user;

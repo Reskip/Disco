@@ -11,17 +11,11 @@ import { HomePage } from './HomePage';
 // keeping the test independent of dashboard network requests and Ant Design.
 let homeRenders = 0;
 
-vi.mock('./HomeTokenUsageCard', () => ({
-  HomeTokenUsageCard: () => {
+vi.mock('./HomeDesktop', () => ({
+  HomeDesktopView: () => {
     homeRenders += 1;
     return null;
   },
-}));
-vi.mock('./HomeProjectsSection', () => ({
-  HomeProjectsSection: () => null,
-}));
-vi.mock('./HomeSessionsSection', () => ({
-  HomeSessionsSection: () => null,
 }));
 
 const user = {
@@ -69,7 +63,7 @@ describe('HomePage store-selector re-render isolation', () => {
     const baseline = homeRenders;
 
     act(() => {
-      discoStore.setState({ commentById: new Map([['c-1', { board_id: 'board-1' } as never]]) });
+      discoStore.setState({ sessionMcpServerIds: new Map([['s-1', ['m-1']]]) });
     });
 
     expect(homeRenders).toBe(baseline);

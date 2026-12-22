@@ -9,9 +9,8 @@ describe('loadConfigSync', () => {
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'disco-client-test-'));
-    // homedir() reads $HOME on POSIX, so this keeps the suite off the host's
-    // real ~/.disco/config.yaml.
     vi.stubEnv('HOME', tempDir);
+    vi.stubEnv('USERPROFILE', tempDir);
     vi.stubEnv('DISCO_OUTER_SANDBOX', '');
   });
 

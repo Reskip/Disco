@@ -4,7 +4,7 @@ import { generateId } from '../../lib/ids';
 import { TaskStatus } from '../../types/task';
 import { createDatabase, type Database } from '../client';
 import { isPostgresDatabase } from '../database-wrapper';
-import { initializeDatabase } from '../migrate';
+import { runMigrations } from '../migrate';
 import { SessionRepository } from './sessions';
 import { TaskRepository } from './tasks';
 
@@ -18,7 +18,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('TaskRepository PostgreSQL'
   beforeAll(async () => {
     process.env.TZ = 'America/Sao_Paulo';
     db = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-    await initializeDatabase(db);
+    await runMigrations(db);
     if (!isPostgresDatabase(db)) throw new Error('PostgreSQL test requires PostgreSQL');
     await db.execute(sql`SET TIME ZONE 'America/Sao_Paulo'`);
   });
@@ -34,7 +34,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('TaskRepository PostgreSQL'
 
     const session = await new SessionRepository(db).create({
       session_id: generateId(),
-      agentic_tool: 'claude-code',
+      agentic_tool: 'codex',
       created_by: 'postgres-test-user',
       working_directory: `/tmp/postgres-task-claim/${generateId()}`,
     });
@@ -78,10 +78,19 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('TaskRepository PostgreSQL'
       [task.task_id, secondTask.task_id].sort().slice(1)
     );
 
-    const beforeClaim = Date.now();
+    // The database assigns the timestamp. The Node clock may differ even locally.
+    if (!isPostgresDatabase(db)) throw new Error('Expected PostgreSQL');
+    const postgres = db;
+    const clock = async () => {
+      const [row] = await postgres.execute(
+        sql`SELECT floor(extract(epoch from clock_timestamp()) * 1000) AS ms`
+      );
+      return Number(row.ms);
+    };
+    const beforeClaim = await clock();
     const first = await tasks.connectExecutor(task.task_id);
     const second = await tasks.connectExecutor(task.task_id);
-    const afterClaim = Date.now();
+    const afterClaim = await clock();
 
     expect(first?.transitioned).toBe(true);
     expect(second).toEqual({ task: first?.task, transitioned: false });

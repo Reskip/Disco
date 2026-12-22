@@ -4,7 +4,7 @@
  * Effort level controls how much reasoning a supported agent applies.
  * Runtime adapters map this shared value to their native effort option.
  */
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
 
 import type {
   AgenticToolName,
@@ -88,46 +88,12 @@ export type {
 };
 
 /**
- * Get the default permission mode for a given agentic tool
- *
- * Per tool:
- * - Claude Code: 'auto' — the SDK's model classifier approves/denies each
- *   permission prompt; anything it doesn't confidently auto-resolve still
- *   falls through to Disco's permission UI via the executor's canUseTool hook
- *   (see sdk-handlers/base/permission-hooks.ts). MCP tool calls
- *   for the built-in `disco` server and any attached MCP servers are
- *   auto-approved by that same hook, so MCP-heavy sessions don't
- *   death-by-modal. Users can flip a running session to `acceptEdits` or
- *   `bypassPermissions` mid-flight from the session UI.
- * - Codex: 'allow-all' — maps to sandbox `workspace-write` + approval
- *   `never` + network-on. Codex's MCP auto-approve is wired through
- *   `default_tools_approval_mode = "approve"` on each server config
- *   (see prompt-service.ts buildMcpServersConfig), so Disco self-calls
- *   don't get silently cancelled by the elicitation prompt. Workspace
- *   sandbox still constrains shell exec.
- * - Gemini: 'autoEdit' (unchanged — pending separate audit)
- * - OpenCode: 'autoEdit' (unchanged — pending separate audit)
- * - Cursor: 'bypassPermissions' — scaffolded as autonomous until the SDK
- *   exposes/Disco wires a permission callback.
- *
- * Users / parent sessions / per-session overrides still trump these
- * defaults via resolvePermissionConfig.
+ * New Codex sessions use the configured sandbox and approval policy.
+ * Old session records retain their original modes for display.
  */
 export function getDefaultPermissionMode(agenticTool: AgenticToolName): PermissionMode {
-  switch (agenticTool) {
-    case 'gemini':
-      return 'autoEdit'; // Native Gemini SDK mode
-    case 'codex':
-      return 'allow-all'; // Maps to Codex sandbox=workspace-write + approval=never
-    case 'opencode':
-      return 'autoEdit'; // OpenCode auto-approves, similar to Gemini
-    case 'copilot':
-      return 'acceptEdits'; // Copilot uses same semantics as Claude Code
-    case 'cursor':
-      return 'bypassPermissions'; // Cursor SDK is experimental/autonomous until permission callbacks exist
-    default:
-      return 'auto'; // Claude Code: model-classifier permissions
-  }
+  if (agenticTool !== 'codex') throw new Error('Unsupported execution engine');
+  return 'allow-all';
 }
 
 export interface Session {

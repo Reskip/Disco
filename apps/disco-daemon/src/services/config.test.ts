@@ -104,10 +104,13 @@ describe('ConfigService.resolveApiKey', () => {
       source: 'none',
       useNativeAuth: false,
     });
-    const service = new ConfigService({} as never, {
-      execution: { unix_user_mode: 'simple' },
-      multi_tenancy: { mode: 'static' },
-    } as never);
+    const service = new ConfigService(
+      {} as never,
+      {
+        execution: { unix_user_mode: 'simple' },
+        multi_tenancy: { mode: 'static' },
+      } as never
+    );
     service.app = {
       service: vi.fn(() => ({
         get: vi.fn(async () => ({ created_by: 'new-family-user', session_id: 'session-1' })),
@@ -133,10 +136,13 @@ describe('ConfigService.resolveApiKey', () => {
       source: 'none',
       useNativeAuth: false,
     });
-    const service = new ConfigService({} as never, {
-      execution: { unix_user_mode: 'simple' },
-      multi_tenancy: { mode: 'required_from_auth' },
-    } as never);
+    const service = new ConfigService(
+      {} as never,
+      {
+        execution: { unix_user_mode: 'simple' },
+        multi_tenancy: { mode: 'required_from_auth' },
+      } as never
+    );
 
     await expect(
       service.resolveApiKey({
@@ -376,7 +382,7 @@ describe('ConfigService.resolveApiKey', () => {
           },
         } as never
       )
-    ).rejects.toBeInstanceOf(Forbidden);
+    ).rejects.toBeInstanceOf(BadRequest);
 
     expect(configMocks.resolveApiKey).not.toHaveBeenCalled();
   });

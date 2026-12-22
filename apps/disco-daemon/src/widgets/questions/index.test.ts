@@ -1,7 +1,15 @@
 import type { QuestionsParams } from '@disco/core/types';
 import { describe, expect, it } from 'vitest';
 import type { WidgetSubmitCtx } from '../registry.js';
-import { questionsParamsSchema, questionsSubmitSchema, questionsWidget } from './index.js';
+import {
+  approvePlan,
+  planQuestions,
+  revisePlan,
+  widgetPlanSchema,
+  questionsParamsSchema,
+  questionsSubmitSchema,
+  questionsWidget,
+} from './index.js';
 
 const params: QuestionsParams = {
   questions: [
@@ -79,5 +87,40 @@ describe('ordinary question answers', () => {
     expect(questionsWidget.buildDismissedPrompt(params)).toContain(
       '没有选择任何选项，也没有提供批准'
     );
+  });
+});
+
+describe('widget development approval', () => {
+  const plan = planQuestions({
+    name: '控件',
+    autoUpdate: false,
+    style: '样式',
+    source: '来源',
+    initial: '全部',
+    frequency: '仅一次',
+    updateMode: '不再同步',
+    configuration: '通过编辑控件修改',
+  });
+  it('requires each decision and keeps the ordinary question tool separate', () => {
+    expect(questionsParamsSchema.safeParse(plan).success).toBe(false);
+    expect(questionsWidget.paramsSchema.parse(plan)).toEqual(plan);
+    for (const field of ['source', 'autoUpdate', 'frequency']) {
+      expect(widgetPlanSchema.safeParse({ ...plan.widgetPlan, [field]: undefined }).success).toBe(
+        false
+      );
+    }
+    for (const field of Object.keys(plan.widgetPlan!)) {
+      expect(widgetPlanSchema.safeParse({ ...plan.widgetPlan, [field]: '  ' }).success).toBe(false);
+    }
+  });
+  it('accepts only a specific decision, with notes only for revisions', async () => {
+    const submit = (selected: string[], text: string) =>
+      questionsWidget.applySubmit(ctx, { answers: { widget_plan: { selected, text } } }, plan);
+    await submit([approvePlan], '');
+    await submit([revisePlan], '换布局');
+    await expect(submit([approvePlan], '还有条件')).rejects.toThrow();
+    await expect(submit([revisePlan], ' ')).rejects.toThrow();
+    await expect(submit([], '好')).rejects.toThrow();
+    await expect(submit([approvePlan, revisePlan], '')).rejects.toThrow();
   });
 });

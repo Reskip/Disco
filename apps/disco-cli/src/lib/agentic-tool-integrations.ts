@@ -139,7 +139,7 @@ export async function assertManagedIntegrationPermissions(
 }
 
 export function normalizeAgenticToolName(value: string): InstallableAgenticTool | undefined {
-  const normalized = value === 'claude' ? 'claude-code' : value;
+  const normalized = value;
   return isInstallableAgenticTool(normalized) ? normalized : undefined;
 }
 
@@ -195,7 +195,7 @@ export async function acquireAgenticToolInstallLock(): Promise<() => Promise<voi
 }
 
 export function getAgenticToolInstallSlug(tool: InstallableAgenticTool): string {
-  return tool === 'claude-code' ? 'claude' : tool;
+  return tool;
 }
 
 export type ManagedIntegrationManifest = {

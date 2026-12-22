@@ -7,7 +7,6 @@
  * shaped bytes cannot persist in the database.
  */
 
-import { AgenticToolPresetRepository } from '@disco/core/db';
 import type { UserID } from '@disco/core/types';
 import { describe, expect } from 'vitest';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
@@ -141,134 +140,57 @@ describe('UsersService — avatar metadata', () => {
     }
   );
 
-  dbTest(
-    'clears stale source metadata when avatar source changes',
-    async ({ db }) => {
-      const service = new UsersService(db);
-      const user = await service.create({
-        username: 'avatar-source-change',
-        password: 'test-password-1234',
-        avatar_url: 'https://legacy.example.com/avatar-512.png',
-        avatar_source: 'legacy-import',
-        avatar_source_id: 'legacy-456',
-        avatar_synced_at: '2026-06-24T00:00:00.000Z',
-      });
+  dbTest('clears stale source metadata when avatar source changes', async ({ db }) => {
+    const service = new UsersService(db);
+    const user = await service.create({
+      username: 'avatar-source-change',
+      password: 'test-password-1234',
+      avatar_url: 'https://legacy.example.com/avatar-512.png',
+      avatar_source: 'legacy-import',
+      avatar_source_id: 'legacy-456',
+      avatar_synced_at: '2026-06-24T00:00:00.000Z',
+    });
 
-      const updated = await service.patch(user.user_id as UserID, {
-        avatar_url: 'https://local.example.com/avatar.png',
-        avatar_source: 'manual',
-      });
+    const updated = await service.patch(user.user_id as UserID, {
+      avatar_url: 'https://local.example.com/avatar.png',
+      avatar_source: 'manual',
+    });
 
-      expect(updated.avatar_url).toBe('https://local.example.com/avatar.png');
-      expect(updated.avatar_source).toBe('manual');
-      expect(updated.avatar_source_id).toBeUndefined();
-      expect(updated.avatar_synced_at).toBeUndefined();
-    }
-  );
+    expect(updated.avatar_url).toBe('https://local.example.com/avatar.png');
+    expect(updated.avatar_source).toBe('manual');
+    expect(updated.avatar_source_id).toBeUndefined();
+    expect(updated.avatar_synced_at).toBeUndefined();
+  });
 });
 
-describe('UsersService — OpenCode defaults', () => {
-  dbTest('rejects an incomplete inline default before persistence', async ({ db }) => {
-    const service = new UsersService(db);
-    const id = await makeUser(service);
-
-    await expect(
-      service.patch(id, {
-        default_agentic_config: {
-          opencode: { modelConfig: { mode: 'exact', model: 'gpt-test' } },
-        },
-        default_agentic_selection: { opencode: { source: 'inline' } },
-      })
-    ).rejects.toThrow(/provider and model/i);
-
-    expect((await service.get(id)).default_agentic_config?.opencode).toBeUndefined();
-  });
-
-  dbTest('rejects unresolved workspace and preset defaults', async ({ db }) => {
-    const service = new UsersService(db);
-    const id = await makeUser(service);
-
-    await expect(
-      service.patch(id, {
-        default_agentic_selection: { opencode: { source: 'workspace_default' } },
-      })
-    ).rejects.toThrow(/provider and model/i);
-
-    const preset = await new AgenticToolPresetRepository(db).create(
-      { tool: 'opencode', name: 'Permissions only', configuration: { permissionMode: 'yolo' } },
-      id
-    );
-    await expect(
-      service.patch(id, {
-        default_agentic_selection: {
-          opencode: { source: 'preset', preset_id: preset.preset_id },
-        },
-      })
-    ).rejects.toThrow(/provider and model/i);
-
-    expect((await service.get(id)).default_agentic_selection?.opencode).toBeUndefined();
-  });
-
-  dbTest('persists a complete exact inline pair', async ({ db }) => {
-    const service = new UsersService(db);
-    const id = await makeUser(service);
-
-    const updated = await service.patch(id, {
-      default_agentic_config: {
-        opencode: {
-          modelConfig: { mode: 'exact', provider: 'openai', model: 'gpt-test' },
-        },
+dbTest('rejects a removed model preset reference before saving', async ({ db }) => {
+  const service = new UsersService(db);
+  const id = await makeUser(service);
+  await expect(
+    service.patch(id, {
+      default_agentic_selection: {
+        codex: { source: 'preset', preset_id: '00000000-0000-7000-8000-000000000002' },
       },
-      default_agentic_selection: { opencode: { source: 'inline' } },
-    });
+    })
+  ).rejects.toThrow();
+  expect((await service.get(id)).default_agentic_selection?.codex).toBeUndefined();
+});
+dbTest('persists a complete exact inline pair', async ({ db }) => {
+  const service = new UsersService(db);
+  const id = await makeUser(service);
 
-    expect(updated.default_agentic_config?.opencode?.modelConfig).toMatchObject({
-      mode: 'exact',
-      provider: 'openai',
-      model: 'gpt-test',
-    });
+  const updated = await service.patch(id, {
+    default_agentic_config: {
+      codex: {
+        modelConfig: { mode: 'exact', model: 'gpt-test' },
+      },
+    },
+    default_agentic_selection: { codex: { source: 'inline' } },
   });
 
-  dbTest('validates removals against the complete replacement state', async ({ db }) => {
-    const service = new UsersService(db);
-    const id = await makeUser(service);
-    await service.patch(id, {
-      default_agentic_config: {
-        opencode: {
-          modelConfig: { mode: 'exact', provider: 'openai', model: 'gpt-test' },
-        },
-      },
-      default_agentic_selection: { opencode: { source: 'inline' } },
-    });
-
-    await expect(service.patch(id, { default_agentic_config: {} })).rejects.toThrow(
-      /provider and model/i
-    );
-    expect((await service.get(id)).default_agentic_config?.opencode?.modelConfig).toMatchObject({
-      mode: 'exact',
-      provider: 'openai',
-      model: 'gpt-test',
-    });
-  });
-
-  dbTest('normalizes a provider/model alias to an exact durable pair', async ({ db }) => {
-    const service = new UsersService(db);
-    const id = await makeUser(service);
-
-    const updated = await service.patch(id, {
-      default_agentic_config: {
-        opencode: {
-          modelConfig: { mode: 'alias', provider: 'openai', model: 'gpt-test' },
-        },
-      },
-      default_agentic_selection: { opencode: { source: 'inline' } },
-    });
-
-    expect(updated.default_agentic_config?.opencode?.modelConfig).toMatchObject({
-      mode: 'exact',
-      provider: 'openai',
-      model: 'gpt-test',
-    });
+  expect(updated.default_agentic_config?.codex?.modelConfig).toMatchObject({
+    mode: 'exact',
+    model: 'gpt-test',
   });
 });
 

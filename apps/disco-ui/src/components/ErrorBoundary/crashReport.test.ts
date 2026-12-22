@@ -10,7 +10,7 @@ import {
 } from './crashReport';
 
 const sampleStack = `
-    in BoardCanvas (at BoardCanvas.tsx:42)
+    in WorkspaceApp (at WorkspaceApp.tsx:42)
     in Suspense
     in AppContent (at App.tsx:96)
 `;
@@ -21,12 +21,12 @@ const env = {
 };
 
 beforeEach(() => {
-  setCrashContext({ buildSha: 'cace77e4', userEmail: 'max@preset.io' });
+  setCrashContext({ buildSha: 'cace77e4', username: 'max' });
 });
 
 describe('firstComponentFromStack', () => {
   it('returns the first component name from a React component stack', () => {
-    expect(firstComponentFromStack(sampleStack)).toBe('BoardCanvas');
+    expect(firstComponentFromStack(sampleStack)).toBe('WorkspaceApp');
   });
 
   it('falls back to a placeholder for empty / missing stacks', () => {
@@ -46,8 +46,8 @@ describe('buildMarkdownReport', () => {
     expect(md).toContain('## UI crash report');
     expect(md).toContain('**When:** 2026-05-15T05:18:00.000Z');
     expect(md).toContain('**Where:** http://localhost:5173/b/abc/sess1/');
-    expect(md).toContain('**Component:** BoardCanvas');
-    expect(md).toContain('**User:** max@preset.io');
+    expect(md).toContain('**Component:** WorkspaceApp');
+    expect(md).toContain('**User:** max');
     expect(md).toContain('**Build:** cace77e4');
     expect(md).toContain('**Browser:** Mozilla/5.0 (test)');
     expect(md).toContain('**Error:** boom');
@@ -56,7 +56,7 @@ describe('buildMarkdownReport', () => {
   });
 
   it('uses placeholders when crash context is unset', () => {
-    setCrashContext({ buildSha: null, userEmail: null });
+    setCrashContext({ buildSha: null, username: null });
     const md = buildMarkdownReport(new Error('x'), null, env);
     expect(md).toContain('**User:** (not signed in)');
     expect(md).toContain('**Build:** unknown');
@@ -74,7 +74,7 @@ describe('buildGitHubIssueUrl', () => {
     expect(url.startsWith(`${GITHUB_NEW_ISSUE_URL}?`)).toBe(true);
 
     const params = new URL(url).searchParams;
-    expect(params.get('title')).toBe('UI crash: BoardCanvas — boom');
+    expect(params.get('title')).toBe('UI crash: WorkspaceApp — boom');
     expect(params.get('labels')).toBe('bug');
     expect(params.get('body')).toContain('## UI crash report');
   });

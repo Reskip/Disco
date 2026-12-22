@@ -1,0 +1,2 @@
+# Tencent ASR uses the Python standard library; it needs no cloud SDK or COS.
+-r requirements.txt

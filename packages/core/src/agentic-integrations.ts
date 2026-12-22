@@ -5,32 +5,11 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const AGENTIC_TOOL_INTEGRATIONS = {
-  'claude-code': {
-    packageName: '@disco-live/claude',
-    vendorPackage: '@anthropic-ai/claude-agent-sdk',
-    displayName: 'Claude Code',
-  },
   codex: {
     packageName: '@disco-live/codex',
     vendorPackage: '@openai/codex-sdk',
     displayName: 'Codex',
   },
-  copilot: {
-    packageName: '@disco-live/copilot',
-    vendorPackage: '@github/copilot-sdk',
-    displayName: 'GitHub Copilot',
-  },
-  gemini: {
-    packageName: '@disco-live/gemini',
-    vendorPackage: '@google/gemini-cli-core',
-    displayName: 'Gemini',
-  },
-  opencode: {
-    packageName: '@disco-live/opencode',
-    vendorPackage: '@opencode-ai/sdk',
-    displayName: 'OpenCode',
-  },
-  cursor: { packageName: '@disco-live/cursor', vendorPackage: '@cursor/sdk', displayName: 'Cursor' },
 } as const;
 
 export type InstallableAgenticTool = keyof typeof AGENTIC_TOOL_INTEGRATIONS;

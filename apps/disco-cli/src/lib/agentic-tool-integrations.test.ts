@@ -115,31 +115,30 @@ describe('listInstalledAgenticTools', () => {
     await installFixture(root, '0.24.0', 'claude-code', '@disco-live/claude');
     await installFixture(root, '0.24.0', 'codex', '@disco-live/codex');
 
-    expect((await listInstalledAgenticTools('0.24.0')).sort()).toEqual(['claude-code', 'codex']);
+    expect((await listInstalledAgenticTools('0.24.0')).sort()).toEqual(['codex']);
   });
 
   it('skips directories whose manifest is missing or misaligned', async () => {
     const root = await createRoot();
-    await installFixture(root, '0.24.0', 'claude-code', '@disco-live/claude');
     // A half-finished install: directory exists, no manifest.
     await mkdir(join(root, '0.24.0', 'codex'), { recursive: true });
-    // A manifest that disagrees with the directory it lives in.
-    await installFixture(root, '0.24.0', 'gemini', '@disco-live/gemini', {
+    expect(await listInstalledAgenticTools('0.24.0')).toEqual([]);
+    await installFixture(root, '0.24.0', 'codex', '@disco-live/codex', {
       discoVersion: '0.23.0',
-      packageName: '@disco-live/gemini',
+      packageName: '@disco-live/codex',
       packageVersion: '0.23.0',
       installedAt: new Date().toISOString(),
     });
 
-    expect(await listInstalledAgenticTools('0.24.0')).toEqual(['claude-code']);
+    expect(await listInstalledAgenticTools('0.24.0')).toEqual([]);
   });
 
   it('ignores directory names that are not known tools', async () => {
     const root = await createRoot();
-    await installFixture(root, '0.24.0', 'claude-code', '@disco-live/claude');
+    await installFixture(root, '0.24.0', 'codex', '@disco-live/codex');
     await mkdir(join(root, '0.24.0', 'not-a-tool'), { recursive: true });
 
-    expect(await listInstalledAgenticTools('0.24.0')).toEqual(['claude-code']);
+    expect(await listInstalledAgenticTools('0.24.0')).toEqual(['codex']);
   });
 });
 
@@ -186,7 +185,14 @@ fs.writeFileSync(${JSON.stringify(capturedArguments)}, JSON.stringify(args));
       for (const directory of [root, join(root, '0.24.0'), join(root, '0.24.0', 'codex')]) {
         expect((await stat(directory)).mode & 0o777).toBe(0o755);
       }
-      const installedPackage = join(root, '0.24.0', 'codex', 'node_modules', '@disco-live', 'codex');
+      const installedPackage = join(
+        root,
+        '0.24.0',
+        'codex',
+        'node_modules',
+        '@disco-live',
+        'codex'
+      );
       expect((await stat(installedPackage)).mode & 0o777).toBe(0o755);
       expect((await stat(join(installedPackage, 'index.js'))).mode & 0o004).toBe(0o004);
       await expect(assertManagedIntegrationPermissions('codex', '0.24.0')).resolves.toBeUndefined();
@@ -289,19 +295,18 @@ fs.writeFileSync(${JSON.stringify(capturedArguments)}, JSON.stringify(args));
 describe('findRestorableAgenticTools', () => {
   it('returns the newest older version that still has tools', async () => {
     const root = await createRoot();
-    await installFixture(root, '0.22.0', 'gemini', '@disco-live/gemini');
-    await installFixture(root, '0.23.0', 'claude-code', '@disco-live/claude');
+    await installFixture(root, '0.22.0', 'codex', '@disco-live/codex');
     await installFixture(root, '0.23.0', 'codex', '@disco-live/codex');
 
     const restorable = await findRestorableAgenticTools('0.24.0');
 
     expect(restorable?.version).toBe('0.23.0');
-    expect(restorable?.tools.sort()).toEqual(['claude-code', 'codex']);
+    expect(restorable?.tools.sort()).toEqual(['codex']);
   });
 
   it('skips older versions whose directories hold nothing usable', async () => {
     const root = await createRoot();
-    await installFixture(root, '0.22.0', 'gemini', '@disco-live/gemini');
+    await installFixture(root, '0.22.0', 'codex', '@disco-live/codex');
     await mkdir(join(root, '0.23.0', 'codex'), { recursive: true }); // no manifest
 
     expect((await findRestorableAgenticTools('0.24.0'))?.version).toBe('0.22.0');
@@ -309,7 +314,7 @@ describe('findRestorableAgenticTools', () => {
 
   it('never restores from the current or a newer version', async () => {
     const root = await createRoot();
-    await installFixture(root, '0.24.0', 'claude-code', '@disco-live/claude');
+    await installFixture(root, '0.24.0', 'codex', '@disco-live/codex');
     await installFixture(root, '0.25.0', 'codex', '@disco-live/codex');
 
     expect(await findRestorableAgenticTools('0.24.0')).toBeNull();
@@ -325,8 +330,8 @@ describe('findRestorableAgenticTools', () => {
 describe('removeManagedDiscoVersion', () => {
   it('removes a version directory and leaves the others intact', async () => {
     const root = await createRoot();
-    await installFixture(root, '0.23.0', 'claude-code', '@disco-live/claude');
-    await installFixture(root, '0.24.0', 'claude-code', '@disco-live/claude');
+    await installFixture(root, '0.23.0', 'codex', '@disco-live/codex');
+    await installFixture(root, '0.24.0', 'codex', '@disco-live/codex');
 
     await removeManagedDiscoVersion('0.23.0');
 
@@ -335,7 +340,7 @@ describe('removeManagedDiscoVersion', () => {
 
   it('is a no-op for a version that is not installed', async () => {
     const root = await createRoot();
-    await installFixture(root, '0.24.0', 'claude-code', '@disco-live/claude');
+    await installFixture(root, '0.24.0', 'codex', '@disco-live/codex');
 
     await expect(removeManagedDiscoVersion('0.19.0')).resolves.toBeUndefined();
     expect(await listManagedDiscoVersions()).toEqual(['0.24.0']);

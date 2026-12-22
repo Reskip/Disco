@@ -76,17 +76,17 @@ describe('WorkspaceSettingsModal', () => {
     expect(screen.queryByLabelText('gpt-5.6-sol 输入 USD/1M')).not.toBeInTheDocument();
     resolveCatalog({
       source: 'dynamic',
-      default: 'gpt-6-sol',
-      models: ['gpt-6-sol', 'gpt-5.6-sol', 'hidden-model'].map((id) => ({
+      default: 'future-model',
+      models: ['future-model', 'gpt-5.6-sol', 'hidden-model'].map((id) => ({
         id,
         displayName: id,
         hidden: id === 'hidden-model',
-        isDefault: id === 'gpt-6-sol',
+        isDefault: id === 'future-model',
       })),
     });
-    const input = await screen.findByLabelText('gpt-6-sol 输入 USD/1M');
-    const cache = screen.getByLabelText('gpt-6-sol Cache USD/1M');
-    const output = screen.getByLabelText('gpt-6-sol 输出 USD/1M');
+    const input = await screen.findByLabelText('future-model 输入 USD/1M');
+    const cache = screen.getByLabelText('future-model Cache USD/1M');
+    const output = screen.getByLabelText('future-model 输出 USD/1M');
     const savePricingButton = screen.getByRole('button', { name: '保存报价' });
     expect(input).toHaveValue('');
     expect(screen.getByLabelText('gpt-5.6-sol 输入 USD/1M')).toHaveValue('2.0000');
@@ -125,7 +125,7 @@ describe('WorkspaceSettingsModal', () => {
             models: {
               'retired-model': saved,
               'gpt-5.6-sol': saved,
-              'gpt-6-sol': expect.objectContaining({
+              'future-model': expect.objectContaining({
                 inputUsdPerMillion: 3,
                 cachedInputUsdPerMillion: 0,
                 outputUsdPerMillion: 9,
@@ -169,6 +169,34 @@ describe('WorkspaceSettingsModal', () => {
     expect(screen.getByRole('button', { name: /上传图片/ })).toBeDisabled();
   });
 
+  it.each(['admin', 'member', 'viewer'] as const)(
+    '角色 %s 看不到共享连接，指定初始页也无效',
+    async (role) => {
+      render(
+        <AntApp>
+          <LocaleProvider>
+            <WorkspaceSettingsModal
+              open
+              initialTab="codex"
+              currentUser={{ ...ADMIN, role } as User}
+              users={[ADMIN]}
+              onClose={() => {}}
+              onUpdateUser={vi.fn(async () => {})}
+            />
+          </LocaleProvider>
+        </AntApp>
+      );
+      expect(screen.queryByRole('tab', { name: /Codex 连接/ })).toBeNull();
+      expect(screen.queryByText('共享 Codex 连接')).toBeNull();
+      expect(screen.getByRole('tab', { name: /个人资料/ })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: '设置页面' }));
+      expect(screen.queryByText('Codex 连接')).toBeNull();
+    }
+  );
+
   it('按常用功能分栏，并为未配置账号显式选中倒数第二高思考深度', async () => {
     const onUpdateUser = vi.fn(async () => {});
     render(
@@ -176,7 +204,7 @@ describe('WorkspaceSettingsModal', () => {
         <LocaleProvider>
           <WorkspaceSettingsModal
             open
-            currentUser={ADMIN}
+            currentUser={{ ...ADMIN, role: 'superadmin' }}
             users={[ADMIN]}
             onClose={() => {}}
             onUpdateUser={onUpdateUser}
@@ -200,7 +228,7 @@ describe('WorkspaceSettingsModal', () => {
     expect(screen.getByTestId('default-effort-value')).toHaveTextContent('xhigh');
     expect(screen.getByText('默认响应模式')).toBeInTheDocument();
     expect(
-      screen.getByText('这些默认值用于新对话；桌面端可在会话输入框旁单独调整。')
+      screen.getByText('仅用于之后新建的对话。已有对话可在输入区单独调整。')
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: /账号与安全/ }));
@@ -251,7 +279,7 @@ describe('WorkspaceSettingsModal', () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
-  it('展示两种来源的技能，并允许管理员启停可用技能', async () => {
+  it('展示两种来源的技能，并允许超级管理员启停可用技能', async () => {
     const patch = vi.fn(async (id: string, data: { enabled?: boolean; action?: string }) => ({
       id,
       name: 'documents',
@@ -274,6 +302,15 @@ describe('WorkspaceSettingsModal', () => {
                 source_detail: 'Codex 内置',
                 available: true,
                 enabled: true,
+              },
+              {
+                id: 'skill_local',
+                name: '家庭助手',
+                description: 'Disco 本地技能',
+                source: 'disco-local',
+                source_detail: 'Disco 本地安装',
+                available: true,
+                enabled: true,
                 lifecycle: {
                   id: 'skill_local',
                   name: '家庭助手',
@@ -294,15 +331,6 @@ describe('WorkspaceSettingsModal', () => {
                 },
               },
               {
-                id: 'skill_local',
-                name: '家庭助手',
-                description: 'Disco 本地技能',
-                source: 'disco-local',
-                source_detail: 'Disco 本地安装',
-                available: true,
-                enabled: true,
-              },
-              {
                 id: 'skill_browser',
                 name: 'browser',
                 description: '浏览器控制',
@@ -317,7 +345,8 @@ describe('WorkspaceSettingsModal', () => {
                 name: 'agent-private-helper',
                 description: '只属于指定智能体',
                 source: 'agent-generated',
-                source_detail: 'Agent 专属',
+                source_detail: '智能体 · 轨迹',
+                agent: { id:'agent-1',name:'轨迹',capabilityId:'cap-1' },
                 available: true,
                 enabled: true,
                 lifecycle: {
@@ -343,6 +372,7 @@ describe('WorkspaceSettingsModal', () => {
             patch,
           };
         }
+        if (path === 'agents') return {};
         if (path === 'users') return { get: async () => ADMIN };
         if (path === 'branches') return { find: async () => [] };
         throw new Error(`Unexpected service: ${path}`);
@@ -354,7 +384,7 @@ describe('WorkspaceSettingsModal', () => {
         <LocaleProvider>
           <WorkspaceSettingsModal
             open
-            currentUser={ADMIN}
+            currentUser={{...ADMIN,role:'superadmin'}}
             users={[ADMIN]}
             client={client}
             onClose={() => {}}
@@ -367,8 +397,9 @@ describe('WorkspaceSettingsModal', () => {
     fireEvent.click(screen.getByRole('tab', { name: /技能管理/ }));
     expect(await screen.findByText('家庭助手')).toBeInTheDocument();
     expect(screen.getAllByText('Codex 官方同步').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Disco 本地').length).toBeGreaterThan(0);
-    expect(screen.queryByText('agent-private-helper')).not.toBeInTheDocument();
+    expect(screen.getAllByText('账号通用').length).toBeGreaterThan(0);
+    expect(screen.getByText('agent-private-helper')).toBeInTheDocument();
+    expect(screen.getByRole('switch',{name:'启用 agent-private-helper · 轨迹'})).toBeEnabled();
     expect(screen.getByRole('switch', { name: '启用 browser' })).toBeDisabled();
 
     const documentsRow = screen
@@ -385,6 +416,29 @@ describe('WorkspaceSettingsModal', () => {
     await waitFor(() => expect(patch).toHaveBeenCalledWith('skill_documents', { enabled: false }));
   });
 
+  it('普通管理员只看到自己的技能及智能体归属，能直接切换专属技能',async()=>{
+    let enabled = true;
+    const patch = vi.fn(async()=>{enabled=false;});
+    const client = {service:(path:string)=>{
+      if (path==='codex-skills') return {find: async()=>[
+        {id:'cap1',name:'运动',source:'agent-generated',agent:{id:'a1',name:'教练',capabilityId:'cap1'},source_detail:'智能体 · 教练',available:true,enabled},
+        {id:'hidden',name:'官方测试',source:'codex-sync',available:true,enabled:true}
+      ]};
+      if (path==='agent-capabilities') return {patch};
+      if (path==='users') return {get:async()=>ADMIN};
+      return {find:async()=>[]};
+    }} as unknown as DiscoClient;
+    render(<AntApp><LocaleProvider><WorkspaceSettingsModal open currentUser={ADMIN} users={[ADMIN]} client={client}
+      onClose={()=>{}} onUpdateUser={vi.fn(async()=>{})}/></LocaleProvider></AntApp>);
+    fireEvent.click(screen.getByRole('tab',{name:/技能管理/}));
+    const button=await screen.findByRole('switch',{name:'启用 运动 · 教练'});
+    expect(screen.queryByText('全部来源')).not.toBeInTheDocument();
+    expect(screen.queryByText('官方测试')).not.toBeInTheDocument();
+    expect(screen.queryByText('Codex 连接')).not.toBeInTheDocument();
+    fireEvent.click(button);
+    await waitFor(()=>expect(patch).toHaveBeenCalledWith('cap1',{enabled:false},{query:{agent_id:'a1'}}));
+    await waitFor(()=>expect(button).not.toBeChecked());
+  });
   it('从后端真实注册目录只读展示运行能力，不维护第二份方法清单', async () => {
     const findRuntimeCapabilities = vi.fn(async () => ({
       schemaVersion: 1 as const,

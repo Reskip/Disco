@@ -1,3 +1,5 @@
+import { widgetProposalText } from '@disco/core/types';
+import { WidgetPlanMessage } from '../MessageBlock/WidgetPlanMessage';
 import type { QuestionAnswer, QuestionsParams, QuestionsResult } from '@disco-live/client';
 import { Alert, Button, Card, Checkbox, Flex, Input, Radio, Space, Typography, theme } from 'antd';
 import { useStore } from 'zustand';
@@ -7,7 +9,11 @@ import { getQuestionDraft } from './questionDrafts';
 
 const emptyAnswer: QuestionAnswer = { selected: [], text: '' };
 
-export function QuestionRequestWidget({ widget, message, client }: WidgetComponentProps) {
+export function QuestionRequestWidget({
+  widget,
+  message,
+  client,
+}: WidgetComponentProps) {
   const { token } = theme.useToken();
   const params = widget.params as QuestionsParams;
   const draft = getQuestionDraft(message.session_id, widget.widget_id);
@@ -16,10 +22,12 @@ export function QuestionRequestWidget({ widget, message, client }: WidgetCompone
   const pending = status === 'pending';
   const results = widget.result_meta as QuestionsResult | undefined;
   const answers = results?.answers ?? state.answers;
-  const complete = params.questions.every((question) => {
-    const answer = Object.hasOwn(answers, question.id) ? answers[question.id] : undefined;
-    return answer && (answer.selected.length > 0 || answer.text.trim().length > 0);
-  });
+  function isComplete(values: QuestionsResult['answers']) {
+    return params.questions.every((question) => {
+      const answer = Object.hasOwn(values, question.id) ? values[question.id] : undefined;
+      return answer && (answer.selected.length > 0 || answer.text.trim().length > 0);
+    });
+  }
 
   function updateAnswer(id: string, patch: Partial<QuestionAnswer>) {
     draft.setState((previous) => ({
@@ -32,7 +40,14 @@ export function QuestionRequestWidget({ widget, message, client }: WidgetCompone
   }
 
   async function resolve(action: 'submit' | 'dismiss') {
-    if (!client || !pending || draft.getState().submitting) return;
+    if (
+      !client ||
+      !pending ||
+      draft.getState().resolved ||
+      draft.getState().submitting ||
+      (action === 'submit' && !isComplete(draft.getState().answers))
+    )
+      return;
     draft.setState({ submitting: true, error: null });
     try {
       await client
@@ -44,11 +59,31 @@ export function QuestionRequestWidget({ widget, message, client }: WidgetCompone
         // or submit it twice. Its durable continuation remains the fallback.
         await continueQuestionReply(client, message.session_id, widget.widget_id).catch(() => {});
       }
-    } catch {
-      draft.setState({ error: '提交未成功，请重试。你的回答已保留。' });
+    } catch (e) {
+      const outdated = params.widgetPlan && e instanceof Error && e.message.includes('方案已更新');
+      draft.setState({
+        error: outdated
+          ? '方案已更新，请使用最新的确认表。'
+          : '提交未成功，请重试。你的回答已保留。',
+      });
     } finally {
       draft.setState({ submitting: false });
     }
+  }
+
+  if (params.widgetPlan) {
+    const answer = answers.widget_plan;
+    const reply = answer?.text || answer?.selected[0];
+    return (
+      <>
+        <WidgetPlanMessage content={widgetProposalText(params.widgetPlan)} />
+        {status === 'submitted' && reply && (
+          <div className="disco-message-row is-user">
+            <div className="disco-message-surface">{reply}</div>
+          </div>
+        )}
+      </>
+    );
   }
 
   return (
@@ -151,7 +186,7 @@ export function QuestionRequestWidget({ widget, message, client }: WidgetCompone
           <Flex gap={token.marginXS} wrap>
             <Button
               type="primary"
-              disabled={!complete || !client}
+              disabled={!isComplete(answers) || !client}
               loading={state.submitting}
               onClick={() => void resolve('submit')}
             >

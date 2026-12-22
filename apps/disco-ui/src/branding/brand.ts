@@ -5,11 +5,6 @@
  * consumes these helpers so favicon/title metadata can't drift as new surfaces
  * are added. See surfaceRegistry.ts for the per-surface branding declarations
  * and brand.test.ts / surfaceRegistry.test.ts for the regression guards.
- *
- * The docs site (apps/disco-docs) is a standalone Next.js package with
- * deliberately distinct branding (lowercase "disco" wordmark, en-dash title
- * separator, social-card metadata). It centralizes its own constants in
- * apps/disco-docs/lib/siteMetadata.ts and cannot import this module.
  */
 
 export const BRAND = {

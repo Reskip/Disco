@@ -1,7 +1,7 @@
 /**
  * Database Initialization
  *
- * Handles database connection, directory creation, migration checks, and seeding.
+ * Handles database connection, migrations and first-run administrator setup.
  * Supports both SQLite (file:) and PostgreSQL connection strings.
  */
 
@@ -16,7 +16,6 @@ import {
   getDatabaseDialect,
   runWithSystemDatabaseScope,
   runWithTenantDatabaseScope,
-  seedInitialData,
   type TenantScopeAwareDatabase,
 } from '@disco/core/db';
 import type { TenantID } from '@disco/core/types';
@@ -99,7 +98,7 @@ async function checkAndReportMigrations(
  * 1. Directory creation (for SQLite)
  * 2. Database connection
  * 3. Migration status check (exits if migrations needed)
- * 4. Initial data seeding
+ * 4. First-run administrator bootstrap
  *
  * @param dbPath - Database connection string
  * @returns Initialized database instance
@@ -133,12 +132,6 @@ export async function initializeDatabase(
   await checkAndReportMigrations(db, dbPath);
 
   const runInitialDataSetup = async () => {
-    // Seed initial data (idempotent - only creates if missing). In static
-    // Postgres deployments, scope this to the configured tenant so changing
-    // multi_tenancy.static_tenant_id starts from a clean tenant-local slate.
-    console.log('🌱 Seeding initial data...');
-    await seedInitialData(scopedDb);
-
     // First-run admin bootstrap: create a default admin if no users exist in
     // the current tenant, and re-attribute any legacy `created_by='anonymous'`
     // rows to a real local user.

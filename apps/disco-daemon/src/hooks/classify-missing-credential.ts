@@ -136,22 +136,13 @@ function textBlocks(content: Message['content'] | undefined): string[] {
     .map((block) => block.text as string);
 }
 
-function isProviderCreditFailure(
-  tool: AgenticToolName,
-  content: Message['content'] | undefined
-): boolean {
+function isProviderCreditFailure(content: Message['content'] | undefined): boolean {
   const blocks = textBlocks(content);
   if (blocks.length === 0) return false;
 
-  // Claude's executor preserves each sdkResult.errors[] entry as its own text
-  // block. Bound each actual block without splitting internal newlines; a
-  // zero-turn string remains one bounded entry.
   return blocks.some((block) => {
     const searchWindow = block.slice(0, PROVIDER_ERROR_SEARCH_WINDOW).toLowerCase();
-    const isAnthropicCreditFailure =
-      tool === 'claude-code' && /\bcredit balance is too low\b/.test(searchWindow);
-    const hasStableCreditSignal = PROVIDER_CREDIT_SIGNAL_PATTERN.test(searchWindow);
-    return isAnthropicCreditFailure || hasStableCreditSignal;
+    return PROVIDER_CREDIT_SIGNAL_PATTERN.test(searchWindow);
   });
 }
 
@@ -224,7 +215,7 @@ export function classifyMissingCredentialFailure(
           return context;
         }
 
-        if (!isProviderCreditFailure(tool, data.content)) return context;
+        if (!isProviderCreditFailure(data.content)) return context;
 
         context.data = classifyProviderFailure(
           data,

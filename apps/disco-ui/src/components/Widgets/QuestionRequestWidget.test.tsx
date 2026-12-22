@@ -160,3 +160,49 @@ describe('question card', () => {
     expect(screen.queryByRole('button', { name: '提交并继续' })).not.toBeInTheDocument();
   });
 });
+
+describe('widget plan in the conversation', () => {
+  const plan = {
+    ...widget,
+    params: {
+      widgetPlan: {
+        name: '记录',
+        autoUpdate: true,
+        style: 'B · 横向拖动',
+        source: '我的对话',
+        initial: '含归档，从最早记录开始',
+        frequency: '每小时',
+        updateMode: '只处理新增并合并',
+        configuration: '点击卡片中的编辑',
+        other: '仅采用已完成的记录',
+      },
+      questions: [
+        {
+          id: 'widget_plan',
+          question: '确认控件方案',
+          options: [{ label: '确认并开始开发' }, { label: '修改方案' }],
+        },
+      ],
+    },
+  };
+  beforeEach(() => clearQuestionDrafts());
+  it('renders existing plans inline and leaves responses to the normal composer', async () => {
+    const f = setup(plan);
+    const view = render(f.ui);
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    expect(screen.getByText('是否自动更新')).toBeInTheDocument();
+    expect(screen.getByText('是')).toBeInTheDocument();
+    for (const [key, value] of Object.entries(plan.params.widgetPlan)) {
+      if (key !== 'name' && typeof value === 'string')
+        expect(screen.getByText(value)).toBeInTheDocument();
+    }
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(view.container.querySelector('.ant-card')).toBeNull();
+    expect(f.create).not.toHaveBeenCalled();
+    view.unmount();
+    const result = { answers: { widget_plan: { selected: ['修改方案'], text: '改成每天一次' } } };
+    render(setup({ ...plan, status: 'submitted', result_meta: result }).ui);
+    expect(screen.getByText('改成每天一次').closest('.is-user')).not.toBeNull();
+  });
+});

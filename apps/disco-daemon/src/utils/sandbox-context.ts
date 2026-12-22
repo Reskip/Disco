@@ -16,6 +16,7 @@ import {
   resolveDataHomeFromConfig,
   resolveTenantDataRootFromConfig,
   resolveTenantsBaseFolderFromConfig,
+  userWorkspacesDirectory,
 } from '@disco/core/config';
 import type { DeepReadonly } from '@disco/core/types';
 
@@ -44,7 +45,7 @@ export function resolveSandboxStoragePaths(
   return {
     dataHome,
     protectedDataRoots: [...new Set(protectedDataRoots)],
-    worktreesRoot: join(tenantDataRoot, 'worktrees'),
+    worktreesRoot: userWorkspacesDirectory(tenantDataRoot),
     ownerHomesRoot: filesystemIsolation
       ? join(tenantDataRoot, 'homes')
       : join(
@@ -71,7 +72,7 @@ export function resolveSandboxProtectedDataRoots(config: DeepReadonly<DiscoConfi
  * writable bind source. It is a trust boundary: a bad value would expose or
  * mutate arbitrary host data from inside the sandbox. Rejects non-absolute
  * paths, `/`, and any path that overlaps the daemon data root (which would
- * re-expose `config.yaml`/`disco.db`/worktrees). Canonicalizes via `realpath`
+ * re-expose `config.yaml`/`disco.db`/users). Canonicalizes via `realpath`
  * when the dir already exists to blunt symlink swaps. Throws on violation.
  */
 export function validateFilesystemHomeOverride(rawPath: string, dataHome: string): string {
@@ -89,7 +90,7 @@ export function validateFilesystemHomeOverride(rawPath: string, dataHome: string
   const dhResolved = resolve(dataHome);
   const dh = existsSync(dhResolved) ? realpathSync(dhResolved) : dhResolved;
   // Reject the data root itself, an ancestor of it, or anything inside it — all
-  // would let the overlay reach the daemon's trust root / worktrees / repos.
+  // would let the overlay reach the daemon's trust root / users / repos.
   const isWithin = (candidate: string, root: string) => {
     const relation = relative(root, candidate);
     return relation === '' || (!relation.startsWith('..') && !isAbsolute(relation));

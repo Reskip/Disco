@@ -1,5 +1,5 @@
+import { isDefiniteAuthFailure, isTransientConnectionError } from '@disco/core/utils/errors';
 import { describe, expect, it } from 'vitest';
-import { isDefiniteAuthFailure, isTransientConnectionError } from './authErrors';
 
 describe('isDefiniteAuthFailure', () => {
   it('returns true for 401 via `code`, `status`, `statusCode`', () => {

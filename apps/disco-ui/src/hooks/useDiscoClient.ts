@@ -5,11 +5,11 @@
  * Manages FeathersJS client lifecycle with React effects
  */
 
+import { isDefiniteAuthFailure, isTransientConnectionError } from '@disco/core/utils/errors';
 import type { DiscoClient } from '@disco-live/client';
 import { createClient } from '@disco-live/client';
 import { useEffect, useRef, useState } from 'react';
 import { getDaemonUrl } from '../config/daemon';
-import { isDefiniteAuthFailure, isTransientConnectionError } from '../utils/authErrors';
 import { findConversationPage } from '../utils/conversationHttp';
 import {
   RefreshUnrecoverableError,
@@ -54,6 +54,8 @@ export function useDiscoClient(options: UseDiscoClientOptions = {}): UseDiscoCli
   const [connecting, setConnecting] = useState(!!accessToken);
   const [error, setError] = useState<string | null>(null);
   const clientRef = useRef<DiscoClient | null>(null);
+  // Keep the transport private until the first successful socket login.
+  const [readyClient, setReadyClient] = useState<DiscoClient | null>(null);
 
   // Keep the latest access token in a ref so the long-lived socket effect
   // can read it without taking it as a dependency. Before this split, every
@@ -115,7 +117,17 @@ export function useDiscoClient(options: UseDiscoClientOptions = {}): UseDiscoCli
       }, DISCONNECT_GRACE_MS);
     };
 
+    function authenticated(result?: { user?: { must_change_password?: boolean } }) {
+      if (!mounted || !client?.io.connected) return;
+      if (!result?.user?.must_change_password) announceSessionStreamsCapability(client);
+      setReadyClient(client);
+      setConnected(true);
+      setConnecting(false);
+      setError(null);
+    }
+
     async function connect() {
+      setReadyClient(null);
       // Don't create client if no access token. `hasToken` is the effect-level
       // snapshot (also a dep, so a later login rebuilds the effect); we still
       // read the value from the ref below in case it rotated during the async
@@ -267,14 +279,11 @@ export function useDiscoClient(options: UseDiscoClientOptions = {}): UseDiscoCli
             if (currentAccessToken) {
               // Try to authenticate with access token first
               try {
-                await client.authenticate({
+                const result = await client.authenticate({
                   strategy: 'jwt',
                   accessToken: currentAccessToken,
                 });
-                announceSessionStreamsCapability(client);
-                setConnected(true);
-                setConnecting(false);
-                setError(null);
+                authenticated(result);
                 return;
               } catch (_accessTokenErr) {
                 // Access token expired or invalid — try the refresh token.
@@ -284,10 +293,7 @@ export function useDiscoClient(options: UseDiscoClientOptions = {}): UseDiscoCli
                 try {
                   const refreshResult = await refreshAndReauthenticate(client);
                   if (refreshResult) {
-                    announceSessionStreamsCapability(client);
-                    setConnected(true);
-                    setConnecting(false);
-                    setError(null);
+                    authenticated(refreshResult);
                     return;
                   }
                   // refreshResult === null means no refresh token stored —
@@ -449,18 +455,15 @@ export function useDiscoClient(options: UseDiscoClientOptions = {}): UseDiscoCli
       // recover with the refresh token instead of stranding the whole app at
       // an authentication error.
       const initialAccessToken = accessTokenRef.current;
+      if (!initialAccessToken) return;
+      let result: RefreshResult | null;
       try {
-        if (initialAccessToken) {
-          try {
-            await client.authenticate({
-              strategy: 'jwt',
-              accessToken: initialAccessToken,
-            });
-          } catch (accessTokenError) {
-            if (!isDefiniteAuthFailure(accessTokenError)) throw accessTokenError;
-            const refreshResult = await refreshAndReauthenticate(client);
-            if (!refreshResult) throw new RefreshUnrecoverableError();
-          }
+        try {
+          result = await client.authenticate({ strategy: 'jwt', accessToken: initialAccessToken });
+        } catch (error) {
+          if (!isDefiniteAuthFailure(error)) throw error;
+          result = await refreshAndReauthenticate(client);
+          if (!result) throw new RefreshUnrecoverableError();
         }
       } catch (authError) {
         if (mounted) {
@@ -471,13 +474,7 @@ export function useDiscoClient(options: UseDiscoClientOptions = {}): UseDiscoCli
         return;
       }
 
-      // Authentication successful - connection is ready
-      if (mounted) {
-        announceSessionStreamsCapability(client);
-        setConnected(true);
-        setConnecting(false);
-        setError(null);
-      }
+      authenticated(result);
     }
 
     connect();
@@ -497,23 +494,7 @@ export function useDiscoClient(options: UseDiscoClientOptions = {}): UseDiscoCli
       if (!client.io.connected) return;
       client
         .authenticate({ strategy: 'jwt', accessToken: detail.accessToken })
-        .then(() => {
-          // Publish recovery to React state. The connect handler above can
-          // strand the UI at `connecting=true, connected=false` when its own
-          // refresh attempt fails transiently (network half-restored, daemon
-          // briefly 5xxs, etc.) — see the `setConnecting(true); return;`
-          // branch above. Without this `setConnected(true)`, a later
-          // successful token replacement from any source re-authenticates the
-          // socket but the navbar stays stuck on "Reconnecting" until page
-          // refresh. We're safe to publish here because (a) `client.io.connected`
-          // was true at entry, (b) `authenticate()` just resolved, so the socket
-          // is connected AND authenticated.
-          if (!mounted) return;
-          announceSessionStreamsCapability(client);
-          setConnected(true);
-          setConnecting(false);
-          setError(null);
-        })
+        .then(authenticated)
         .catch((err) => {
           // Best-effort — if this fails, the next service call will 401
           // and the around-hook will take the standard refresh-and-retry
@@ -609,8 +590,8 @@ export function useDiscoClient(options: UseDiscoClientOptions = {}): UseDiscoCli
   };
 
   return {
-    client: clientRef.current,
-    connected,
+    client: hasToken ? readyClient : null,
+    connected: Boolean(hasToken && readyClient && connected),
     connecting,
     error,
     retryConnection,

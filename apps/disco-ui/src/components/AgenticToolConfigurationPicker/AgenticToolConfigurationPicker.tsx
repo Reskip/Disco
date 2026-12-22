@@ -10,7 +10,6 @@ import { AgenticToolConfigForm, buildConfigFromFormValues } from '../AgenticTool
 import { SessionMcpServersField } from '../MCPServerSelect';
 import {
   INLINE_AGENTIC_CONFIGURATION,
-  summarizeAgenticConfiguration,
   USER_DEFAULT_AGENTIC_CONFIGURATION,
   useAgenticConfigurationSources,
   WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION,
@@ -90,7 +89,6 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
   const { locale } = useLocale();
   const isChinese = locale === 'zh-CN';
   const resolvedModelCatalogClient = modelCatalogClient === undefined ? client : modelCatalogClient;
-  const catalogUnavailable = tool === 'opencode' && resolvedModelCatalogClient === null;
   const form = Form.useFormInstance();
   const selected = Form.useWatch(fieldName, form);
   const modelConfig = Form.useWatch('modelConfig', form);
@@ -112,8 +110,6 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
     tool,
     client,
     currentUser,
-    allowInlineSelection: !catalogUnavailable,
-    preserveInlineSelection: catalogUnavailable && selected === INLINE_AGENTIC_CONFIGURATION,
   });
   const codex = useCodexModels(
     resolvedModelCatalogClient,
@@ -124,14 +120,6 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
     tool === 'codex'
       ? getCodexCatalogSelectionError(codex.catalog, resolved.modelConfig)
       : undefined;
-  const storedInlineSummary = summarizeAgenticConfiguration(
-    tool,
-    {
-      modelConfig,
-      permissionMode,
-    },
-    locale
-  );
 
   useEffect(() => {
     if (!configurationOwnerResolved || !loaded || isValidSource(selected)) return;
@@ -240,25 +228,6 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
             <Button size="small" onClick={retry}>
               {isChinese ? '重试' : 'Retry'}
             </Button>
-          }
-        />
-      )}
-
-      {catalogUnavailable && (
-        <Alert
-          type="warning"
-          showIcon
-          title={
-            isChinese
-              ? '当前运行账号无法选择 OpenCode 模型'
-              : 'OpenCode model selection is unavailable for this execution owner'
-          }
-          description={
-            selected === INLINE_AGENTIC_CONFIGURATION && inlineSelectionAllowed
-              ? isChinese
-                ? `已保存配置：${storedInlineSummary || '指定的供应商与模型组合'}。当前为只读状态，保存时会保留。`
-                : `Stored configuration: ${storedInlineSummary || 'exact provider/model pair'}. It is read-only and will be preserved.`
-              : undefined
           }
         />
       )}

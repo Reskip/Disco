@@ -247,3 +247,29 @@ export function roundToMinute(date: Date): Date {
   rounded.setSeconds(0, 0);
   return rounded;
 }
+
+// A cron step resets on each hour. For example, */40 runs at :00 and :40,
+// never at a fixed 40-minute interval. Count only unambiguous daily cadences.
+export function scheduleText(value: string, options: { dailyCount?: boolean } = {}) {
+  const cron = value.trim().replace(/\s+/gu, ' ');
+  const describe = (label: string, count: number) =>
+    options.dailyCount ? `${label}，每天 ${count} 次` : label;
+  const every = /^\*\/(\d{1,2}) \* \* \* \*$/u.exec(cron);
+  if (every) {
+    const step = Number(every[1]);
+    if (step >= 1 && step < 60) {
+      if (60 % step === 0) return describe(`每 ${step} 分钟`, 1440 / step);
+      const minutes = Array.from({ length: Math.ceil(60 / step) }, (_, i) => i * step);
+      return describe(`每小时的第 ${minutes.join('、')} 分钟`, 24 * minutes.length);
+    }
+    return cron;
+  }
+  if (cron === '* * * * *') return describe('每分钟', 1440);
+  if (cron === '0 * * * *') return describe('每小时', 24);
+  const at = /^([0-5]?\d) ([01]?\d|2[0-3]) \* \* ([0-7]|\*)$/u.exec(cron);
+  if (at) {
+    const day = at[3] === '*' ? '每天' : `每周${'日一二三四五六日'[Number(at[3])]}`;
+    return `${day} ${at[2].padStart(2, '0')}:${at[1].padStart(2, '0')}`;
+  }
+  return humanizeCron(cron);
+}

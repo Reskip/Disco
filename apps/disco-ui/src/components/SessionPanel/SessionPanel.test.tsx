@@ -1,4 +1,4 @@
-import type { DiscoClient, Branch, Session, Task } from '@disco-live/client';
+import type { Agent, Branch, DiscoClient, Session, Task } from '@disco-live/client';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import type { ReactNode } from 'react';
@@ -24,35 +24,8 @@ vi.mock('../ForkSpawnModal/ForkSpawnModal', () => ({
   ForkSpawnModal: () => null,
 }));
 
-vi.mock('../MCPServer', () => ({
-  MCPServerPill: () => <span>MCP server</span>,
-}));
-
-vi.mock('../metadata', () => ({
-  CreatedByTag: () => <span>Created by test user</span>,
-}));
-
-vi.mock('../Pill', () => ({
-  ContextWindowPill: () => <span>Context window</span>,
-  TimerPill: () => <span>Timer</span>,
-  TokenCountPill: () => <span>Tokens</span>,
-}));
-
-vi.mock('../SessionIds', () => ({
-  SessionIdsButton: () => <span>Session IDs</span>,
-  SessionIdsList: () => <span>Session IDs List</span>,
-}));
-
 vi.mock('../ToolIcon', () => ({
   ToolIcon: () => <span>Tool icon</span>,
-}));
-
-vi.mock('./SessionAttachmentsDropdown', () => ({
-  SessionAttachmentsDropdown: () => null,
-}));
-
-vi.mock('./SessionMcpFooterControl', () => ({
-  SessionMcpFooterControl: () => null,
 }));
 
 vi.mock('./SessionPanelContent', () => ({
@@ -62,10 +35,6 @@ vi.mock('./SessionPanelContent', () => ({
       {footerSlot}
     </>
   ),
-}));
-
-vi.mock('./SessionRunSettingsPopover', () => ({
-  SessionRunSettingsPopover: () => null,
 }));
 
 const reactive = vi.hoisted(() => ({ tasks: [] as Task[] }));
@@ -105,10 +74,12 @@ function renderPanel({
   onOpenTerminal = vi.fn(),
   client = null,
   activeSession = session,
+  agent,
 }: {
   onOpenTerminal?: ReturnType<typeof vi.fn>;
   client?: DiscoClient | null;
   activeSession?: Session;
+  agent?: Pick<Agent, 'avatar_url' | 'emoji'>;
 } = {}) {
   render(
     <ConnectionProvider value={connected}>
@@ -117,6 +88,7 @@ function renderPanel({
           <SessionPanel
             client={client}
             session={activeSession}
+            agent={agent}
             branch={branch}
             open
             onClose={vi.fn()}
@@ -132,6 +104,29 @@ describe('SessionPanel historical runtime handling and terminal actions', () => 
   afterEach(() => {
     reactive.tasks = [];
     vi.restoreAllMocks();
+  });
+
+  it('uses the agent photo and falls back to its emoji on image error', async () => {
+    renderPanel({
+      activeSession: { ...session, agent_id: 'agent-1' },
+      agent: { avatar_url: '/images/profile.png', emoji: '🐨' },
+    });
+    const photo = document.querySelector('.disco-session-header-icon img');
+    expect(photo).toHaveAttribute('src', '/images/profile.png');
+    expect(screen.queryByText('Tool icon')).toBeNull();
+    fireEvent.error(photo!);
+    expect(await screen.findByText('🐨')).toBeVisible();
+  });
+
+  it('keeps the agent placeholder while the sidebar loads', () => {
+    renderPanel({ activeSession: { ...session, agent_id: 'agent-1' } });
+    expect(screen.queryByText('Tool icon')).toBeNull();
+    expect(screen.getByRole('img', { name: 'robot' })).toBeVisible();
+  });
+
+  it('keeps the runtime icon for a standalone conversation', () => {
+    renderPanel();
+    expect(screen.getByText('Tool icon')).toBeVisible();
   });
 
   it('keeps removed-runtime history visible without a prompt composer', () => {
@@ -173,7 +168,7 @@ describe('SessionPanel historical runtime handling and terminal actions', () => 
       activeSession: { ...session, status: 'stopping', agentic_tool: 'codex' },
     });
 
-    fireEvent.click(await screen.findByRole('button', { name: '停止' }));
+    fireEvent.click(await screen.findByRole('button', { name: '重试停止' }));
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText('确定强制结束任务吗？')).toBeInTheDocument();
@@ -188,7 +183,7 @@ describe('SessionPanel historical runtime handling and terminal actions', () => 
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    fireEvent.click(screen.getByRole('button', { name: '重试停止' }));
     const reopenedConfirmation = await screen.findByRole('textbox', {
       name: '输入 STOP 确认强制结束',
     });

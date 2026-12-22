@@ -310,7 +310,7 @@ function operationsFor(file) {
   visit(sf);
   return { imports, operations };
 }
-function validateRegistry(registry, root, today) {
+function validateRegistry(registry, today) {
   const errors = [];
   const ids = new Set(),
     tuples = new Set();
@@ -349,6 +349,8 @@ function validateRegistry(registry, root, today) {
     const tuple = [x.file, x.import, x.symbol, x.local, x.operation].join('\0');
     if (tuples.has(tuple)) errors.push(`registry ${x.id}: duplicate capability tuple`);
     tuples.add(tuple);
+    if (!x.owner || !x.boundary || !x.rationale)
+      errors.push(`registry ${x.id}: missing review evidence`);
     if (x.class === 'A') {
       if (x.reviewTarget !== null && typeof x.reviewTarget !== 'string')
         errors.push(`registry ${x.id}: A reviewTarget must be text or null`);
@@ -378,8 +380,19 @@ export function checkDaemonFilesystemBoundaries({
   registryPath = REGISTRY,
   today = new Date().toISOString().slice(0, 10),
 } = {}) {
-  const registry = JSON.parse(readFileSync(resolve(root, registryPath), 'utf8'));
-  const errors = validateRegistry(registry, root, today);
+  const groups = JSON.parse(readFileSync(resolve(root, registryPath), 'utf8'));
+  const registry = groups.flatMap(({ calls, ...scope }) => {
+    if (!Array.isArray(calls) || !calls.length) throw new Error(`Empty declaration: ${scope.file}`);
+    return calls.map(({ id, symbol, local, operation, rationale }) => ({
+      ...scope,
+      id,
+      symbol,
+      local,
+      operation,
+      rationale: rationale ?? scope.rationale,
+    }));
+  });
+  const errors = validateRegistry(registry, today);
   const packages = workspacePackages(root);
   const seen = new Set(),
     operations = [];

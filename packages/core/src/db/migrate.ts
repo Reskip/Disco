@@ -104,26 +104,6 @@ const UNKNOWN_MIGRATION_IMPACT = defineMigrationImpact({
   summary: 'Migration impact metadata is unavailable.',
 });
 
-const QUEUED_MESSAGES_MIGRATION_POLICY: MigrationImpactPolicy = {
-  requiresOfflineCutover: false,
-  impact: defineMigrationImpact({
-    classification: 'data',
-    userAction: 'required',
-    rollbackCompatibility: 'compatible',
-    summary: 'Queued work interrupted by the migration may need to be submitted again.',
-  }),
-};
-
-const RETIRED_ARCHITECTURE_REMOVAL_POLICY: MigrationImpactPolicy = {
-  requiresOfflineCutover: true,
-  impact: defineMigrationImpact({
-    classification: 'data',
-    userAction: 'required',
-    rollbackCompatibility: 'incompatible',
-    summary: 'Deletes retired Agor-era carrier data and requires the old daemon to remain stopped.',
-  }),
-};
-
 export function createMigrationImpactRegistry(
   entries: ReadonlyArray<readonly [string, MigrationImpactPolicy]>
 ): {
@@ -138,50 +118,38 @@ export function createMigrationImpactRegistry(
 }
 
 const MIGRATION_IMPACT_REGISTRY = createMigrationImpactRegistry([
-  ['0030_migrate_queued_messages', QUEUED_MESSAGES_MIGRATION_POLICY],
-  ['0040_migrate_queued_messages', QUEUED_MESSAGES_MIGRATION_POLICY],
+  [
+    '0000_disco',
+    {
+      requiresOfflineCutover: false,
+      impact: defineMigrationImpact({
+        classification: 'schema',
+        userAction: 'none',
+        rollbackCompatibility: 'compatible',
+        summary: 'Create an empty Disco database.',
+      }),
+    },
+  ],
   ...[
-    '0074_knowledge_embedding_claims',
-    '0078_mcp_oauth_pending_flows',
-    '0082_github_install_state',
+    '0101_dialogue_revision',
+    '0102_dialogue_changes',
+    '0104_dialogue_revision',
+    '0105_dialogue_changes',
   ].map(
     (name) =>
       [
         name,
         {
-          requiresOfflineCutover: true,
+          requiresOfflineCutover: false,
           impact: defineMigrationImpact({
-            classification: 'protocol',
-            userAction: 'required',
-            rollbackCompatibility: 'incompatible',
-            summary: 'Requires a coordinated offline cutover and is not rollback compatible.',
+            classification: 'performance',
+            userAction: 'none',
+            rollbackCompatibility: 'compatible',
+            summary: 'Track changed conversations without copying messages.',
           }),
         },
       ] as const
   ),
-  [
-    '0083_transcript_hydration_keysets',
-    {
-      requiresOfflineCutover: true,
-      impact: defineMigrationImpact({
-        classification: 'performance',
-        userAction: 'required',
-        rollbackCompatibility: 'compatible',
-        summary: 'Requires a coordinated offline cutover to build indexes; rollback is compatible.',
-      }),
-    },
-  ],
-  ['0099_drop_retired_agor_architecture', RETIRED_ARCHITECTURE_REMOVAL_POLICY],
-  [
-    '0102_drop_retired_agor_architecture',
-    {
-      ...RETIRED_ARCHITECTURE_REMOVAL_POLICY,
-      // SQLite is single-daemon/local in supported deployments; its migration
-      // runs transactionally during startup and does not need the PostgreSQL
-      // fleet cutover acknowledgement.
-      requiresOfflineCutover: false,
-    },
-  ],
 ]);
 
 const NO_OFFLINE_ACTION_SUMMARY =
@@ -300,58 +268,6 @@ async function hasMigrationsTable(db: Database): Promise<boolean> {
 }
 
 /**
- * Bootstrap existing databases to use Drizzle migrations
- *
- * For databases created before the migration system:
- * - Creates __drizzle_migrations table
- * - Marks baseline migration as applied
- * - Allows future migrations to run normally
- *
- * Safe to run multiple times (idempotent).
- */
-async function _bootstrapMigrations(db: Database): Promise<void> {
-  try {
-    console.log('🔧 Bootstrapping migration tracking...');
-
-    const hasTable = await hasMigrationsTable(db);
-    if (hasTable) {
-      console.log('✅ Already bootstrapped (migrations table exists)');
-      return;
-    }
-
-    // Create migrations table (Drizzle's schema)
-    // This bootstrap function is only called for SQLite databases
-    if (!isSQLiteDatabase(db)) {
-      throw new MigrationError('Bootstrap is only supported for SQLite databases');
-    }
-    await db.run(sql`
-      CREATE TABLE __drizzle_migrations (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        hash TEXT NOT NULL,
-        created_at INTEGER NOT NULL
-      )
-    `);
-
-    // Mark baseline migration as applied
-    // This hash comes from drizzle/meta/_journal.json: "tag": "0000_pretty_mac_gargan"
-    const baselineHash = '0000_pretty_mac_gargan';
-    await db.run(sql`
-      INSERT INTO __drizzle_migrations (hash, created_at)
-      VALUES (${baselineHash}, ${Date.now()})
-    `);
-
-    console.log('✅ Bootstrap complete!');
-    console.log('   Baseline migration marked as applied');
-    console.log('   Future migrations will run normally');
-  } catch (error) {
-    throw new MigrationError(
-      `Bootstrap failed: ${error instanceof Error ? error.message : String(error)}`,
-      error
-    );
-  }
-}
-
-/**
  * Get migrations folder path (dialect-aware)
  */
 function getMigrationsFolder(db: Database): string {
@@ -436,6 +352,15 @@ export async function checkMigrationStatus(db: Database): Promise<{
       const row = result[0] as Record<string, unknown> | undefined;
       maxAppliedMillis = row ? Number(row.max_ts ?? 0) : 0;
     }
+    const baseline = journalEntries[0];
+    if (
+      !Number.isSafeInteger(maxAppliedMillis) ||
+      (baseline?.tag === '0000_disco' && maxAppliedMillis > 0 && maxAppliedMillis < baseline.when)
+    ) {
+      throw new MigrationError(
+        'Database predates the Disco baseline. Upgrade with the previous release through task_usage_ledger before continuing.'
+      );
+    }
 
     // Mirror Drizzle's logic: pending if folderMillis > last applied created_at
     const pending = journalEntries.filter((e) => e.when > maxAppliedMillis).map((e) => e.tag);
@@ -490,8 +415,11 @@ export async function runMigrations(
     console.log(`Using migrations folder: ${migrationsFolder}`);
     console.log(`Database dialect: ${dialect === 'sqlite' ? 'sqlite' : 'postgres'}`);
 
+    const status = await checkMigrationStatus(db);
+    if (status.dbAheadOfBinary)
+      throw new MigrationError('Database is newer than this version of Disco.');
+    if (!status.hasPending) return;
     if (dialect === 'postgresql' && options.allowOfflineCutover !== true) {
-      const status = await checkMigrationStatus(db);
       const offlineMigrations = pendingOfflineCutoverMigrations('postgresql', status);
       if (offlineMigrations.length > 0) {
         throw new OfflineMigrationCutoverRequiredError(offlineMigrations);
@@ -517,24 +445,4 @@ export async function runMigrations(
     console.error('❌ Migration failed:', sanitizeDbError(error));
     throw new MigrationError('Migration failed', error);
   }
-}
-
-/**
- * DEPRECATED: Use runMigrations() instead
- *
- * Kept for backwards compatibility during transition.
- * Will be removed in future version.
- */
-export async function initializeDatabase(db: Database): Promise<void> {
-  console.warn('⚠️  initializeDatabase() is deprecated. Use runMigrations() instead.');
-  await runMigrations(db);
-}
-
-/**
- * Fresh Disco databases intentionally contain no product records. Keep the
- * startup hook while callers migrate, but do not recreate the retired default
- * Board or any other Agor-era carrier.
- */
-export async function seedInitialData(_db: Database, _createdBy?: string): Promise<void> {
-  return Promise.resolve();
 }

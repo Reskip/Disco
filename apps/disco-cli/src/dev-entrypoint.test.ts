@@ -8,9 +8,16 @@ import { describe, expect, it } from 'vitest';
 
 const execFileAsync = promisify(execFile);
 
+// pnpm is a .cmd file on Windows. Only fixed test commands are used here.
+function runPnpm(args: string[], options: { cwd: URL; env: NodeJS.ProcessEnv; timeout: number }) {
+  return process.platform === 'win32'
+    ? execFileAsync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', 'pnpm', ...args], options)
+    : execFileAsync('pnpm', args, options);
+}
+
 describe('CLI development entrypoint', () => {
   it('runs against workspace source exports without requiring a prior core build', async () => {
-    const { stdout } = await execFileAsync('pnpm', ['dev', '--version'], {
+    const { stdout } = await runPnpm(['dev', '--version'], {
       cwd: new URL('..', import.meta.url),
       env: process.env,
       timeout: 30_000,
@@ -20,7 +27,7 @@ describe('CLI development entrypoint', () => {
   }, 35_000);
 
   it('keeps the workspace-root CLI entrypoint on the same source-resolving path', async () => {
-    const { stdout } = await execFileAsync('pnpm', ['--workspace-root', 'disco', '--version'], {
+    const { stdout } = await runPnpm(['--workspace-root', 'disco', '--version'], {
       cwd: new URL('..', import.meta.url),
       env: process.env,
       timeout: 30_000,
@@ -55,7 +62,7 @@ describe('CLI development entrypoint', () => {
     };
     delete env.DISCO_OUTER_SANDBOX;
     try {
-      const { stderr, stdout } = await execFileAsync('pnpm', ['dev', 'version'], {
+      const { stderr, stdout } = await runPnpm(['dev', 'version'], {
         cwd: new URL('..', import.meta.url),
         env,
         timeout: 30_000,
@@ -77,7 +84,7 @@ describe('CLI development entrypoint', () => {
     delete env.DISCO_DEPLOYMENT_ID;
     delete env.DAEMON_URL;
     try {
-      const { stdout } = await execFileAsync('pnpm', ['dev', '--help'], {
+      const { stdout } = await runPnpm(['dev', '--help'], {
         cwd: new URL('..', import.meta.url),
         env,
         timeout: 30_000,

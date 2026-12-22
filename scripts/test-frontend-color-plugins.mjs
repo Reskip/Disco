@@ -284,9 +284,9 @@ try {
   await fs.writeFile(firstPartyCssFixture, firstPartyCssSource);
   const biomeBin = process.env.BIOME_BIN;
   const result = spawnSync(
-    biomeBin ?? 'pnpm',
+    biomeBin ?? process.execPath,
     [
-      ...(biomeBin ? [] : ['exec', 'biome']),
+      ...(biomeBin ? [] : [fileURLToPath(import.meta.resolve('@biomejs/biome/bin/biome'))]),
       'lint',
       '--max-diagnostics=none',
       '--reporter=json',
@@ -296,6 +296,7 @@ try {
     ],
     { cwd: root, encoding: 'utf8' }
   );
+  if (result.error) throw result.error;
   assert.equal(result.status, 1, result.stderr || result.stdout);
   const report = JSON.parse(result.stdout);
   const diagnostics = report.diagnostics.filter(

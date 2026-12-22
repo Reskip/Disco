@@ -101,10 +101,6 @@ export interface DiscoDaemonSettings {
   /** Maximum expiry for impersonation tokens in ms (default: 3600000 = 1 hour, capped at 1 hour) */
   impersonation_token_expiry_ms?: number;
 
-  /** Allow CORS from Sandpack/CodeSandbox bundler origins (default: true).
-   * Enables artifacts on the hosted bundler to call the Disco API. */
-  cors_allow_sandpack?: boolean;
-
   /** Additional allowed CORS origins.
    * Plain strings are exact matches. Wrap in /slashes/ for regex patterns.
    * @example
@@ -246,7 +242,7 @@ export interface DiscoExecutorHeartbeatSettings {
  * Which Disco-managed dynamic roots the sandbox should grant WRITE access to.
  * The daemon/executor resolves each `true` flag to concrete absolute paths it
  * already knows. A workspace grant covers the current account's entire
- * `worktrees/user-*` directory, so Agents and standalone sessions owned by the
+ * `users/user-*` directory, so Agents and standalone sessions owned by the
  * same user remain mutually accessible.
  */
 export interface DiscoSandboxIncludeSettings {
@@ -294,7 +290,7 @@ export interface DiscoSandboxSettings {
    *  - `per_user`: overlay a **per-owner home store**
    *    (`<data_home>/tenants/<tenant>/homes/<owner_id>`) at the passwd home, so
    *    `~` is a private, persistent home per session owner. The overlay hides
-   *    the entire daemon `.disco` tree (config, db, worktrees) and every
+   *    the entire daemon `.disco` tree (config, db, users) and every
    *    other user's home by construction. When the data root lives outside the
    *    passwd home, Disco masks that root explicitly. Symlink aliases of the
    *    home and data root are masked as well. The current user's complete
@@ -342,7 +338,6 @@ export interface DiscoExecutionSettings {
     mode?: 'disabled' | 'observe' | 'enforce';
     first_progress_timeout_ms?: number;
     abort_grace_ms?: number;
-    claude_idle_timeout_ms?: number | null;
   };
 
   dispatch_connect_timeout_ms?: number | null;
@@ -579,8 +574,7 @@ export interface DiscoCspSettings {
 /**
  * How CORS origins are resolved.
  *
- * - `list` (default): only origins in `origins` are allowed (plus built-ins:
- *   localhost, Sandpack if enabled).
+ * - `list` (default): allow local UI addresses and explicitly configured origins.
  * - `wildcard`: reflect ANY origin. Forces `credentials: false`. Dangerous
  *   outside of local dev; the daemon refuses to boot in hardened deployment
  *   modes when this is set.
@@ -595,11 +589,7 @@ export type DiscoCorsMode = 'list' | 'wildcard' | 'reflect' | 'null-origin';
 /**
  * CORS configuration.
  *
- * Supersedes the legacy `daemon.cors_origins` and `daemon.cors_allow_sandpack`
- * keys. Those still work for backwards compatibility — their values are merged
- * in when `security.cors.origins` is absent — but they emit a deprecation
- * warning at startup. The `CORS_ORIGIN` env var continues to win over all
- * config sources to keep existing deployments working.
+ * `CORS_ORIGIN` takes precedence over `security.cors.origins` and legacy `daemon.cors_origins`.
  */
 export interface DiscoCorsSettings {
   /**
@@ -636,12 +626,6 @@ export interface DiscoCorsSettings {
    * Default: unset (leaves it to the `cors` package default, usually 5s).
    */
   max_age_seconds?: number;
-
-  /**
-   * Allow Sandpack/CodeSandbox bundler origins (`https://*.codesandbox.io`).
-   * Defaults to true so first-party artifacts work out of the box.
-   */
-  allow_sandpack?: boolean;
 }
 
 /**

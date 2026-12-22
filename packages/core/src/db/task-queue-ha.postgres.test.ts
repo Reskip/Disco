@@ -14,7 +14,7 @@ import { MessageRole } from '../types/message';
 import { TaskStatus } from '../types/task';
 import { createDatabase, type Database } from './client';
 import { isPostgresDatabase } from './database-wrapper';
-import { initializeDatabase } from './migrate';
+import { runMigrations } from './migrate';
 import {
   MessagesRepository,
   SessionRepository,
@@ -48,7 +48,7 @@ async function createSession(db: Database, seed: TenantSeed): Promise<SessionID>
     const session = await new SessionRepository(scoped).create({
       session_id: generateId() as SessionID,
       created_by: seed.userId,
-      agentic_tool: 'claude-code',
+      agentic_tool: 'codex',
       working_directory: `/tmp/task-queue-ha/${seed.tenantId}/${generateId()}`,
     });
     return session.session_id;
@@ -60,7 +60,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('Session Task queue HA (Pos
 
   beforeAll(async () => {
     db = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-    await initializeDatabase(db);
+    await runMigrations(db);
     if (!isPostgresDatabase(db)) throw new Error('PostgreSQL test requires PostgreSQL');
   });
 

@@ -1,35 +1,15 @@
-/**
- * Diff Enrichment for Tool Results (Shared)
- *
- * Computes structuredPatch data for Edit/Write tool results at execution time.
- * This enrichment is best-effort: if it fails for any reason, the original
- * content is returned unchanged and the UI falls back to client-side diffing.
- *
- * Used by all SDK handlers (Claude, Codex, Gemini, OpenCode).
- *
- * Two usage patterns:
- *
- * 1. **Split messages** (Claude): tool_use in assistant msg, tool_result in user msg.
- *    Call `registerToolUses()` on assistant messages, then `enrichToolResults()` on
- *    the user message containing tool_results.
- *
- * 2. **Inline** (Codex, OpenCode): tool_use + tool_result in same content array.
- *    Call `enrichContentBlocks()` which finds tool_use blocks and uses their input
- *    to enrich adjacent tool_result blocks in one pass.
- */
-
+/** Capture Codex file changes relative to the start of the edit or turn. */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { FileDiff, StructuredPatchHunk } from '@disco/core/types';
+import { createGit } from '@disco/git';
 import { structuredPatch } from 'diff';
-import { createGit } from '../../git/index.js';
 
 export type { StructuredPatchHunk } from '@disco/core/types';
 
 /** Maximum file size we'll read for diff computation (1 MB) */
 const MAX_FILE_SIZE_BYTES = 1_048_576;
 
-/** Context lines around changes (same as Claude Code CLI) */
 const CONTEXT_LINES = 3;
 /** Maximum diff lines to persist per file in message JSON. */
 const MAX_STORED_DIFF_LINES_PER_FILE = 200;
@@ -37,11 +17,6 @@ const MAX_STORED_DIFF_LINES_PER_FILE = 200;
 const MAX_TURN_BASELINE_FILES = 5_000;
 /** Maximum aggregate text bytes to keep in a Codex turn baseline. */
 const MAX_TURN_BASELINE_BYTES = 25 * 1_048_576;
-
-interface ToolUseInfo {
-  name: string;
-  input: Record<string, unknown>;
-}
 
 export interface DiffEnrichmentContext {
   workingDirectory?: string;
@@ -235,33 +210,9 @@ function resolveRepoRelativePath(gitRoot: string, absolutePath: string): string 
   return null;
 }
 
-// ---------------------------------------------------------------------------
-// Pattern 1: Split messages (Claude)
-// ---------------------------------------------------------------------------
-
-/**
- * In-memory map of recent tool_use IDs → their input.
- * Populated when assistant messages with tool_use blocks are processed,
- * consumed when the corresponding tool_result arrives.
- *
- * Entries are deleted after consumption to avoid unbounded growth.
- */
-const pendingToolUses = new Map<string, ToolUseInfo>();
 const pendingEditFilesSnapshots = new Map<string, PendingSnapshotEntry>();
 const pendingEditFilesBaselines = new Map<string, EditFilesBaselineEntry>();
 const MAX_PENDING_EDIT_FILES_SNAPSHOTS = 400;
-
-/**
- * Register tool uses from an assistant message for later enrichment lookup.
- * Used when tool_use and tool_result are in separate messages (Claude pattern).
- */
-export function registerToolUses(
-  toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>
-): void {
-  for (const tu of toolUses) {
-    pendingToolUses.set(tu.id, { name: tu.name, input: tu.input });
-  }
-}
 
 /**
  * Register a pre-edit snapshot for tools that need true pre/post diffs.
@@ -390,101 +341,27 @@ export function clearEditFilesTurnBaseline(context?: DiffEnrichmentContext): voi
   pendingEditFilesBaselines.delete(getBaselineKey(context));
 }
 
-/**
- * Enrich tool_result content blocks using previously registered tool_use data.
- * Used when tool_use and tool_result are in separate messages (Claude pattern).
- *
- * Mutates content blocks in-place by adding a `diff` field.
- * Best-effort: any failure silently falls through.
- */
-export function enrichToolResults(contentBlocks: ContentBlock[]): void {
-  for (const block of contentBlocks) {
-    if (block.type !== 'tool_result' || block.is_error) continue;
-
-    const toolUseId = block.tool_use_id;
-    if (!toolUseId) continue;
-
-    const toolUse = pendingToolUses.get(toolUseId);
-    if (!toolUse) continue;
-
-    // Consume the entry — we no longer need it
-    pendingToolUses.delete(toolUseId);
-
-    enrichBlock(block, toolUse.name, toolUse.input, undefined, toolUseId);
-  }
-
-  // GC: clear any stale entries older than expected
-  if (pendingToolUses.size > 200) {
-    pendingToolUses.clear();
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Pattern 2: Inline (Codex, OpenCode, Gemini)
-// ---------------------------------------------------------------------------
-
-/**
- * Enrich content blocks where tool_use and tool_result appear in the same array.
- * Scans for tool_use blocks, builds a local map, then enriches matching tool_results.
- *
- * Used by Codex, OpenCode, and Gemini handlers.
- * Mutates content blocks in-place. Best-effort.
- */
+/** Match Codex edit_files invocations and results within the same message. */
 export function enrichContentBlocks(
   contentBlocks: ContentBlock[],
   context?: DiffEnrichmentContext
 ): void {
-  // Build local map from tool_use blocks in this array
-  const localToolUses = new Map<string, ToolUseInfo>();
+  const edits = new Map<string, Record<string, unknown>>();
   for (const block of contentBlocks) {
-    if (block.type === 'tool_use' && block.id && block.name && block.input) {
-      localToolUses.set(block.id, { name: block.name, input: block.input });
+    if (block.type === 'tool_use' && block.name === 'edit_files' && block.id && block.input) {
+      edits.set(block.id, block.input);
     }
   }
-
-  if (localToolUses.size === 0) return;
-
-  // Enrich tool_result blocks
+  if (!edits.size) return;
   for (const block of contentBlocks) {
-    if (block.type !== 'tool_result' || block.is_error) continue;
-
-    const toolUseId = block.tool_use_id;
-    if (!toolUseId) continue;
-
-    const toolUse = localToolUses.get(toolUseId);
-    if (!toolUse) continue;
-
-    enrichBlock(block, toolUse.name, toolUse.input, context, toolUseId);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Core enrichment logic (shared)
-// ---------------------------------------------------------------------------
-
-/**
- * Enrich a single tool_result block with diff data.
- * Best-effort — swallows all errors.
- */
-function enrichBlock(
-  block: ContentBlock,
-  toolName: string,
-  toolInput: Record<string, unknown>,
-  context?: DiffEnrichmentContext,
-  toolUseId?: string
-): void {
-  try {
-    // Normalize tool names across SDKs (Claude: "Edit", Codex: "edit", etc.)
-    const normalized = toolName.toLowerCase();
-    if (normalized === 'edit') {
-      enrichEditResult(block, toolInput);
-    } else if (normalized === 'write') {
-      enrichWriteResult(block, toolInput);
-    } else if (normalized === 'edit_files') {
-      enrichEditFilesResult(block, toolInput, context, toolUseId);
+    if (block.type !== 'tool_result' || block.is_error || !block.tool_use_id) continue;
+    const input = edits.get(block.tool_use_id);
+    if (!input) continue;
+    try {
+      enrichEditFilesResult(block, input, context, block.tool_use_id);
+    } catch {
+      // A missing or unreadable file must not block delivery of the tool result.
     }
-  } catch {
-    // Best effort — swallow any errors
   }
 }
 
@@ -528,110 +405,6 @@ function truncateStructuredPatchHunks(hunks: StructuredPatchHunk[]): StructuredP
   }
 
   return truncated;
-}
-
-/**
- * Compute structuredPatch for an Edit tool result.
- *
- * Strategy: The SDK has already applied the edit. We read the current file
- * (post-edit) and reverse the replacement to reconstruct pre-edit content,
- * then diff the two.
- */
-function enrichEditResult(block: ContentBlock, input: Record<string, unknown>): void {
-  const filePath = input.file_path as string | undefined;
-  const oldString = input.old_string as string | undefined;
-  const newString = input.new_string as string | undefined;
-  const replaceAll = (input.replace_all as boolean) ?? false;
-
-  if (!filePath || oldString === undefined || newString === undefined) return;
-
-  // Skip large files
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(filePath);
-  } catch {
-    return;
-  }
-  if (stat.size > MAX_FILE_SIZE_BYTES) return;
-
-  // Read current file (post-edit)
-  let currentContent: string | null = fs.readFileSync(filePath, 'utf-8');
-
-  // Reconstruct pre-edit content by reversing the replacement.
-  // Special case: when newString is empty (a deletion), indexOf('') always returns 0
-  // and replaceAll('', ...) inserts between every character — both are wrong.
-  // In that case, skip reverse reconstruction and diff old_string vs new_string directly.
-  let preEditContent: string | null;
-  if (newString === '') {
-    // Deletion — can't reliably reverse-locate where the deletion happened in the file
-    preEditContent = null;
-  } else if (replaceAll) {
-    // replace_all: can't reliably reverse — newString may appear in unrelated parts of
-    // the file, so replaceAll(newString, oldString) would corrupt those sections.
-    // Fall back to diffing old_string vs new_string directly.
-    preEditContent = null;
-  } else {
-    // Reverse first occurrence
-    const idx = currentContent.indexOf(newString);
-    if (idx === -1) {
-      // Can't reconstruct — newString not found (maybe another edit happened since)
-      // Fall back to just diffing old_string vs new_string directly
-      preEditContent = null;
-    } else {
-      preEditContent =
-        currentContent.slice(0, idx) + oldString + currentContent.slice(idx + newString.length);
-    }
-  }
-
-  let hunks: StructuredPatchHunk[];
-  if (preEditContent !== null) {
-    // Full-file diff with context
-    const patch = structuredPatch(filePath, filePath, preEditContent, currentContent, '', '', {
-      context: CONTEXT_LINES,
-    });
-    hunks = patch.hunks;
-    // Release file strings immediately
-    preEditContent = null;
-  } else {
-    // Fallback: diff just the old/new strings (no line numbers from file, but still structured)
-    const patch = structuredPatch(filePath, filePath, oldString, newString, '', '', {
-      context: CONTEXT_LINES,
-    });
-    hunks = patch.hunks;
-  }
-
-  // Release current content
-  currentContent = null;
-
-  hunks = truncateStructuredPatchHunks(hunks);
-  if (hunks.length > 0) {
-    block.diff = { structuredPatch: hunks };
-  }
-}
-
-/**
- * Compute structuredPatch for a Write tool result.
- *
- * For new files, all content is additions (no pre-edit content).
- * For overwrites, we'd need the original — but we don't have it post-write.
- * So for Write we just mark it as a create with the content length.
- */
-function enrichWriteResult(block: ContentBlock, input: Record<string, unknown>): void {
-  const filePath = input.file_path as string | undefined;
-  const content = input.content as string | undefined;
-
-  if (!filePath || content === undefined) return;
-
-  // For Write tool, we don't know the previous content (it's been overwritten).
-  // Create a simple "all additions" patch.
-  const patch = structuredPatch(filePath, filePath, '', content, '', '', {
-    context: 0,
-  });
-
-  const hunks = truncateStructuredPatchHunks(patch.hunks);
-  if (hunks.length > 0) {
-    block.diff = { structuredPatch: hunks };
-  }
 }
 
 /**

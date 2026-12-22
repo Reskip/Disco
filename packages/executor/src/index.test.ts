@@ -40,7 +40,6 @@ function harness(reportSdkHealthFailure: () => Promise<unknown>) {
           mode: 'enforce',
           first_progress_timeout_ms: 1_000,
           abort_grace_ms: 100,
-          claude_idle_timeout_ms: null,
         },
       },
     },
@@ -69,7 +68,7 @@ describe('DiscoExecutor watchdog handoff', () => {
       sessionId: 'session-1',
       taskId: 'task-1',
       prompt: 'prompt',
-      tool: 'opencode',
+      tool: 'codex',
       daemonUrl: 'http://daemon',
       resolvedConfig: {
         execution: {
@@ -77,7 +76,6 @@ describe('DiscoExecutor watchdog handoff', () => {
             mode: 'observe',
             first_progress_timeout_ms: 60_000,
             abort_grace_ms: 100,
-            claude_idle_timeout_ms: null,
           },
         },
       },
@@ -89,7 +87,7 @@ describe('DiscoExecutor watchdog handoff', () => {
 
     await executor.executeTask();
 
-    expect(runtime.recordPulse).toHaveBeenCalledWith('sdk_started', 'opencode');
+    expect(runtime.recordPulse).toHaveBeenCalledWith('sdk_started', 'codex');
     expect(runtime.recordPulse.mock.invocationCallOrder[0]).toBeLessThan(
       runtime.execute.mock.invocationCallOrder[0]!
     );
@@ -292,7 +290,7 @@ describe('DiscoExecutor watchdog handoff', () => {
       sessionId: 'session-1',
       taskId: 'task-1',
       prompt: 'prompt',
-      tool: 'claude-code',
+      tool: 'codex',
       daemonUrl: 'http://daemon',
     }) as unknown as {
       client: {

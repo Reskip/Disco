@@ -6,13 +6,13 @@ import {
 
 describe('requireActiveAgenticTool', () => {
   it('returns supported runtime identifiers unchanged', () => {
-    expect(requireActiveAgenticTool('claude-code')).toBe('claude-code');
     expect(requireActiveAgenticTool('codex')).toBe('codex');
   });
 
-  it('rejects the removed runtime without mapping it to SDK Claude', () => {
-    expect(() => requireActiveAgenticTool('claude-code-cli')).toThrow(
-      REMOVED_AGENTIC_TOOL_RUNTIME_MESSAGE
-    );
-  });
+  it.each(['claude-code-cli', 'claude-code', 'opencode', 'copilot', 'cursor', 'gemini'] as const)(
+    'rejects retired engine %s',
+    (tool) => {
+      expect(() => requireActiveAgenticTool(tool)).toThrow(REMOVED_AGENTIC_TOOL_RUNTIME_MESSAGE);
+    }
+  );
 });

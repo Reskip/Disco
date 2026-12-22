@@ -17,11 +17,7 @@ import {
   normalizeScheduleAgenticToolConfig,
   PAGINATION,
 } from '@disco/core/config';
-import {
-  AgentRepository,
-  ScheduleRepository,
-  type TenantScopeAwareDatabase,
-} from '@disco/core/db';
+import { AgentRepository, ScheduleRepository, type TenantScopeAwareDatabase } from '@disco/core/db';
 import { BadRequest } from '@disco/core/feathers';
 import { isInvalidModelConfigError } from '@disco/core/models';
 import type {
@@ -37,7 +33,9 @@ import type {
   UUID,
 } from '@disco/core/types';
 import { SCHEDULE_CREATE_WRITE_FIELDS, SCHEDULE_PATCH_WRITE_FIELDS } from '@disco/core/types';
+import { WIDGET_RUN_LIMIT } from '../home-widgets/plans.js';
 import { DrizzleService } from '../adapters/drizzle';
+import { isExecutorSessionTokenPayload } from '../auth/executor-session-token.js';
 import {
   materializedAgenticToolConfigurationToScheduleConfig,
   scheduleAgenticToolConfigToSource,
@@ -98,6 +96,39 @@ export class SchedulesService extends DrizzleService<
     this.agentRepository = new AgentRepository(db);
   }
 
+  // Apply ownership in the query too. Don't materialize other users' private
+  // schedule names and widget history to filter them out in JS later.
+  protected override async fetchData(
+    _query: unknown,
+    params?: ScheduleParams
+  ): Promise<Schedule[]> {
+    const repo = new ScheduleRepository(this.db);
+    if (!params?.provider) return repo.findAll();
+    const service = params.user?._isServiceAccount;
+    const owner = params.user?.user_id;
+    if (!service && !owner) return [];
+    const rows = await repo.findAll(service ? {} : { created_by: owner as UUID });
+    if (service || isExecutorSessionTokenPayload(params.authentication?.payload)) {
+      return rows.filter((row) => !row.agentic_tool_config.widget);
+    }
+    // The list never needs model output. Fetch details only in the owner's run dialog.
+    return rows.map(row => this.widgetHistory(row, false));
+  }
+
+  private widgetHistory(row: Schedule, details: boolean): Schedule {
+    const widget = row.agentic_tool_config.widget;
+    if (!widget) return row;
+    const runs = widget.runs.slice(0,WIDGET_RUN_LIMIT).map(r =>
+      details ? r : {at:r.at,state:r.state}
+    );
+    return {...row,agentic_tool_config:{...row.agentic_tool_config,widget:{...widget,runs}}};
+  }
+
+  override async get(id:string | number, params?: ScheduleParams) {
+    const schedule = await super.get(id,params);
+    return this.widgetHistory(schedule,true);
+  }
+
   private async validateConfig(
     config: ScheduleAgenticToolConfig,
     userId?: UserID
@@ -142,7 +173,8 @@ export class SchedulesService extends DrizzleService<
 
     const creatorId = params?.user?.user_id as UserID | undefined;
     if (data.agent_id) {
-      if (!creatorId) throw new BadRequest('An authenticated owner is required for Agent schedules');
+      if (!creatorId)
+        throw new BadRequest('An authenticated owner is required for Agent schedules');
       const agent = await this.agentRepository.findOwnedById(data.agent_id, creatorId);
       if (!agent || agent.archived || agent.state !== 'ready') {
         throw new BadRequest('Selected Agent is unavailable');

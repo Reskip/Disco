@@ -34,6 +34,7 @@ describe('visualization frame', () => {
     serveVisualizationFrame({} as never, response as never, vi.fn());
 
     expect(headers.get('Content-Security-Policy')).toBe(VISUALIZATION_FRAME_CSP);
+    expect(headers.get('Cache-Control')).toBe('private, max-age=3600');
     expect(response.removeHeader).toHaveBeenCalledWith('X-Frame-Options');
     expect(response.type).toHaveBeenCalledWith('html');
     expect(response.send).toHaveBeenCalledWith(VISUALIZATION_FRAME_HTML);

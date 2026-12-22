@@ -83,8 +83,6 @@ auth.json
 
 # Generated documentation, served UI bundles, and package-manager hooks
 .next/
-apps/disco-docs/out/
-apps/disco-docs/public/_pagefind/
 apps/disco-daemon/ui/
 .husky/_/
 __pycache__/

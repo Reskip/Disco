@@ -30,6 +30,25 @@ describe('brandMarkHref', () => {
   });
 });
 
+describe('Home Screen branding', () => {
+  it('serves square PNGs from the static head even on nested session URLs', () => {
+    const html = readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    const { head } = new DOMParser().parseFromString(html, 'text/html');
+    expect(
+      head.querySelector('meta[name="apple-mobile-web-app-title"]')?.getAttribute('content')
+    ).toBe(BRAND.name);
+    for (const size of [152, 167, 180]) {
+      const link = head.querySelector(`link[rel="apple-touch-icon"][sizes="${size}x${size}"]`);
+      const href = link?.getAttribute('href') ?? '';
+      expect(href).toMatch(/^\/apple-touch-icon(?:-\d+x\d+)?\.png$/);
+      const png = readFileSync(path.join(process.cwd(), 'public', href));
+      expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+      expect(png.readUInt32BE(16)).toBe(size);
+      expect(png.readUInt32BE(20)).toBe(size);
+    }
+  });
+});
+
 describe('surfaceTitle', () => {
   it('joins a surface label to the brand name', () => {
     expect(surfaceTitle('Settings')).toBe('Settings · Disco');

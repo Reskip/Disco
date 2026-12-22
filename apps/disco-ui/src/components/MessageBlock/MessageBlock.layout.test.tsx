@@ -44,23 +44,22 @@ describe('MessageBlock layout', () => {
       content_preview: 'Credit balance is too low',
       metadata: {
         error_kind: 'provider_credit_exhausted',
-        tool: 'claude-code',
+        tool: 'codex',
       },
     } as unknown as Message;
 
     render(<MessageBlock message={message} onOpenAgenticToolSettings={onOpenSettings} />);
 
-    expect(screen.getByText(/needs available credit or quota/i)).toBeVisible();
-    expect(screen.getByText(/workspace and teammate are still set up/i)).toBeVisible();
-    expect(screen.getByRole('link', { name: /Open Claude Code's console/i })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /Open Claude Code settings/i }));
-    expect(onOpenSettings).toHaveBeenCalledWith('claude-code');
+    expect(screen.getByText(/可用额度不足/i)).toBeVisible();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /打开 Codex 设置/i }));
+    expect(onOpenSettings).toHaveBeenCalledWith('codex');
     expect(screen.queryByText(/credit balance is too low/i)).not.toBeInTheDocument();
   });
 
   it.each([
-    ['missing_credential', /couldn't verify your Claude Code connection/i],
-    ['provider_credit_exhausted', /needs available credit or quota/i],
+    ['missing_credential', /暂时无法验证 Codex 连接/i],
+    ['provider_credit_exhausted', /可用额度不足/i],
   ] as const)('renders %s recovery for empty content', async (errorKind, recoveryText) => {
     const message = {
       message_id: `empty-${errorKind}`,
@@ -73,7 +72,7 @@ describe('MessageBlock layout', () => {
       content_preview: '',
       metadata: {
         error_kind: errorKind,
-        tool: 'claude-code',
+        tool: 'codex',
       },
     } as unknown as Message;
 
@@ -395,7 +394,7 @@ describe('MessageBlock layout', () => {
       })
     );
     const localPath =
-      'E:\\Disco\\data\\worktrees\\user-zsy\\sessions\\one\\.disco\\session-staging\\session-1\\upl_00000000-0000-4000-8000-000000000011\\原始资料.pdf';
+      'E:\\Disco\\data\\worktrees\\user-other\\sessions\\one\\.disco\\session-staging\\session-1\\upl_00000000-0000-4000-8000-000000000011\\原始资料.pdf';
     const escaped = localPath.replaceAll('\\', '\\\\');
     const message = {
       message_id: 'legacy-file-citation',

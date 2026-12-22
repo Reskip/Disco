@@ -21,7 +21,7 @@ import {
   executeInteractiveCommand,
   getRegisteredCommands,
 } from './commands/index.js';
-import { completeExecutorResult, emitExecutorResult } from './executor-output.js';
+import { completeExecutorResult } from './executor-output.js';
 import { initializeToolRegistry, ToolRegistry } from './handlers/sdk/tool-registry.js';
 import { DiscoExecutor } from './index.js';
 import {

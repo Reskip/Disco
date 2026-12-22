@@ -47,8 +47,8 @@ describe('securityHeaders', () => {
     expect(csp).toContain('http://localhost:3030');
     expect(csp).toContain('ws:');
     expect(csp).toContain('wss:');
-    // Sandpack defaults in — artifacts render out of the box.
-    expect(csp).toContain('https://*.codesandbox.io');
+    expect(csp).toContain("frame-src 'self'");
+    expect(csp).not.toContain('codesandbox.io');
     expect(csp).toContain('blob:');
     expect(csp).toContain("media-src 'self' blob:");
 

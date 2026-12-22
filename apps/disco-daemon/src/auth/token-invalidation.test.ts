@@ -75,7 +75,7 @@ function createAuthApp(db: Parameters<typeof createUsersService>[0]) {
       expiresIn: ACCESS_TOKEN_TTL,
     },
     local: {
-      usernameField: 'email',
+      usernameField: 'username',
       passwordField: 'password',
     },
   });
@@ -124,16 +124,16 @@ function createAuthApp(db: Parameters<typeof createUsersService>[0]) {
   return { app, usersService };
 }
 
-async function createUser(service: UsersService, email: string): Promise<User> {
-  return service.create({ email, password: 'old-password-1234', role: ROLES.MEMBER });
+async function createUser(service: UsersService, username: string): Promise<User> {
+  return service.create({ username, password: 'old-password-1234', role: ROLES.MEMBER });
 }
 
 dbTest('redacts token invalidation marker from external user service responses', async ({ db }) => {
   const usersService = createUsersService(db);
-  const user = await createUser(usersService, 'redacted-users@example.test');
+  const user = await createUser(usersService, 'redacted-users');
 
   const createResult = await usersService.create(
-    { email: 'redacted-create@example.test', password: 'password-1234', role: ROLES.MEMBER },
+    { username: 'redacted-create', password: 'password-1234', role: ROLES.MEMBER },
     { provider: 'rest' }
   );
   expectNoTokenMarker(createResult);
@@ -162,7 +162,7 @@ dbTest(
   'rejects a browser access token issued before the password change marker',
   async ({ db }) => {
     const { app, usersService } = createAuthApp(db);
-    const user = await createUser(usersService, 'stale-access@example.test');
+    const user = await createUser(usersService, 'stale-access');
     const issuedBefore = Date.now() - 10_000;
     const oldAccessToken = issueRuntimeToken(
       { sub: user.user_id, type: 'access', ...authTime(issuedBefore) },
@@ -188,7 +188,7 @@ dbTest('rejects a refresh token issued before the password change marker', async
     refreshTokenTtl: REFRESH_TOKEN_TTL,
     usersService,
   });
-  const user = await createUser(usersService, 'stale-refresh@example.test');
+  const user = await createUser(usersService, 'stale-refresh');
   const issuedBefore = Date.now() - 10_000;
   const oldRefreshToken = issueRuntimeToken(
     { sub: user.user_id, type: 'refresh', ...authTime(issuedBefore) },
@@ -206,7 +206,7 @@ dbTest('rejects a refresh token issued before the password change marker', async
 test('refresh token lookup is scoped to the tenant claim and reissues tenant-bearing tokens', async () => {
   const user = {
     user_id: 'tenant-user' as UserID,
-    email: 'tenant-user@example.test',
+    username: 'tenant-user',
     name: 'Tenant User',
     role: ROLES.MEMBER,
     onboarding_completed: true,
@@ -256,7 +256,7 @@ dbTest(
       refreshTokenTtl: REFRESH_TOKEN_TTL,
       usersService,
     });
-    const target = await createUser(usersService, 'admin-reset-target@example.test');
+    const target = await createUser(usersService, 'admin-reset-target');
     const issuedBefore = Date.now() - 10_000;
     const oldTokens = issueRuntimeTokenPair(
       target,
@@ -272,7 +272,7 @@ dbTest(
       {
         provider: 'rest',
         authenticated: true,
-        user: { user_id: 'admin-user' as UserID, email: 'admin@example.test', role: ROLES.ADMIN },
+        user: { user_id: 'admin-user' as UserID, username: 'admin', role: ROLES.ADMIN },
       }
     );
 
@@ -289,23 +289,23 @@ dbTest(
 
 dbTest('fresh login after forced password change gets usable tokens', async ({ db }) => {
   const { app, usersService } = createAuthApp(db);
-  const user = await createUser(usersService, 'fresh-login@example.test');
+  const user = await createUser(usersService, 'fresh-login');
 
   await usersService.patch(user.user_id, { password: 'new-password-1234' });
 
   const loginResult = await app
     .service('authentication')
     .create(
-      { strategy: 'local', email: user.email, password: 'new-password-1234' },
+      { strategy: 'local', username: user.username, password: 'new-password-1234' },
       { provider: 'rest' }
     );
-  expect(loginResult.user.email).toBe(user.email);
+  expect(loginResult.user.username).toBe(user.username);
   expectNoTokenMarker(loginResult.user);
 
   const accessResult = await app
     .service('authentication')
     .create({ strategy: 'jwt', accessToken: loginResult.accessToken }, { provider: 'rest' });
-  expect(accessResult.user.email).toBe(user.email);
+  expect(accessResult.user.username).toBe(user.username);
   expectNoTokenMarker(accessResult.user);
 
   const refreshResult = await createRefreshTokenService({
@@ -314,7 +314,7 @@ dbTest('fresh login after forced password change gets usable tokens', async ({ d
     refreshTokenTtl: REFRESH_TOKEN_TTL,
     usersService,
   }).create({ refreshToken: loginResult.refreshToken });
-  expect(refreshResult.user.email).toBe(user.email);
+  expect(refreshResult.user.username).toBe(user.username);
   expectNoTokenMarker(refreshResult.user);
 
   const decoded = jwt.verify(refreshResult.accessToken, JWT_SECRET) as jwt.JwtPayload;
@@ -325,7 +325,7 @@ dbTest(
   'local login uses auth metadata when issuing tokens at the invalidation boundary',
   async ({ db }) => {
     const { app, usersService } = createAuthApp(db);
-    const user = await createUser(usersService, 'local-boundary@example.test');
+    const user = await createUser(usersService, 'local-boundary');
     const marker = new Date(Date.now() + 1_000);
     await update(db, users)
       .set({ tokens_valid_after: marker })
@@ -335,7 +335,7 @@ dbTest(
     const loginResult = await app.service('authentication').create(
       {
         strategy: 'local',
-        email: user.email,
+        username: user.username,
         password: 'old-password-1234',
       },
       { provider: 'rest' }
@@ -348,7 +348,7 @@ dbTest(
     const accessResult = await app
       .service('authentication')
       .create({ strategy: 'jwt', accessToken: loginResult.accessToken }, { provider: 'rest' });
-    expect(accessResult.user.email).toBe(user.email);
+    expect(accessResult.user.username).toBe(user.username);
     expectNoTokenMarker(accessResult.user);
   }
 );

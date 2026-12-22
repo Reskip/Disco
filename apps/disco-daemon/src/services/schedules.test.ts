@@ -5,7 +5,12 @@ import {
   UsersRepository,
 } from '@disco/core/db';
 import { BadRequest } from '@disco/core/feathers';
-import type { Schedule, ScheduleAgenticToolConfig, ScheduleCreateData, UserID } from '@disco/core/types';
+import type {
+  Schedule,
+  ScheduleAgenticToolConfig,
+  ScheduleCreateData,
+  UserID,
+} from '@disco/core/types';
 import {
   USER_DEFAULT_AGENTIC_CONFIGURATION,
   WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION,
@@ -166,7 +171,7 @@ describe('SchedulesService default configuration references', () => {
     ).rejects.toBeInstanceOf(BadRequest);
   });
 
-  dbTest('rejects an incomplete inline OpenCode pair before persistence', async ({ db }) => {
+  dbTest('rejects a retired schedule engine before persistence', async ({ db }) => {
     const { creator } = await setupContext(db);
     const service = new SchedulesService(db);
 
@@ -178,18 +183,18 @@ describe('SchedulesService default configuration references', () => {
         }),
         params(creator)
       )
-    ).rejects.toThrow(/provider and model/i);
+    ).rejects.toThrow(/unsupported|removed|停用/i);
     expect(await new ScheduleRepository(db).findAll()).toHaveLength(0);
   });
 
-  dbTest('resolves the exact OpenCode pair from the schedule creator', async ({ db }) => {
+  dbTest('resolves the exact Codex pair from the schedule creator', async ({ db }) => {
     await setupContext(db);
     const creator = await new UsersRepository(db).create({
-      email: `opencode-schedule-${generateId()}@example.com`,
-      username: `opencode-schedule-${generateId()}`,
-      name: 'OpenCode schedule creator',
+      email: `codex-schedule-${generateId()}@example.com`,
+      username: `codex-schedule-${generateId()}`,
+      name: 'Codex schedule creator',
       default_agentic_config: {
-        opencode: {
+        codex: {
           modelConfig: {
             mode: 'exact',
             provider: 'openai',
@@ -200,13 +205,10 @@ describe('SchedulesService default configuration references', () => {
     });
     const service = new SchedulesService(db);
 
-    const created = await service.create(
-      scheduleData({ agentic_tool: 'opencode' }),
-      params(creator)
-    );
+    const created = await service.create(scheduleData({ agentic_tool: 'codex' }), params(creator));
 
     expect(created.agentic_tool_config).toMatchObject({
-      agentic_tool: 'opencode',
+      agentic_tool: 'codex',
       model_config: {
         mode: 'exact',
         provider: 'openai',

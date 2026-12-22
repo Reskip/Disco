@@ -5,12 +5,37 @@ export const GPT_6_ASTRA_PRICING_SOURCE_URL =
   'https://developers.openai.com/api/docs/models/gpt-6-astra';
 export const DEFAULT_CNY_PER_USD = 7.2;
 
+function standardRate(
+  model: string,
+  inputUsdPerMillion: number,
+  cachedInputUsdPerMillion: number,
+  cacheWriteUsdPerMillion: number,
+  outputUsdPerMillion: number
+): TokenPricingRate {
+  return {
+    inputUsdPerMillion,
+    cachedInputUsdPerMillion,
+    cacheWriteUsdPerMillion,
+    outputUsdPerMillion,
+    source: 'official',
+    sourceUrl: `https://developers.openai.com/api/docs/models/${model}`,
+    updatedAt: '2026-12-13T00:00:00.000Z',
+  };
+}
+
 /**
- * Official OpenAI list prices captured on 2026-08-25, expressed in USD per
+ * Official OpenAI base prices (30-minute cache writes), expressed in USD per
  * one million tokens. These are API-equivalent estimates; subscription usage
  * and special service tiers can be billed differently.
  */
 export const OFFICIAL_TOKEN_PRICING: Readonly<Record<string, TokenPricingRate>> = {
+  'gpt-6.3-astra': standardRate('gpt-6.3-astra', 8, 0.4, 10, 40),
+  'gpt-6.2-sol': standardRate('gpt-6.2-sol', 2, 0.1, 2.5, 10),
+  'gpt-6.2-astra': standardRate('gpt-6.2-astra', 8, 0.4, 10, 40),
+  'gpt-6.1-terra': standardRate('gpt-6.1-terra', 1, 0.05, 1.25, 5),
+  'gpt-6.1-sol': standardRate('gpt-6.1-sol', 2, 0.1, 2.5, 10),
+  'gpt-6-sol': standardRate('gpt-6-sol', 2, 0.2, 2.5, 10),
+  'gpt-6-luna': standardRate('gpt-6-luna', 0.1, 0.01, 0.125, 0.5),
   'gpt-6-astra': {
     inputUsdPerMillion: 10,
     cachedInputUsdPerMillion: 1,
@@ -47,7 +72,10 @@ export const OFFICIAL_TOKEN_PRICING: Readonly<Record<string, TokenPricingRate>> 
 };
 
 function normalizeModelId(modelId: string): string {
-  return modelId.trim().toLowerCase().replace(/^openai\//, '');
+  return modelId
+    .trim()
+    .toLowerCase()
+    .replace(/^openai\//, '');
 }
 
 export function officialPricingKeyForModel(modelId: string): string | undefined {

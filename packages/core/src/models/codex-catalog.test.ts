@@ -20,6 +20,29 @@ const rows = [
 ];
 
 describe('Codex runtime catalog compatibility', () => {
+  it('caps selectable efforts at ultra even when a provider advertises persistent', () => {
+    const catalog = parseCodexModelCatalog([
+      {
+        model: 'gpt-6.3-astra',
+        supportedReasoningEfforts: ['medium', 'ultra', { reasoningEffort: 'persistent' }],
+        defaultReasoningEffort: 'persistent',
+      },
+      { model: 'gpt-6.2-sol', supportedReasoningEfforts: ['low', 'ultra'] },
+    ]);
+    expect(catalog.models[0]?.supportedReasoningEfforts).toEqual(['medium', 'ultra']);
+    expect(catalog.models[0]?.defaultReasoningEffort).toBeUndefined();
+    expect(
+      getCodexCatalogSelectionError(catalog, { model: 'gpt-6.3-astra', effort: 'ultra' })
+    ).toBeUndefined();
+    for (const source of ['dynamic', 'cached', 'static'] as const) {
+      expect(
+        getCodexCatalogSelectionError(
+          { ...catalog, source },
+          { model: 'gpt-6.3-astra', effort: 'persistent' }
+        )
+      ).toContain('重新选择');
+    }
+  });
   it('uses executable model IDs, keeps hidden entries for compatibility and strips badges', () => {
     const catalog = parseCodexModelCatalog(rows);
     expect(catalog.default).toBe('new-model');

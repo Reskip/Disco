@@ -14,12 +14,8 @@ import { SessionStatus } from '../types/session';
 import { TaskStatus } from '../types/task';
 import { createDatabase, type Database } from './client';
 import { isPostgresDatabase } from './database-wrapper';
-import { initializeDatabase } from './migrate';
-import {
-  SessionRepository,
-  TaskRepository,
-  UsersRepository,
-} from './repositories';
+import { runMigrations } from './migrate';
+import { SessionRepository, TaskRepository, UsersRepository } from './repositories';
 import { runWithSystemDatabaseScope, runWithTenantDatabaseScope } from './tenant-scope';
 
 const postgresUrl = process.env.DISCO_TEST_POSTGRES_URL;
@@ -74,7 +70,7 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)('Task runtime HA (PostgreSQ
 
   beforeAll(async () => {
     db = createDatabase({ dialect: 'postgresql', url: postgresUrl! });
-    await initializeDatabase(db);
+    await runMigrations(db);
     if (!isPostgresDatabase(db)) throw new Error('PostgreSQL test requires PostgreSQL');
   });
 

@@ -26,9 +26,11 @@ import { useStickToBottom } from 'use-stick-to-bottom';
 import { useSharedReactiveSession } from '../../hooks/useSharedReactiveSession';
 import { useStreamingMessagesByTask } from '../../hooks/useStreamingMessagesByTask';
 import { BrandMark } from '../BrandMark';
+import { MarkdownRenderer } from '../MarkdownRenderer';
 import type { PendingComposerSubmission } from '../SessionPanel/SessionPanelContent';
 import { buildTaskPlanViewModel, type TaskPlanViewModel } from '../StickyTodoRenderer';
 import { TaskBlock } from '../TaskBlock';
+import { useTranscriptPreview } from './useTranscriptPreview';
 
 const { Text } = Typography;
 const EMPTY_STREAMING_MESSAGES = new Map();
@@ -74,6 +76,7 @@ export interface ConversationViewProps {
   /**
    * Callback to expose scroll functions to parent
    */
+  onReadingHistoryChange?: (reading: boolean) => void;
   onScrollRef?: (scrollToBottom: () => void, scrollToTop: () => void) => void;
 
   /**
@@ -106,6 +109,8 @@ export interface ConversationViewProps {
    * Custom empty state message (for mobile vs desktop contexts)
    */
   emptyStateMessage?: string;
+  /** A fixed opening, independent of model turns, task state and message ids. */
+  openingMessage?: string;
 
   /**
    * Whether the view is currently visible/active (pauses sockets when false)
@@ -148,11 +153,13 @@ export const ConversationView = React.memo<ConversationViewProps>(
     userById = EMPTY_USER_MAP,
     currentUserId,
     onScrollRef,
+    onReadingHistoryChange,
     onPermissionDecision,
     branchName,
     isScheduled,
     scheduledRunAt,
     emptyStateMessage = 'No messages yet. Send a prompt to start the conversation.',
+    openingMessage,
     isActive = true,
     teammateEmoji,
     forceExpandAll = false,
@@ -163,10 +170,11 @@ export const ConversationView = React.memo<ConversationViewProps>(
     // The library owns the bottom lock and user escape detection. Even its
     // "instant" scroll waits for requestAnimationFrame, so layout corrections
     // also need to use that same state synchronously before the browser paints.
-    const { scrollRef, contentRef, scrollToBottom, stopScroll, state } = useStickToBottom({
-      initial: 'instant',
-      resize: 'instant',
-    });
+    const { scrollRef, contentRef, scrollToBottom, stopScroll, state, isAtBottom, isNearBottom } =
+      useStickToBottom({
+        initial: 'instant',
+        resize: 'instant',
+      });
 
     // Public scroll-to-bottom exposed via onScrollRef (button clicks) and the
     // resume-on-send wiring in SessionPanel. Wrap to a plain `() => void` so we
@@ -213,6 +221,12 @@ export const ConversationView = React.memo<ConversationViewProps>(
       }
     );
     const currentReactiveState = reactiveState?.sessionId === sessionId ? reactiveState : null;
+    const preview = useTranscriptPreview(
+      isActive ? sessionId : null,
+      currentUserId,
+      currentReactiveState
+    );
+    const transcript = preview ?? currentReactiveState;
 
     // Queued tasks belong to the queue drawer, not the conversation. They
     // haven't run yet — there's no message_range, no user-message row, no
@@ -224,18 +238,17 @@ export const ConversationView = React.memo<ConversationViewProps>(
     // every streaming chunk produced a fresh array → every downstream useMemo
     // depending on `tasks` would invalidate and rebuild.
     const tasks = useMemo(
-      () => (currentReactiveState?.tasks || []).filter((t) => t.status !== TaskStatus.QUEUED),
-      [currentReactiveState?.tasks]
+      () => (transcript?.tasks || []).filter((t) => t.status !== TaskStatus.QUEUED),
+      [transcript?.tasks]
     );
     const questionWidgetsRef = useRef<Message[]>(EMPTY_MESSAGES);
     const questionWidgets = useMemo(() => {
-      const next = Array.from(currentReactiveState?.messagesByTask.values() || []).flatMap(
-        (messages) =>
-          messages.filter(
-            (message) =>
-              message.type === 'widget_request' &&
-              message.metadata?.widget?.widget_type === 'questions'
-          )
+      const next = Array.from(transcript?.messagesByTask.values() || []).flatMap((messages) =>
+        messages.filter(
+          (message) =>
+            message.type === 'widget_request' &&
+            message.metadata?.widget?.widget_type === 'questions'
+        )
       );
       const previous = questionWidgetsRef.current;
       // An ordinary message patch must not invalidate every TaskBlock's props.
@@ -247,20 +260,25 @@ export const ConversationView = React.memo<ConversationViewProps>(
       }
       questionWidgetsRef.current = next;
       return next;
-    }, [currentReactiveState?.messagesByTask]);
+    }, [transcript?.messagesByTask]);
 
     // Land at the bottom on panel open / session switch once real content is
     // available. The scroll container itself remains mounted during loading,
     // avoiding the old placeholder→conversation layout swap and visible jump.
     const hasContent = tasks.length > 0 || pendingComposerSubmission !== null;
+    const readingHistory = isActive && hasContent && isAtBottom === false && !isNearBottom;
+    useEffect(() => {
+      onReadingHistoryChange?.(readingHistory);
+    }, [onReadingHistoryChange, readingHistory]);
     useLayoutEffect(() => {
       if (isActive && sessionId && hasContent) {
         handleScrollToBottom();
       }
     }, [isActive, sessionId, hasContent, handleScrollToBottom]);
 
-    const allStreamingMessages =
-      currentReactiveState?.streamingMessages || EMPTY_STREAMING_MESSAGES;
+    const allStreamingMessages = preview
+      ? EMPTY_STREAMING_MESSAGES
+      : currentReactiveState?.streamingMessages || EMPTY_STREAMING_MESSAGES;
     const loading = currentReactiveState ? currentReactiveState.loading : !!sessionId;
     const error = currentReactiveState?.error || null;
     const isTerminalError = !!currentReactiveState?.terminal;
@@ -313,7 +331,7 @@ export const ConversationView = React.memo<ConversationViewProps>(
     const lastTaskId = tasks.length > 0 ? tasks[tasks.length - 1].task_id : null;
     const lastTask = tasks.length > 0 ? tasks[tasks.length - 1] : null;
     const latestTaskPlan = useMemo(() => {
-      if (!lastTaskId || !lastTask || !currentReactiveState) return null;
+      if (preview || !lastTaskId || !lastTask || !currentReactiveState) return null;
       const persisted = currentReactiveState.messagesByTask.get(lastTaskId) || EMPTY_MESSAGES;
       const streaming = streamingMessagesByTask.get(lastTaskId);
       const persistedWithoutStreaming =
@@ -327,7 +345,7 @@ export const ConversationView = React.memo<ConversationViewProps>(
         ] as Message[]
       ).sort((a, b) => a.index - b.index);
       return buildTaskPlanViewModel(merged, lastTask.status);
-    }, [currentReactiveState, lastTask, lastTaskId, streamingMessagesByTask]);
+    }, [currentReactiveState, lastTask, lastTaskId, streamingMessagesByTask, preview]);
 
     useEffect(() => {
       onTaskPlanChange?.(latestTaskPlan);
@@ -396,43 +414,38 @@ export const ConversationView = React.memo<ConversationViewProps>(
     // All scroll writes share the library's live lock state, including the
     // pre-paint correction. A user who scrolls up remains free to read history.
 
-    if (error) {
+    const retry =
+      error && reactiveSession && !isTerminalError ? (
+        <Button
+          size="small"
+          loading={isReloading}
+          onClick={async () => {
+            setIsReloading(true);
+            try {
+              await reactiveSession.resync();
+            } finally {
+              setIsReloading(false);
+            }
+          }}
+        >
+          重新加载
+        </Button>
+      ) : undefined;
+    if (error && (isTerminalError || !tasks.length)) {
       // Deterministic escape hatch when auto-recovery (socket-reconnect resync,
       // TOKENS_REFRESHED_EVENT listener, visibility-change listener in
       // useSharedReactiveSession) didn't catch the error — e.g. the user
       // returns hours later and the only signal we'd otherwise act on was the
       // socket `connect` event that already happened with stale auth.
       return (
-        <Alert
-          type="error"
-          title="对话加载失败"
-          description={error}
-          showIcon
-          action={
-            reactiveSession && currentReactiveState && !isTerminalError ? (
-              <Button
-                size="small"
-                loading={isReloading}
-                onClick={async () => {
-                  setIsReloading(true);
-                  try {
-                    await reactiveSession.resync();
-                  } finally {
-                    setIsReloading(false);
-                  }
-                }}
-              >
-                重新加载
-              </Button>
-            ) : undefined
-          }
-        />
+        <Alert type="error" title="对话加载失败" description={error} showIcon action={retry} />
       );
     }
 
     return (
       <div
         ref={scrollRef}
+        className="disco-conversation-scroll"
         data-testid="conversation-scroll-container"
         style={{
           flex: 1,
@@ -440,21 +453,37 @@ export const ConversationView = React.memo<ConversationViewProps>(
           overflowX: 'hidden',
           padding: '12px 0',
           minHeight: 0,
-          overflowAnchor: 'none',
+          // When a bounded cached tail is replaced by the full transcript,
+          // the browser can anchor readers who have already scrolled up.
+          overflowAnchor: readingHistory ? 'auto' : 'none',
           // Keep the transcript and the fixed composer on the same visual
           // centreline even when Windows reserves space for a vertical
           // scrollbar on the conversation pane.
           scrollbarGutter: 'stable both-edges',
         }}
       >
-        <div ref={contentRef} className="disco-conversation-transcript">
-          {loading && tasks.length === 0 && !pendingComposerSubmission ? (
+        {error && <Alert type="warning" title="对话更新失败" action={retry} />}
+        <div
+          ref={contentRef}
+          className="disco-conversation-transcript"
+          data-photo-group=""
+          inert={!!preview || !!error}
+        >
+          {openingMessage ? (
+            <div className="disco-message-row is-assistant" data-testid="conversation-opening">
+              <div className="disco-message-surface">
+                <div className="disco-message-markdown">
+                  <MarkdownRenderer content={openingMessage} inline />
+                </div>
+              </div>
+            </div>
+          ) : loading && tasks.length === 0 && !pendingComposerSubmission ? (
             <div
               className="disco-conversation-placeholder is-loading"
               role="status"
               aria-label="正在加载对话"
             >
-              <Spin />
+              <Spin delay={120} />
             </div>
           ) : tasks.length === 0 && !pendingComposerSubmission ? (
             <div className="disco-conversation-placeholder is-empty" aria-hidden="true">
@@ -474,22 +503,22 @@ export const ConversationView = React.memo<ConversationViewProps>(
               isExpanded={forceExpandAll || expandedTaskIds.has(task.task_id)}
               onExpandChange={handleTaskExpandChange}
               sessionId={sessionId}
-              onPermissionDecision={onPermissionDecision}
+              onPermissionDecision={preview ? undefined : onPermissionDecision}
               branchName={branchName}
               isScheduled={isScheduled}
               scheduledRunAt={scheduledRunAt}
               streamingMessages={streamingMessagesByTask.get(task.task_id)}
-              taskMessages={
-                currentReactiveState?.messagesByTask.get(task.task_id) || EMPTY_MESSAGES
+              taskMessages={transcript?.messagesByTask.get(task.task_id) || EMPTY_MESSAGES}
+              taskMessagesLoaded={
+                !!preview || !!currentReactiveState?.loadedTaskIds.has(task.task_id)
               }
-              taskMessagesLoaded={!!currentReactiveState?.loadedTaskIds.has(task.task_id)}
               questionWidgets={questionWidgets}
               onLoadTaskMessages={handleLoadTaskMessages}
               onUnloadTaskMessages={handleUnloadTaskMessages}
               teammateEmoji={teammateEmoji}
               isLatestTask={taskIndex === tasks.length - 1}
-              client={client}
-              onOpenAgenticToolSettings={onOpenAgenticToolSettings}
+              client={preview ? null : client}
+              onOpenAgenticToolSettings={preview ? undefined : onOpenAgenticToolSettings}
             />
           ))}
           {pendingComposerSubmission && (
@@ -520,12 +549,12 @@ export const ConversationView = React.memo<ConversationViewProps>(
                 )}
               </div>
               <div className="disco-pending-composer-activity">
-                <Spin size="small" />
-                <Typography.Text type="secondary">
-                  {pendingComposerSubmission.activity === 'attachments'
-                    ? '正在准备附件，完成后开始处理'
-                    : '补充信息正在交给 Agent，不会打断当前任务'}
-                </Typography.Text>
+                <Spin
+                  size="small"
+                  aria-label={
+                    pendingComposerSubmission.activity === 'attachments' ? '准备附件' : '发送中'
+                  }
+                />
                 {pendingComposerSubmission.activity === 'attachments' &&
                   pendingComposerSubmission.uploadProgress !== null && (
                     <Progress

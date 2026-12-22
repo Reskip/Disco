@@ -1,0 +1,9 @@
+tests
+__pycache__
+*.pyc
+.env*
+data
+state
+audio
+transcripts
+spool

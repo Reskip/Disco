@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 describe('register-hooks MCP server secret redaction', () => {
   const source = readFileSync(new URL('./register-hooks.ts', import.meta.url), 'utf8');
-  const routesSource = readFileSync(new URL('./register-routes.ts', import.meta.url), 'utf8');
+  const routesSource = readFileSync(
+    new URL('./register-session-settings.ts', import.meta.url),
+    'utf8'
+  );
   const utilSource = readFileSync(
     new URL('./utils/mcp-header-secrets.ts', import.meta.url),
     'utf8'

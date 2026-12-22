@@ -4,11 +4,10 @@ import {
   WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION,
 } from '@disco-live/client';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { Button, Form, Input } from 'antd';
+import { Button, Form } from 'antd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AgenticToolConfigurationPicker,
-  INLINE_AGENTIC_CONFIGURATION,
   persistUserDefaultFromForm,
 } from './AgenticToolConfigurationPicker';
 
@@ -17,8 +16,7 @@ vi.mock('../../store/discoStore', () => ({
   useDiscoStore: (selector: (state: unknown) => unknown) =>
     selector({
       agenticToolSettingsByName: new Map([
-        ['claude-code', { inline_configuration_allowed: storeSettings.inlineAllowed }],
-        ['opencode', { inline_configuration_allowed: storeSettings.inlineAllowed }],
+        ['codex', { inline_configuration_allowed: storeSettings.inlineAllowed }],
       ]),
     }),
 }));
@@ -46,9 +44,9 @@ const makeClient = (presets: unknown[] = []) =>
 const userWithConfigDefault = {
   user_id: 'u1',
   default_agentic_config: {
-    'claude-code': {
-      modelConfig: { model: 'claude-sonnet-5' },
-      permissionMode: 'acceptEdits',
+    codex: {
+      modelConfig: { model: 'custom-model' },
+      permissionMode: 'auto',
     },
   },
 } as unknown as User;
@@ -60,10 +58,10 @@ const userWithoutDefault = {
 
 const teamPreset = {
   preset_id: 'p1',
-  tool: 'claude-code',
+  tool: 'codex',
   name: 'Team Preset',
   is_default: false,
-  configuration: { modelConfig: { model: 'claude-opus-4-8' }, permissionMode: 'auto' },
+  configuration: { modelConfig: { model: 'gpt-custom' }, permissionMode: 'auto' },
 };
 
 afterEach(() => {
@@ -72,7 +70,7 @@ afterEach(() => {
 
 function renderPicker(
   currentUser: User,
-  tool: AgenticToolName = 'claude-code',
+  tool: AgenticToolName = 'codex',
   presets: unknown[] = [],
   initialSource?: string
 ) {
@@ -104,7 +102,7 @@ describe('AgenticToolConfigurationPicker', () => {
         onFinish={onFinish}
       >
         <AgenticToolConfigurationPicker
-          tool="claude-code"
+          tool="codex"
           client={client}
           mcpServerById={new Map()}
           currentUser={owner}
@@ -127,7 +125,7 @@ describe('AgenticToolConfigurationPicker', () => {
     );
 
     rerender(<Harness owner={userWithConfigDefault} resolved />);
-    await screen.findByText(/My default · Claude Sonnet 5 — 1M · Accept edits/);
+    await screen.findByText(/My default · custom-model · On request/);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(onFinish).toHaveBeenCalledOnce());
@@ -137,9 +135,7 @@ describe('AgenticToolConfigurationPicker', () => {
   it('shows "My default" with resolved model + permission summary', async () => {
     renderPicker(userWithConfigDefault);
     await waitFor(() =>
-      expect(
-        screen.getByText(/My default · Claude Sonnet 5 — 1M · Accept edits/)
-      ).toBeInTheDocument()
+      expect(screen.getByText(/My default · custom-model · On request/)).toBeInTheDocument()
     );
   });
 
@@ -158,9 +154,9 @@ describe('AgenticToolConfigurationPicker', () => {
     const user = {
       user_id: 'u3',
       default_agentic_config: {},
-      default_agentic_selection: { 'claude-code': { source: 'preset', preset_id: 'p1' } },
+      default_agentic_selection: { codex: { source: 'preset', preset_id: 'p1' } },
     } as unknown as User;
-    renderPicker(user, 'claude-code', [teamPreset]);
+    renderPicker(user, 'codex', [teamPreset]);
     await waitFor(() => expect(screen.getByText(/My default · Team Preset/)).toBeInTheDocument());
     // Not forced into inline.
     expect(screen.queryByTestId('inline-config-form')).not.toBeInTheDocument();
@@ -170,7 +166,7 @@ describe('AgenticToolConfigurationPicker', () => {
     const user = {
       user_id: 'u4',
       default_agentic_config: {},
-      default_agentic_selection: { 'claude-code': { source: 'workspace_default' } },
+      default_agentic_selection: { codex: { source: 'workspace_default' } },
     } as unknown as User;
     renderPicker(user);
     await waitFor(() =>
@@ -180,7 +176,7 @@ describe('AgenticToolConfigurationPicker', () => {
   });
 
   it('preserves an explicit workspace default when built-in fallbacks are allowed', async () => {
-    renderPicker(userWithoutDefault, 'claude-code', [], WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION);
+    renderPicker(userWithoutDefault, 'codex', [], WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION);
 
     await waitFor(() =>
       expect(screen.getByTestId('selected-source')).toHaveTextContent(
@@ -198,7 +194,7 @@ describe('AgenticToolConfigurationPicker', () => {
       return (
         <Form form={form}>
           <AgenticToolConfigurationPicker
-            tool="claude-code"
+            tool="codex"
             client={makeClient([teamPreset])}
             mcpServerById={new Map()}
             currentUser={userWithoutDefault}
@@ -210,106 +206,6 @@ describe('AgenticToolConfigurationPicker', () => {
 
     render(<Harness />);
     await waitFor(() => expect(screen.getByTestId('selected-source')).toHaveTextContent('p1'));
-  });
-
-  it('does not expose an incomplete OpenCode workspace selection as My default', async () => {
-    const user = {
-      user_id: 'u-open-empty',
-      default_agentic_config: {},
-      default_agentic_selection: { opencode: { source: 'workspace_default' } },
-    } as unknown as User;
-
-    renderPicker(user, 'opencode');
-
-    await waitFor(() =>
-      expect(screen.getByTestId('selected-source')).toHaveTextContent(INLINE_AGENTIC_CONFIGURATION)
-    );
-    expect(screen.queryByText(/^My default/)).not.toBeInTheDocument();
-  });
-
-  it('preserves stored OpenCode inline config without allowing cross-owner edits', async () => {
-    const onFinish = vi.fn();
-    render(
-      <Form
-        initialValues={{
-          agenticToolPresetId: INLINE_AGENTIC_CONFIGURATION,
-          modelConfig: { mode: 'exact', provider: 'anthropic', model: 'claude-test' },
-          permissionMode: 'auto',
-          name: 'Before',
-        }}
-        onFinish={onFinish}
-      >
-        <AgenticToolConfigurationPicker
-          tool="opencode"
-          client={makeClient()}
-          modelCatalogClient={null}
-          mcpServerById={new Map()}
-          currentUser={userWithoutDefault}
-        />
-        <Form.Item name="name">
-          <Input aria-label="Unrelated field" />
-        </Form.Item>
-        <Button htmlType="submit">Save</Button>
-      </Form>
-    );
-
-    expect(
-      await screen.findByText('OpenCode model selection is unavailable for this execution owner')
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Stored configuration: anthropic\/claude-test/)).toBeInTheDocument();
-    expect(screen.queryByTestId('inline-config-form')).not.toBeInTheDocument();
-    expect(screen.queryByText('Customize for this session…')).not.toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText('Unrelated field'), { target: { value: 'After' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(onFinish).toHaveBeenCalledTimes(1));
-    expect(onFinish.mock.calls[0][0]).toMatchObject({
-      agenticToolPresetId: INLINE_AGENTIC_CONFIGURATION,
-      modelConfig: { mode: 'exact', provider: 'anthropic', model: 'claude-test' },
-      permissionMode: 'auto',
-      name: 'After',
-    });
-  });
-
-  it('prefers and summarizes a complete OpenCode workspace pair', async () => {
-    const workspacePreset = {
-      preset_id: 'opencode-workspace',
-      tool: 'opencode',
-      name: 'Workspace OpenCode',
-      is_default: true,
-      configuration: {
-        modelConfig: { mode: 'exact', provider: 'openai', model: 'gpt-test' },
-      },
-    };
-
-    renderPicker(userWithoutDefault, 'opencode', [workspacePreset]);
-
-    await waitFor(() =>
-      expect(screen.getByTestId('selected-source')).toHaveTextContent(
-        WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION
-      )
-    );
-    expect(
-      screen.getByText(/Workspace default · Workspace OpenCode · openai\/gpt-test/)
-    ).toBeInTheDocument();
-  });
-
-  it('disables legacy OpenCode presets that do not contain an exact pair', async () => {
-    renderPicker(userWithoutDefault, 'opencode', [
-      {
-        preset_id: 'legacy-preset',
-        tool: 'opencode',
-        name: 'Legacy preset',
-        is_default: false,
-        configuration: { permissionMode: 'yolo' },
-      },
-    ]);
-
-    await waitFor(() => expect(screen.getByTestId('inline-config-form')).toBeInTheDocument());
-    fireEvent.mouseDown(screen.getByRole('combobox'));
-    expect(screen.getByText('Legacy preset').closest('.ant-select-item-option')).toHaveClass(
-      'ant-select-item-option-disabled'
-    );
   });
 });
 
@@ -329,21 +225,19 @@ describe('persistUserDefaultFromForm', () => {
       },
     } as unknown as User;
 
-    await persistUserDefaultFromForm(client, user, 'gemini', {
-      permissionMode: 'acceptEdits',
+    await persistUserDefaultFromForm(client, user, 'codex', {
+      permissionMode: 'ask',
     });
 
     expect(patch).toHaveBeenCalledTimes(1);
     const [userId, payload] = patch.mock.calls[0];
     expect(userId).toBe('u9');
-    expect(payload.default_agentic_config.gemini).toEqual({
+    expect(payload.default_agentic_config.codex).toEqual({
       modelConfig: undefined,
-      permissionMode: 'acceptEdits',
+      permissionMode: 'ask',
     });
-    expect(payload.default_agentic_selection.gemini).toEqual({ source: 'inline' });
-    // Existing per-tool entries are preserved.
-    expect(payload.default_agentic_config.codex).toEqual({ permissionMode: 'auto' });
     expect(payload.default_agentic_selection.codex).toEqual({ source: 'inline' });
+    // Existing per-tool entries are preserved.
     expect(payload.default_agentic_config['claude-code']).toEqual({ permissionMode: 'plan' });
     expect(payload.default_agentic_selection['claude-code']).toEqual({
       source: 'workspace_default',

@@ -105,7 +105,7 @@ describe('stopSessionPreserveQueue', () => {
         } as never,
         session.session_id as never
       )
-    ).rejects.toThrow('removed experimental Claude Code CLI integration');
+    ).rejects.toThrow('执行引擎已停用');
 
     expect(requestTermination).not.toHaveBeenCalled();
   });
@@ -129,7 +129,7 @@ describe('stopSessionPreserveQueue', () => {
     const sessionsService = {
       get: vi.fn(async () => ({
         session_id: sessionId,
-        agentic_tool: 'claude-code',
+        agentic_tool: 'codex',
         status: 'running',
         ready_for_prompt: false,
         tasks: [runningTask.task_id],
@@ -188,7 +188,7 @@ describe('stopSessionPreserveQueue', () => {
     const sessionsService = {
       get: vi.fn(async () => ({
         session_id: sessionId,
-        agentic_tool: 'claude-code',
+        agentic_tool: 'codex',
         status: 'awaiting_input',
         ready_for_prompt: false,
         tasks: [awaitingInputTask.task_id],
@@ -249,7 +249,7 @@ describe('stopSessionPreserveQueue', () => {
     const sessionsService = {
       get: vi.fn(async () => ({
         session_id: sessionId,
-        agentic_tool: 'claude-code',
+        agentic_tool: 'codex',
         status: 'running',
         ready_for_prompt: false,
         tasks: [runningTask.task_id],

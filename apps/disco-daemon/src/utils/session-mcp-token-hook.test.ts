@@ -1,13 +1,5 @@
 import { resolveMultiTenancyConfig } from '@disco/core/config';
-import {
-  branches,
-  type Database,
-  generateId,
-  insert,
-  RepoRepository,
-  sessions,
-  shortId,
-} from '@disco/core/db';
+import { type Database, generateId, insert, sessions } from '@disco/core/db';
 import { feathers } from '@disco/core/feathers';
 import type { Session, SessionID } from '@disco/core/types';
 import jwt from 'jsonwebtoken';
@@ -44,35 +36,12 @@ function makeApp(session: Session) {
 
 async function seedSession(db: Database): Promise<Session> {
   const sessionId = generateId() as SessionID;
-  const repo = await new RepoRepository(db).create({
-    repo_id: generateId(),
-    slug: `slug-${shortId(sessionId)}`,
-    name: 'Hook Test Repo',
-    repo_type: 'remote',
-    remote_url: 'https://github.com/test/test.git',
-    local_path: '/tmp/test',
-    default_branch: 'main',
-  });
-  const branchId = generateId();
-  await insert(db, branches)
-    .values({
-      branch_id: branchId,
-      repo_id: repo.repo_id,
-      created_at: new Date(),
-      created_by: 'test-user',
-      name: 'main',
-      ref: 'main',
-      branch_unique_id: 1,
-      data: { path: '/tmp/test/wt', git_state: { ref_at_start: 'main' } },
-    })
-    .run();
   await insert(db, sessions)
     .values({
       session_id: sessionId,
       created_at: new Date(),
       status: 'idle',
-      agentic_tool: 'claude-code',
-      branch_id: branchId,
+      agentic_tool: 'codex',
       created_by: 'test-user',
       data: { genealogy: { children: [] }, contextFiles: [], tasks: [], git_state: {} },
     })
@@ -80,10 +49,9 @@ async function seedSession(db: Database): Promise<Session> {
 
   return {
     session_id: sessionId,
-    branch_id: branchId,
     created_by: 'test-user',
     status: 'idle',
-    agentic_tool: 'claude-code',
+    agentic_tool: 'codex',
   } as Session;
 }
 

@@ -5,11 +5,13 @@
  * Manages user authentication state and provides login/logout functions
  */
 
+import { isDefiniteAuthFailure, isTransientConnectionError } from '@disco/core/utils/errors';
 import type { User } from '@disco-live/client';
 import { createRestClient } from '@disco-live/client';
 import { useCallback, useEffect, useState } from 'react';
 import { getDaemonUrl } from '../config/daemon';
-import { isDefiniteAuthFailure, isTransientConnectionError } from '../utils/authErrors';
+import { discoStore } from '../store/discoStore';
+import { getCurrentTenantIdFromJwt, getCurrentUserIdFromJwt } from '../utils/authHeaders';
 import { isExpiringSoon, msUntilExpiry } from '../utils/jwtExpiry';
 import {
   dispatchTokensRefreshed,
@@ -20,12 +22,35 @@ import {
   TOKENS_REFRESHED_EVENT,
 } from '../utils/singleFlightRefresh';
 import {
+  ACCESS_TOKEN_KEY,
   clearTokens,
   getStoredAccessToken,
   getStoredRefreshToken,
   type RefreshResult,
   storeTokens,
 } from '../utils/tokenRefresh';
+import { clearViewOwner, setViewOwner, viewScope } from '../utils/viewCache';
+import { clearAuthenticatedUploadCache } from './useAuthenticatedUpload';
+
+// Only server-authenticated accounts can restore private views. Refreshing the
+// token for the same owner must not discard the live store or pending reads.
+function bindViews(user?: User | null) {
+  const before = viewScope();
+  if (user?.user_id && !user.must_change_password) {
+    setViewOwner(getDaemonUrl(), user.tenant_id ?? getCurrentTenantIdFromJwt() ?? '', user.user_id);
+  } else {
+    clearViewOwner();
+  }
+  if (before && before !== viewScope()) {
+    clearAuthenticatedUploadCache();
+    discoStore.getState().reset();
+  }
+}
+
+function endSession() {
+  bindViews(null);
+  clearTokens();
+}
 
 interface AuthState {
   user: User | null;
@@ -121,6 +146,7 @@ export function useAuth(): UseAuthReturn {
           // localStorage token until it expires even though React and the
           // socket already hold the fresh token.
           storeTokens(result.accessToken, result.refreshToken);
+          bindViews(result.user);
           resetRefreshFailureState();
 
           setState({
@@ -143,6 +169,7 @@ export function useAuth(): UseAuthReturn {
       if (storedRefreshToken) {
         try {
           const refreshResult = await refreshTokensSingleFlight(client, storedRefreshToken);
+          bindViews(refreshResult.user);
 
           setState({
             user: refreshResult.user,
@@ -171,6 +198,7 @@ export function useAuth(): UseAuthReturn {
       const client = await createRestClient(getDaemonUrl());
 
       if (!hasStoredTokens) {
+        bindViews(null);
         setState({
           user: null,
           accessToken: null,
@@ -184,7 +212,7 @@ export function useAuth(): UseAuthReturn {
       if (await authenticateWithStoredTokens(client)) return;
 
       // Both tokens invalid or expired — expected when refresh token hits its TTL.
-      clearTokens();
+      endSession();
       setState({
         user: null,
         accessToken: null,
@@ -204,7 +232,7 @@ export function useAuth(): UseAuthReturn {
 
       if (isDefiniteAuthFailure(error) && !isConnectionError) {
         console.error('Authentication failure, clearing tokens:', error);
-        clearTokens();
+        endSession();
       }
 
       setState({
@@ -221,6 +249,31 @@ export function useAuth(): UseAuthReturn {
   useEffect(() => {
     reAuthenticate();
   }, [reAuthenticate]);
+
+  useEffect(() => {
+    if (!state.authenticated || !state.user) return;
+    const owner = state.user.user_id;
+    const tenant = getCurrentTenantIdFromJwt();
+    const accountChanged = (event: StorageEvent) => {
+      if (event.key !== ACCESS_TOKEN_KEY && event.key !== null) return;
+      if (
+        getStoredAccessToken() &&
+        getCurrentUserIdFromJwt() === owner &&
+        getCurrentTenantIdFromJwt() === tenant
+      )
+        return;
+      bindViews(null);
+      setState({
+        user: null,
+        accessToken: null,
+        authenticated: false,
+        loading: false,
+        error: null,
+      });
+    };
+    window.addEventListener('storage', accountChanged);
+    return () => window.removeEventListener('storage', accountChanged);
+  }, [state.authenticated, state.user]);
 
   // Browser-lifecycle recovery, especially for mobile Safari/Chrome.
   //
@@ -389,6 +442,7 @@ export function useAuth(): UseAuthReturn {
     const handleRefreshed = (event: Event) => {
       const detail = (event as CustomEvent<RefreshResult>).detail;
       if (!detail) return;
+      bindViews(detail.user);
       setState((prev) => ({
         ...prev,
         accessToken: detail.accessToken,
@@ -411,7 +465,7 @@ export function useAuth(): UseAuthReturn {
   // only way to escape the resulting refresh/reconnect loop.
   useEffect(() => {
     const handleUnrecoverable = () => {
-      clearTokens();
+      endSession();
       setState({
         user: null,
         accessToken: null,
@@ -442,6 +496,7 @@ export function useAuth(): UseAuthReturn {
 
       // Store both access and refresh tokens
       storeTokens(result.accessToken, result.refreshToken);
+      bindViews(result.user);
 
       // Fresh session — clear any stale "refresh is dead" latch from a
       // previous login so the new refresh token isn't rejected before it
@@ -473,7 +528,7 @@ export function useAuth(): UseAuthReturn {
   };
 
   const logout = async () => {
-    clearTokens();
+    endSession();
     setState({
       user: null,
       accessToken: null,

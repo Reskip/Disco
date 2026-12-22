@@ -34,7 +34,7 @@ describe('SessionsService runtime workspace preload', () => {
     async ({ db }) => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'disco-session-preload-'));
       try {
-        const worktreesRoot = path.join(root, 'worktrees');
+        const worktreesRoot = path.join(root, 'users');
         const user = await createUser(db, {
           username: `preload-${generateId()}`,
           password: 'not-used-by-this-test',
@@ -95,7 +95,7 @@ describe('SessionsService runtime workspace preload', () => {
     async ({ db }) => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'disco-standalone-session-'));
       try {
-        const worktreesRoot = path.join(root, 'worktrees');
+        const worktreesRoot = path.join(root, 'users');
         const user = await createUser(db, {
           username: `standalone-${generateId()}`,
           password: 'not-used-by-this-test',
@@ -141,7 +141,7 @@ describe('SessionsService runtime workspace preload', () => {
     async ({ db }) => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'disco-session-profile-refresh-'));
       try {
-        const worktreesRoot = path.join(root, 'worktrees');
+        const worktreesRoot = path.join(root, 'users');
         const user = await createUser(db, {
           username: `refresh-${generateId()}`,
           password: 'not-used-by-this-test',

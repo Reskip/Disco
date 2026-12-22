@@ -7,7 +7,7 @@
  */
 
 import { accessSync, constants } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import type { DiscoConfig } from '@disco/core/config';
 // Shared with the daemon so CLI + daemon never drift on what "sandbox
 // available" means (functional userns probe, not just PATH presence).
@@ -34,7 +34,7 @@ export interface SandboxDiagnosis {
 
 /** Is an executable of this name resolvable on PATH? (no subprocess) */
 export function hasBinaryOnPath(name: string, pathEnv = process.env.PATH ?? ''): boolean {
-  for (const dir of pathEnv.split(':')) {
+  for (const dir of pathEnv.split(delimiter)) {
     if (!dir) continue;
     try {
       accessSync(join(dir, name), constants.X_OK);

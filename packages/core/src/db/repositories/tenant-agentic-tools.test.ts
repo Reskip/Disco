@@ -34,18 +34,18 @@ describe('TenantAgenticToolSettingsRepository', () => {
 
   dbTest('explicit null clears a secret without changing other fields', async ({ db }) => {
     const repository = new TenantAgenticToolSettingsRepository(db);
-    await repository.patch('claude-code', {
+    await repository.patch('codex', {
       connection: {
-        ANTHROPIC_API_KEY: 'secret',
-        ANTHROPIC_BASE_URL: 'https://example.invalid',
+        OPENAI_API_KEY: 'secret',
+        OPENAI_BASE_URL: 'https://example.invalid',
       },
     });
-    await repository.patch('claude-code', {
-      connection: { ANTHROPIC_API_KEY: null },
+    await repository.patch('codex', {
+      connection: { OPENAI_API_KEY: null },
     });
 
-    await expect(repository.find('claude-code')).resolves.toEqual({
-      connection: { ANTHROPIC_BASE_URL: 'https://example.invalid' },
+    await expect(repository.find('codex')).resolves.toEqual({
+      connection: { OPENAI_BASE_URL: 'https://example.invalid' },
     });
   });
 

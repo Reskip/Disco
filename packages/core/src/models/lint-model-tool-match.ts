@@ -10,35 +10,10 @@
 
 import type { AgenticToolName } from '../types/agentic-tool.js';
 
-/**
- * Family prefixes that identify a model as belonging to a specific tool.
- * Match rule: the (normalized) model ID `startsWith` one of the tool's
- * prefixes. Normalization strips a leading `models/` (Google's API form)
- * so e.g. `models/gemini-2.5-flash` matches `gemini-`. Keep entries lowercase.
- *
- * To extend: add a prefix here.
- */
-const TOOL_MODEL_PREFIXES: Partial<Record<AgenticToolName, readonly string[]>> = {
-  'claude-code': ['claude-'],
-  codex: ['gpt-', 'o1-', 'o1.', 'o3-', 'o3.', 'o4-', 'o4.', 'codex-'],
-  gemini: ['gemini-'],
-};
-
-/**
- * Tools that proxy/route to upstream providers (Anthropic, OpenAI, Google, ...).
- * A `claude-*` model on a Copilot session is legitimate — there is no useful
- * lint to perform. The validator returns `null` (no opinion) for these.
- */
-const UNOPINIONATED_TOOLS: ReadonlySet<AgenticToolName> = new Set([
-  'copilot',
-  'opencode',
-  'cursor',
-]);
-
 /** Result of a model/tool match check. `null` means "no opinion". */
 export type ModelToolMatch =
   | { match: 'ok'; tool: AgenticToolName; model: string }
-  | { match: 'mismatch'; tool: AgenticToolName; model: string; looksLike: AgenticToolName }
+  | { match: 'mismatch'; tool: AgenticToolName; model: string; looksLike: 'claude-code' | 'gemini' }
   | { match: 'unknown'; tool: AgenticToolName; model: string };
 
 /**
@@ -59,23 +34,10 @@ export function lintModelToolMatch(
   tool: AgenticToolName
 ): ModelToolMatch | null {
   if (!model) return null;
-  if (UNOPINIONATED_TOOLS.has(tool)) return null;
-  const normalized = normalizeModelId(model);
-
-  const requestedPrefixes = TOOL_MODEL_PREFIXES[tool];
-  if (requestedPrefixes?.some((p) => normalized.startsWith(p))) {
-    return { match: 'ok', tool, model };
-  }
-
-  for (const [otherTool, prefixes] of Object.entries(TOOL_MODEL_PREFIXES) as Array<
-    [AgenticToolName, readonly string[]]
-  >) {
-    if (otherTool === tool) continue;
-    if (prefixes.some((p) => normalized.startsWith(p))) {
-      return { match: 'mismatch', tool, model, looksLike: otherTool };
-    }
-  }
-
+  const id = normalizeModelId(model);
+  if (/^(?:gpt-|o[134][.-]|codex-)/.test(id)) return { match: 'ok', tool, model };
+  if (id.startsWith('claude-')) return { match: 'mismatch', tool, model, looksLike: 'claude-code' };
+  if (id.startsWith('gemini-')) return { match: 'mismatch', tool, model, looksLike: 'gemini' };
   return { match: 'unknown', tool, model };
 }
 

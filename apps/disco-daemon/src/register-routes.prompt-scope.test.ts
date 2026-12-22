@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 describe('prompt and widget transaction scopes', () => {
-  const source = readFileSync(join(__dirname, 'register-routes.ts'), 'utf8');
+  const source = ['register-turns', 'register-prompts', 'register-queue', 'register-actions']
+    .map((file) => readFileSync(join(__dirname, `${file}.ts`), 'utf8'))
+    .join('\n');
 
   it('uses the long-route identity scope and short Task repository units for prompt admission', () => {
     const promptStart = source.indexOf("'/sessions/:id/prompt'");

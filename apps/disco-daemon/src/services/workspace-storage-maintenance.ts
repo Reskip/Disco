@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path';
 import { resolveDiscoUserWorkspaceDirectory } from '@disco/core';
-import { type DiscoConfig, getWorktreesRoot, resolveMultiTenancyConfig } from '@disco/core/config';
+import { type DiscoConfig, getUserWorkspacesRoot, resolveMultiTenancyConfig } from '@disco/core/config';
 import {
   and,
   eq,
@@ -67,7 +67,7 @@ export class WorkspaceStorageMaintenance {
     const owners = (await runWithTenantDatabaseScope(this.db, tenantId, (db) =>
       select(db, { id: users.user_id, data: users.data }).from(users).all()
     )) as Array<{ id: UserID; data: { preferences?: UserPreferences } }>;
-    const worktreesRoot = resolve(getWorktreesRoot(tenantId));
+    const worktreesRoot = resolve(getUserWorkspacesRoot(tenantId));
     for (const owner of owners) {
       if (!shouldContinue()) break;
       const retentionDays = resolveIntermediateRetentionDays(

@@ -65,7 +65,9 @@ function captureMessageHooks(existing: Message) {
     messagesService: {
       findByIdForScopeCheck,
     } as unknown as RegisterHooksContext['messagesService'],
-    sessionsService: {} as RegisterHooksContext['sessionsService'],
+    sessionsService: {
+      get: async () => ({ session_id: existing.session_id, created_by: 'user-1' }),
+    } as unknown as RegisterHooksContext['sessionsService'],
     boardsService: undefined,
     branchRepository: {} as RegisterHooksContext['branchRepository'],
     usersRepository: {} as RegisterHooksContext['usersRepository'],
@@ -85,6 +87,7 @@ async function runRegisteredMessageHooks(
     path: 'messages',
     method,
     id: 'message-1',
+    service: { get: async () => ({ session_id: 'session-1', message_id: 'message-1' }) },
     data,
     params: {
       provider: 'rest',

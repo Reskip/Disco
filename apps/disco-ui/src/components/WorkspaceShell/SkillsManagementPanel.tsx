@@ -14,6 +14,7 @@ type SkillSourceFilter = 'all' | 'codex-sync' | 'disco-local';
 type SkillStatusFilter = 'all' | 'enabled' | 'disabled';
 
 interface SkillsManagementPanelProps {
+  showOfficial: boolean;
   skills: CodexSkillCatalogEntry[];
   skillsLoading: boolean;
   skillsError: string | null;
@@ -29,14 +30,15 @@ interface SkillsManagementPanelProps {
   onRefreshShared: () => void;
 }
 
-function SkillSourceTag({ source }: { source: CodexSkillCatalogEntry['source'] }) {
-  if (source === 'disco-local') return <Tag color="gold">Disco 本地</Tag>;
-  if (source === 'agent-generated') return <Tag color="purple">智能体生成</Tag>;
-  return <Tag>Codex 官方同步</Tag>;
+function SkillSourceTag({ skill }: { skill: CodexSkillCatalogEntry }) {
+  if (skill.source === 'codex-sync') return <Tag>Codex 官方同步</Tag>;
+  if (skill.agent) return <Tag title={skill.agent.name}>智能体 · {skill.agent.name}</Tag>;
+  return <Tag color="gold">账号通用</Tag>;
 }
 
 export function SkillsManagementPanel({
   skills,
+  showOfficial,
   skillsLoading,
   skillsError,
   onDismissError,
@@ -57,14 +59,14 @@ export function SkillsManagementPanel({
   const [uninstallConfirmation, setUninstallConfirmation] = useState('');
   const [uninstalling, setUninstalling] = useState(false);
   const normalizedSearch = search.trim().toLocaleLowerCase();
-  const sharedSkills = useMemo(
-    () => skills.filter((skill) => skill.source !== 'agent-generated'),
-    [skills]
+  const accountSkills = useMemo(
+    () => skills.filter((skill) => showOfficial || skill.source !== 'codex-sync'),
+    [skills, showOfficial]
   );
   const visibleSkills = useMemo(
     () =>
-      sharedSkills.filter((skill) => {
-        if (skillSourceFilter !== 'all' && skill.source !== skillSourceFilter) return false;
+      accountSkills.filter((skill) => {
+        if (showOfficial && skillSourceFilter !== 'all' && (skill.source === 'codex-sync' ? 'codex-sync' : 'disco-local') !== skillSourceFilter) return false;
         if (skillStatusFilter === 'enabled' && !skill.enabled) return false;
         if (skillStatusFilter === 'disabled' && skill.enabled) return false;
         if (!normalizedSearch) return true;
@@ -72,7 +74,7 @@ export function SkillsManagementPanel({
           .toLocaleLowerCase()
           .includes(normalizedSearch);
       }),
-    [normalizedSearch, sharedSkills, skillSourceFilter, skillStatusFilter]
+    [normalizedSearch, showOfficial, accountSkills, skillSourceFilter, skillStatusFilter]
   );
   useEffect(() => {
     if (visibleSkills.some((skill) => skill.id === selectedSkillId)) return;
@@ -81,18 +83,14 @@ export function SkillsManagementPanel({
   }, [selectedSkillId, visibleSkills]);
 
   const selectedSkill = visibleSkills.find((skill) => skill.id === selectedSkillId) ?? null;
-  const enabledSkillCount = sharedSkills.filter((skill) => skill.enabled && skill.available).length;
-  const availableSkillCount = sharedSkills.filter((skill) => skill.available).length;
+  const enabledSkillCount = accountSkills.filter((skill) => skill.enabled && skill.available).length;
+  const availableSkillCount = accountSkills.filter((skill) => skill.available).length;
 
   return (
     <div className="disco-settings-scroll-pane disco-capability-center">
       <header className="disco-capability-heading">
         <div>
           <Typography.Title level={4}>技能管理</Typography.Title>
-          <Typography.Paragraph type="secondary">
-            管理所有账号共享的 Codex 同步技能与 Disco
-            本地技能。智能体自己的设定、记忆和能力请从该智能体的“编辑智能体”进入。
-          </Typography.Paragraph>
         </div>
       </header>
 
@@ -107,9 +105,9 @@ export function SkillsManagementPanel({
         />
       )}
 
-      <section className="disco-capability-workspace" aria-label="共享技能库">
-        <div className="disco-capability-toolbar">
-          <Segmented
+      <section className="disco-capability-workspace" aria-label="技能库">
+        <div className={`disco-capability-toolbar ${showOfficial ? "" : "is-personal"}`}>
+          {showOfficial && <Segmented
             value={skillSourceFilter}
             onChange={(value) => onSkillSourceFilterChange(value as SkillSourceFilter)}
             options={[
@@ -117,7 +115,7 @@ export function SkillsManagementPanel({
               { label: 'Codex', value: 'codex-sync' },
               { label: 'Disco', value: 'disco-local' },
             ]}
-          />
+          />}
           <Segmented
             value={skillStatusFilter}
             onChange={(value) => setSkillStatusFilter(value as SkillStatusFilter)}
@@ -136,7 +134,7 @@ export function SkillsManagementPanel({
           />
           <Button
             type="text"
-            aria-label="刷新共享技能"
+            aria-label="刷新技能"
             icon={<ReloadOutlined />}
             loading={skillsLoading}
             onClick={onRefreshShared}
@@ -147,7 +145,6 @@ export function SkillsManagementPanel({
             <b>{enabledSkillCount}</b> 项启用
           </span>
           <span>{availableSkillCount} 项可用</span>
-          <span>Codex 官方技能由管理员管理；Disco 技能由安装者或管理员管理</span>
         </div>
         <Spin spinning={skillsLoading}>
           <div
@@ -155,11 +152,11 @@ export function SkillsManagementPanel({
               mobileDetailOpen ? 'is-mobile-detail' : 'is-mobile-list'
             }`}
           >
-            <ul className="disco-skill-dense-list" aria-label="共享技能列表">
+            <ul className="disco-skill-dense-list" aria-label="技能列表">
               {visibleSkills.length === 0 && !skillsLoading ? (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={search ? '没有符合条件的技能' : '尚未发现共享技能'}
+                  description={search ? '没有符合条件的技能' : '尚未发现技能'}
                 />
               ) : (
                 visibleSkills.map((skill) => (
@@ -177,7 +174,7 @@ export function SkillsManagementPanel({
                       }}
                     >
                       <span className="disco-skill-row-icon" aria-hidden>
-                        {skill.source === 'disco-local' ? (
+                        {skill.source !== 'codex-sync' ? (
                           <AppstoreOutlined />
                         ) : (
                           <CloudSyncOutlined />
@@ -186,14 +183,14 @@ export function SkillsManagementPanel({
                       <span className="disco-skill-row-copy">
                         <span>
                           <strong>{skill.name}</strong>
-                          <SkillSourceTag source={skill.source} />
+                          <SkillSourceTag skill={skill} />
                         </span>
                         <small>{skill.unavailable_reason || skill.description || '暂无说明'}</small>
                       </span>
                     </button>
                     <Switch
                       size="small"
-                      aria-label={`启用 ${skill.name}`}
+                      aria-label={`启用 ${skill.name}${skill.agent ? " · " + skill.agent.name : ""}`}
                       checked={skill.enabled}
                       loading={togglingId === skill.id}
                       disabled={!canManageSkill(skill) || !skill.available || togglingId !== null}
@@ -203,7 +200,7 @@ export function SkillsManagementPanel({
                 ))
               )}
             </ul>
-            <aside className="disco-capability-detail" aria-label="共享技能详情">
+            <aside className="disco-capability-detail" aria-label="技能详情">
               <Button
                 type="text"
                 className="disco-capability-mobile-back"
@@ -217,7 +214,7 @@ export function SkillsManagementPanel({
                 <>
                   <div className="disco-capability-detail-title">
                     <span className="disco-capability-card-icon" aria-hidden>
-                      {selectedSkill.source === 'disco-local' ? (
+                      {selectedSkill.source !== 'codex-sync' ? (
                         <AppstoreOutlined />
                       ) : (
                         <CloudSyncOutlined />
@@ -225,7 +222,7 @@ export function SkillsManagementPanel({
                     </span>
                     <div>
                       <Typography.Title level={5}>{selectedSkill.name}</Typography.Title>
-                      <SkillSourceTag source={selectedSkill.source} />
+                      <SkillSourceTag skill={selectedSkill} />
                     </div>
                   </div>
                   <Typography.Paragraph type="secondary">

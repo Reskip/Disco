@@ -487,6 +487,15 @@ export const githubInstallStates = sqliteTable(
   })
 );
 
+// One change stamp per changed session. Keep this separate from session
+// activity and message rows so polling never changes their ordering.
+export const dialogueChanges = sqliteTable('dialogue_changes', {
+  session_id: text('session_id', { length: 36 })
+    .primaryKey()
+    .references(() => sessions.session_id, { onDelete: 'cascade' }),
+  revision: text('revision').notNull(),
+});
+
 /**
  * Messages table - Conversation messages within sessions
  *
@@ -496,6 +505,8 @@ export const githubInstallStates = sqliteTable(
 export const messages = sqliteTable(
   'messages',
   {
+    // Database-maintained identity of the committed message contents. Legacy rows start at null.
+    dialogue_revision: text('dialogue_revision'),
     // Primary identity
     message_id: text('message_id', { length: 36 }).primaryKey(),
     created_at: t.timestamp('created_at').notNull(),
@@ -557,6 +568,7 @@ export const messages = sqliteTable(
     taskMessageIdIdx: index('messages_task_message_id_idx').on(table.task_id, table.message_id),
     sessionIndexIdx: index('messages_session_index_idx').on(table.session_id, table.index),
     timestampIdx: index('messages_timestamp_idx').on(table.timestamp),
+    sessionCreatedIdx: index('messages_session_created_idx').on(table.session_id, table.created_at),
     sessionTimestampIdx: index('messages_session_timestamp_idx').on(
       table.session_id,
       table.timestamp

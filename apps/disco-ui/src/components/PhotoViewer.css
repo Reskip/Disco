@@ -1,0 +1,150 @@
+/* biome-ignore-all lint/plugin/noFirstPartyCss: Ant's portalled image controls need responsive touch targets, overlay and safe-area selectors. */
+/* biome-ignore-all lint/plugin/noHardcodedCssColor: The full-screen photographic lightbox intentionally uses the same neutral dark surround in both themes. */
+.disco-image-preview {
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+.disco-image-preview .ant-image-preview-mask {
+  background: rgba(20, 21, 25, 0.91);
+}
+/* Fit to the actual stage. Give the toolbar its own space instead of
+   reserving its height twice, and only make room for arrows in a series. */
+.disco-image-preview .ant-image-preview-body {
+  top: max(12px, env(safe-area-inset-top));
+  bottom: calc(76px + env(safe-area-inset-bottom));
+}
+.disco-image-preview .ant-image-preview-body:has(.photo-title) {
+  top: max(48px, env(safe-area-inset-top));
+}
+.disco-image-preview .ant-image-preview-body .ant-image-preview-img {
+  max-width: calc(100% - 24px);
+  max-height: 100%;
+}
+.disco-image-preview .ant-image-preview-body:has(.photo-title) .ant-image-preview-img {
+  max-width: calc(100% - 120px);
+}
+.disco-image-preview .ant-image-preview-footer {
+  bottom: max(18px, env(safe-area-inset-bottom));
+  transform: none;
+  inset-inline: 0;
+  margin: auto;
+  width: fit-content;
+  z-index: 1;
+}
+.photo-actions,
+.photo-navigation,
+.photo-progress {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.photo-actions,
+.photo-progress {
+  padding: 5px 8px;
+  background: rgb(46 48 54 / 96%);
+  color: #e9ebef;
+  border: 1px solid #505158;
+  border-radius: 28px;
+  font-size: 14px;
+}
+.photo-actions :is(button, a),
+.photo-navigation button,
+.photo-progress button {
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  min-width: 36px;
+  height: 36px;
+  font: inherit;
+  border-radius: 20px;
+  cursor: pointer;
+}
+.photo-actions :is(button, a):hover,
+.photo-navigation button:hover {
+  background: rgb(170 171 174 / 19%);
+}
+.photo-navigation button:disabled,
+.photo-actions button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.photo-actions .photo-navigation {
+  margin-inline: 8px;
+  color: #d9bd86;
+}
+.photo-actions .photo-navigation button {
+  position: fixed;
+  top: calc(50% - 21px);
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: rgb(46 48 54 / 94%);
+  color: #e9ebef;
+}
+.photo-actions .photo-navigation button:first-child {
+  left: 12px;
+}
+.photo-actions .photo-navigation button:last-child {
+  right: 12px;
+}
+.photo-actions .photo-navigation button:enabled:hover {
+  background: #505158;
+}
+.photo-title,
+.disco-image-preview .photo-progress {
+  position: absolute;
+  max-width: 76vw;
+  z-index: 1;
+}
+.disco-image-preview .photo-title {
+  top: -34px;
+  color: #e9ebef;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.photo-progress {
+  padding-inline: 14px;
+  min-height: 36px;
+  gap: 10px;
+  font-size: 13px;
+}
+.photo-progress progress {
+  width: min(16vw, 110px);
+  height: 6px;
+  accent-color: #d9bd86;
+}
+.photo-progress button {
+  color: #d9bd86;
+}
+.disco-image-preview .photo-progress {
+  bottom: 10px;
+}
+@media (max-width: 660px) {
+  .disco-image-preview .ant-image-preview-body .ant-image-preview-img,
+  .disco-image-preview .ant-image-preview-body:has(.photo-title) .ant-image-preview-img {
+    max-width: 100%;
+  }
+  .photo-actions {
+    gap: 0;
+    padding-inline: 4px;
+  }
+  .photo-actions .photo-navigation {
+    margin-inline: 0;
+  }
+  .photo-actions .photo-navigation button {
+    position: static;
+    height: 34px;
+    width: 32px;
+  }
+  .photo-actions :is(button, a) {
+    min-width: 30px;
+    padding-inline: 4px;
+  }
+}

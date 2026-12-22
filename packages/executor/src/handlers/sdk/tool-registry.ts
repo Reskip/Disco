@@ -19,7 +19,7 @@ import type { DiscoClient } from '../../services/feathers-client.js';
 /**
  * Tool identifier
  */
-export type Tool = 'claude-code' | 'gemini' | 'codex' | 'opencode' | 'copilot' | 'cursor';
+export type Tool = 'codex';
 
 /**
  * Tool runner function - executes via Feathers WebSocket
@@ -71,10 +71,7 @@ export interface AgenticToolAuxiliaryAdapter {
   ): Promise<ExecutorResult>;
 }
 
-const auxiliaryAdapters: Partial<Record<Tool, () => Promise<AgenticToolAuxiliaryAdapter>>> = {
-  opencode: async () =>
-    (await import('@disco/agentic-tool-opencode/runtime')).OPENCODE_AUXILIARY_ADAPTER,
-};
+const auxiliaryAdapters: Partial<Record<Tool, () => Promise<AgenticToolAuxiliaryAdapter>>> = {};
 
 /**
  * Tool registry - centralized configuration for all tools
@@ -197,95 +194,12 @@ export class ToolRegistry {
  * Initialize tool registry with all available tools
  */
 export async function initializeToolRegistry(): Promise<void> {
-  // Import all tool handlers
-  const [claude, codex, opencode, copilot] = await Promise.all([
-    import('./claude.js'),
-    import('./codex.js'),
-    import('./opencode.js'),
-    import('./copilot.js'),
-  ]);
-
-  // Register Claude Code
-  ToolRegistry.register({
-    tool: 'claude-code',
-    name: getAgenticToolIntegration('claude-code').displayName,
-    apiKeyEnvVar: getAgenticToolIntegration('claude-code').apiKeyName!,
-    runner: claude.executeClaudeCodeTask,
-  });
-
+  const codex = await import('./codex.js');
   // Register Codex
   ToolRegistry.register({
     tool: 'codex',
     name: getAgenticToolIntegration('codex').displayName,
     apiKeyEnvVar: getAgenticToolIntegration('codex').apiKeyName!,
     runner: codex.executeCodexTask,
-  });
-
-  // Register Gemini
-  ToolRegistry.register({
-    tool: 'gemini',
-    name: getAgenticToolIntegration('gemini').displayName,
-    apiKeyEnvVar: getAgenticToolIntegration('gemini').apiKeyName!,
-    runner: async (params) => {
-      try {
-        const gemini = await import('./gemini.js');
-        return await gemini.executeGeminiTask(params);
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          (error.message.includes('@google/gemini-cli-core') ||
-            (error as NodeJS.ErrnoException).code === 'ERR_MODULE_NOT_FOUND')
-        ) {
-          throw new Error(
-            'Gemini support is not installed on this Disco instance. ' +
-              'See https://disco.live/guide/extended-install#agentic-tools',
-            { cause: error }
-          );
-        }
-        throw error;
-      }
-    },
-  });
-
-  // Register OpenCode
-  ToolRegistry.register({
-    tool: 'opencode',
-    name: getAgenticToolIntegration('opencode').displayName,
-    apiKeyEnvVar: getAgenticToolIntegration('opencode').apiKeyName ?? 'NONE',
-    runner: opencode.executeOpenCodeTask,
-  });
-
-  // Register Copilot
-  ToolRegistry.register({
-    tool: 'copilot',
-    name: getAgenticToolIntegration('copilot').displayName,
-    apiKeyEnvVar: getAgenticToolIntegration('copilot').apiKeyName!, // Note: execution also accepts GH_TOKEN / GITHUB_TOKEN aliases
-    runner: copilot.executeCopilotTask,
-  });
-
-  // Register Cursor SDK (beta). Load it only when selected so Cursor remains optional.
-  ToolRegistry.register({
-    tool: 'cursor',
-    name: getAgenticToolIntegration('cursor').displayName,
-    apiKeyEnvVar: getAgenticToolIntegration('cursor').apiKeyName!,
-    runner: async (params) => {
-      try {
-        const cursor = await import('./cursor.js');
-        return await cursor.executeCursorTask(params);
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          (error.message.includes('@cursor/sdk') ||
-            (error as NodeJS.ErrnoException).code === 'ERR_MODULE_NOT_FOUND')
-        ) {
-          throw new Error(
-            'Cursor SDK support is not installed on this Disco instance. ' +
-              'See https://disco.live/guide/extended-install#agentic-tools',
-            { cause: error }
-          );
-        }
-        throw error;
-      }
-    },
   });
 }

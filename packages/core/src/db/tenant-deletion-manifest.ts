@@ -192,13 +192,13 @@ function isBlockingOnDelete(onDelete: string | undefined): boolean {
   return onDelete === undefined || onDelete === 'no action' || onDelete === 'restrict';
 }
 
-/**
- * Blocking and cascading edges both order a child before its parent. SET NULL
- * and SET DEFAULT edges are deliberately excluded: they do not block deletion,
- * and the schema contains cycles through those actions.
- */
-function isOrderingOnDelete(onDelete: string | undefined): boolean {
-  return isBlockingOnDelete(onDelete) || onDelete === 'cascade';
+// The import order is the reverse of deletion. Immediate references must also
+// order their parent first on import, even when ON DELETE would merely set NULL.
+export function isImmediateTenantReference(child: string, parent: string): boolean {
+  return (
+    (parent === 'agents' && (child === 'sessions' || child === 'schedules')) ||
+    (child === 'dialogue_changes' && parent === 'sessions')
+  );
 }
 
 let cachedTableMetas: Map<string, TableMeta> | null = null;
@@ -350,8 +350,13 @@ function orderChildrenFirst(
     const meta = metas.get(entry.name);
     if (!meta) continue;
     for (const fk of meta.foreignKeys) {
-      if (!isOrderingOnDelete(fk.onDelete)) continue;
       const parent = fk.parentTable;
+      if (
+        !isBlockingOnDelete(fk.onDelete) &&
+        fk.onDelete !== 'cascade' &&
+        !isImmediateTenantReference(entry.name, parent)
+      )
+        continue;
       if (parent === entry.name) {
         throw new Error(
           `Self-referential blocking or cascading foreign key on ${entry.name}; tenant deletion order cannot be derived`

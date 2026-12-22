@@ -27,6 +27,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   DISCO_MCP_METHOD_NAMES,
   isPathInsideDiscoUserWorkspace,
@@ -58,6 +59,7 @@ import type {
 import {
   buildUploadAttachmentPrompt,
   getDefaultPermissionMode,
+  HOME_WIDGET_INTRO_V1,
   inferPublishedFileMimeType,
   parseUploadAttachmentPrompt,
 } from '@disco/core/types';
@@ -93,6 +95,7 @@ import {
   getCodexHomeCandidates,
   resolveDiscoCodexRuntimeHome,
 } from './runtime-environment.js';
+import { studioInstructions } from './widget-studio.js';
 
 export {
   buildDiscoCodexChildEnvironment,
@@ -116,6 +119,10 @@ import {
 } from './generated-artifact-publication.js';
 import { buildCodexHttpsTransportConfig } from './https-transport.js';
 import {
+  buildDiscoKnowledgeAccessBoundary,
+  buildDiscoKnowledgeInstruction,
+} from './knowledge-access-boundary.js';
+import {
   codexSubscriptionAuthUserMessage,
   isCodexSubscriptionAuthError,
 } from './provider-auth-error.js';
@@ -123,6 +130,7 @@ import {
   CodexRolloutUsageMonitor,
   extractLatestContextUsageFromRollout,
 } from './rollout-usage-monitor.js';
+import { parsedOutputValues } from './tool-output.js';
 import {
   extractCodexContextSnapshotFromEvent,
   extractCodexTokenCountUsageFromEvent,
@@ -207,29 +215,31 @@ export function buildDiscoRuntimeAccessBoundary(userWorkspaceRoot: string): stri
 当前用户目录：\`${currentUserRoot}\`
 用户目录根：\`${usersRoot}\`
 
-可以访问当前用户目录内的全部内容，也可以访问其他普通本机目录。不要访问用户目录根下属于其他 Disco 用户的目录；以最终解析后的路径为准。
+可读写本人和普通本机目录，禁止访问其他 Disco 用户目录，按最终路径判定。${buildDiscoKnowledgeAccessBoundary()}
 
-本规则仅用于当前运行，不要写入智能体的人格、记忆或技能。`;
+仅本次有效，勿写入人格、记忆或技能。`;
 }
 
 export function buildDiscoManagedLifecycleInstruction(
-  options: { agentSession: boolean } = { agentSession: true }
+  options: { agentSession: boolean; widgetStudio?: boolean } = { agentSession: true }
 ): string {
   return `# Disco 托管操作
 
-安装、更新或自生成技能时，使用本次运行提供的 Disco 托管技能方法；不要直接写入技能目录或 Codex Runtime Home。${options.agentSession ? '默认目标是当前智能体。' : '默认目标是当前用户的 Disco 共享技能。'}
+技能增改用 Disco 托管方法，勿直写技能目录或 Codex Runtime Home。${options.agentSession ? '默认目标是当前智能体。' : '默认目标是当前用户的 Disco 账号通用技能。'}
 
 ${options.agentSession ? `使用 Disco 托管记忆方法；不要通过 Shell 直接修改长期记忆文件。\n\n${buildAgentLearningInstruction()}` : '独立会话不保存人格或长期记忆。'}
 
-交付文件须调用 Disco 托管文件发布方法并成功返回；只写文件名或路径不算交付。
+${buildDiscoKnowledgeInstruction()}
+
+文件须经 Disco 托管发布成功方可交付。
 
 临时预览和缓存放 .disco/tmp/ 按设置清理；上传、源文件及成果另存。
 
-提问用 ${DISCO_MCP_METHOD_NAMES.askQuestions} 显示卡片，勿用 request_user_input / AskUserQuestion。等待状态不代表作答或批准；继续独立工作，依赖答案时结束本轮，用户提交后自动继续。勿重复列题，凭据用环境变量表单。
+${options.widgetStudio ? '控件编辑使用普通对话收集需求和确认方案。直接在聊天中提问、等用户回复，不调用问答卡和独立表单。' : `提问用 ${DISCO_MCP_METHOD_NAMES.askQuestions} 显示卡片，勿用 request_user_input / AskUserQuestion。等待状态不代表作答或批准；继续独立工作，依赖答案时结束本轮，用户提交后自动继续。勿重复列题，凭据用环境变量表单。`}
 
 Windows PowerShell 读写文本时显式指定 UTF-8。
 
-具体方法名和输入结构以当前 Disco 工具目录为准。`;
+方法与参数见 Disco 工具目录。`;
 }
 
 export type CompletedToolUse = {
@@ -286,29 +296,6 @@ function parsePublicationPayload(value: unknown): UploadPromptAttachment[] {
   });
 }
 
-function publicationPayloadsFromOutput(output: CompletedToolUse['output']): unknown[] {
-  if (typeof output === 'string') {
-    try {
-      return [JSON.parse(output) as unknown];
-    } catch {
-      return [];
-    }
-  }
-  if (!Array.isArray(output)) return [];
-  const values: unknown[] = [];
-  for (const block of output) {
-    if (!block || typeof block !== 'object') continue;
-    const text = (block as Record<string, unknown>).text;
-    if (typeof text !== 'string') continue;
-    try {
-      values.push(JSON.parse(text) as unknown);
-    } catch {
-      // Only the structured JSON marker from disco_files_publish is trusted.
-    }
-  }
-  return values;
-}
-
 function isExplicitPublicationToolUse(toolUse: CompletedToolUse): boolean {
   const operation = toolUse.name.split('.').at(-1);
   return (
@@ -325,7 +312,7 @@ export function extractExplicitlyPublishedAttachments(
   for (const toolUse of toolUses) {
     if (toolUse.status === 'failed' || toolUse.status === 'error') continue;
     if (!isExplicitPublicationToolUse(toolUse)) continue;
-    for (const payload of publicationPayloadsFromOutput(toolUse.output)) {
+    for (const payload of parsedOutputValues(toolUse.output)) {
       for (const attachment of parsePublicationPayload(payload)) {
         attachments.set(attachment.ref, attachment);
       }
@@ -339,9 +326,7 @@ export function countFailedExplicitPublications(toolUses: ReadonlyArray<Complete
   for (const toolUse of toolUses) {
     if (!isExplicitPublicationToolUse(toolUse)) continue;
     if (toolUse.status === 'started' || toolUse.status === 'in_progress') continue;
-    const published = publicationPayloadsFromOutput(toolUse.output).flatMap(
-      parsePublicationPayload
-    );
+    const published = parsedOutputValues(toolUse.output).flatMap(parsePublicationPayload);
     if (toolUse.status === 'failed' || toolUse.status === 'error' || published.length === 0) {
       failed += 1;
     }
@@ -383,6 +368,14 @@ function methodFailureIdentity(toolUse: CompletedToolUse): { key: string; displa
       : undefined;
   const displayName = nestedName ?? toolUse.name;
   const methodInput = nestedName ? (toolUse.input.arguments ?? {}) : toolUse.input;
+  // One editing session targets one card. Retrying a visual patch with a
+  // corrected title or code supersedes the failed draft, never a data change.
+  if (toolUse.name === 'disco.disco_widget_preview') {
+    const fields = Object.keys(toolUse.input).sort();
+    if (fields.length && fields.every((field) => ['ui', 'name', 'render'].includes(field))) {
+      return { key: `${displayName}\u0000visual:${fields.join(',')}`, displayName };
+    }
+  }
   // A corrected summary completes the same review even when its payload differs.
   // Keep task and phase separate: inspecting or reviewing another task cannot
   // recover a failed complete. Other methods still require identical arguments.
@@ -412,6 +405,14 @@ export function unrecoveredMethodFailureNames(toolUses: ReadonlyArray<CompletedT
   for (let index = toolUses.length - 1; index >= 0; index -= 1) {
     const toolUse = toolUses[index]!;
     if (isExplicitPublicationToolUse(toolUse)) continue;
+    // A widget source lookup is a read-only probe. The activity log retains
+    // its error. It is not evidence that a draft, a write or an upload failed.
+    if (
+      toolUse.name === 'disco.disco_widget_find' ||
+      (toolUse.name === 'disco.disco_execute_tool' &&
+        toolUse.input.tool_name === 'disco_widget_find')
+    )
+      continue;
     // Commands and file edits have dedicated status UI. This notice covers
     // callable MCP/client methods whose success might otherwise exist only in
     // assistant prose.
@@ -443,6 +444,11 @@ export function appendVerifiedToolOutcomeNotices(input: {
     excludedRefs: input.excludedAttachmentRefs,
   });
   const failures = unrecoveredMethodFailureNames(input.toolUses);
+  const preview = failures.indexOf('disco.disco_widget_preview');
+  if (preview >= 0) {
+    failures.splice(preview, 1);
+    input.content.push({ type: 'text', text: '本次控件修改未保存，预览未更新。' });
+  }
   if (failures.length > 0) {
     input.content.push({
       type: 'text',
@@ -557,7 +563,7 @@ export type CodexStreamEvent =
       threadId: string;
       resolvedModel?: string;
       usage?: TokenUsage;
-      rawSdkEvent?: import('../../types/sdk-response').CodexSdkResponse; // The actual turn.completed event from Codex SDK
+      rawSdkEvent?: import('@openai/codex-sdk').TurnCompletedEvent; // The actual turn.completed event from Codex SDK
       rawContextUsage?: ContextUsageSnapshot;
     };
 
@@ -969,10 +975,14 @@ export class CodexPromptService {
       userWorkspaceRoot?: string;
       agentRuntimeContext?: string;
       includeManagedLifecycle?: boolean;
+      widgetStudio?: boolean;
       agentSession?: boolean;
     }
   ): Promise<string> {
-    const instructions: string[] = [];
+    // This boundary applies even when no agent profile or managed lifecycle is loaded.
+    const instructions = [
+      `WPS（含脚本、后台、导出）须保留安装。优先独立实例，记录进程、启动时间及原有文档。成功、失败、超时、取消均由 finally 和外部监护清理，仅关闭本任务独占文档。复核身份及全部文档，保护用户新旧、未保存内容和其他任务。独占空实例显式调用 Quit()，释放 COM 并核验退出。共享、存疑或未退出须保留并报告，禁止按进程名批量结束 WPS。`,
+    ];
     if (options.includeDiscoOrientation) {
       instructions.push(await renderDiscoSystemPrompt());
     }
@@ -981,7 +991,10 @@ export class CodexPromptService {
     }
     if (options.includeManagedLifecycle) {
       instructions.push(
-        buildDiscoManagedLifecycleInstruction({ agentSession: options.agentSession === true })
+        buildDiscoManagedLifecycleInstruction({
+          agentSession: options.agentSession === true,
+          widgetStudio: options.widgetStudio,
+        })
       );
     }
     if (options.agentRuntimeContext) {
@@ -1483,8 +1496,38 @@ export class CodexPromptService {
   private async buildTurnInput(
     sessionId: SessionID,
     prompt: string,
-    workspacePath: string
+    workspacePath: string,
+    includeStudioSamples = false
   ): Promise<CodexInput> {
+    // The two product samples have synthetic values. They are never chat attachments
+    // or publication candidates, and are sent just once per fresh studio thread.
+    if (includeStudioSamples) {
+      const input = await this.buildTurnInput(sessionId, prompt, workspacePath);
+      const samples: Exclude<CodexInput, string> = [];
+      for (const mode of ['dark', 'light']) {
+        const file = fileURLToPath(
+          new URL(`../../../assets/widget-studio/${mode}.png`, import.meta.url)
+        );
+        if (
+          await fs.access(file).then(
+            () => true,
+            () => false
+          )
+        )
+          samples.push({ type: 'local_image', path: file });
+      }
+      if (!samples.length) return input;
+      const parts: Exclude<CodexInput, string> =
+        typeof input === 'string' ? [{ type: 'text', text: input }] : input;
+      return [
+        ...parts,
+        {
+          type: 'text',
+          text: '以下是 Disco 内置的原生卡片样张，仅参考设计语言，数据为虚构。请勿作为用户资料或输出附件。',
+        },
+        ...samples,
+      ];
+    }
     const parsed = parseUploadAttachmentPrompt(prompt);
     if (parsed.attachments.length === 0) return prompt;
     if (!this.executorSessionToken) {
@@ -1628,6 +1671,10 @@ export class CodexPromptService {
       throw new Error(`Session workspace ${workingDirectory} is not inside a user-* directory`);
     }
     const standaloneConversation = !session.agent_id;
+    const studio =
+      standaloneConversation &&
+      typeof session.custom_context?.homeWidgetId === 'string' &&
+      /^w-[a-f0-9]{32}$/.test(session.custom_context.homeWidgetId);
     const isDiscoPersonalWorkspace = true;
     await fs.mkdir(workingDirectory, { recursive: true });
 
@@ -1707,9 +1754,9 @@ export class CodexPromptService {
     // NOT let Codex start its own nested bwrap — run full-access INSIDE Disco's
     // sandbox, which already enforces the filesystem/network boundary. One layer.
     const outerSandbox = process.env.DISCO_OUTER_SANDBOX === '1';
-    const sandboxMode: CodexSandboxMode = outerSandbox
-      ? 'danger-full-access'
-      : isDiscoPersonalWorkspace
+    // A widget editor is an ordinary personal session with extra product instructions.
+    const sandboxMode: CodexSandboxMode =
+      outerSandbox || isDiscoPersonalWorkspace
         ? 'danger-full-access'
         : (sandboxModeEnvOverride ?? configuredSandboxMode);
     const approvalPolicy = isDiscoPersonalWorkspace
@@ -1744,6 +1791,15 @@ export class CodexPromptService {
       model_instructions_file: await this.ensureCodexInstructionsFile(sessionId, {
         includeDiscoOrientation: !standaloneConversation,
         includeManagedLifecycle: isDiscoPersonalWorkspace,
+        ...(studio
+          ? {
+              widgetStudio: true,
+              agentRuntimeContext:
+                session.custom_context?.homeWidgetIntro === 'v1'
+                  ? `${studioInstructions}\n\n本会话开头已向用户展示下列欢迎语，不重复发送。它仅供理解用户指代，示例不是用户的要求。后续优先按最近的对话理解选择。\n${HOME_WIDGET_INTRO_V1}`
+                  : studioInstructions,
+            }
+          : {}),
         agentSession: !standaloneConversation,
         ...(userWorkspaceRoot ? { userWorkspaceRoot } : {}),
         ...(agentRuntimeContext ? { agentRuntimeContext } : {}),
@@ -1999,7 +2055,12 @@ export class CodexPromptService {
         // rollout snapshots can then be converted to task-local deltas.
         await rolloutUsageMonitor.primeExistingThread(session.sdk_session_id);
       }
-      const codexInput = await this.buildTurnInput(sessionId, prompt, workingDirectory);
+      const codexInput = await this.buildTurnInput(
+        sessionId,
+        prompt,
+        workingDirectory,
+        studio && startedFreshThread
+      );
       const turnOptions = abortController ? { signal: abortController.signal } : undefined;
       const { events } = await thread.runStreamed(codexInput, turnOptions);
       if (resumeThreadId && thread.id && thread.id !== resumeThreadId) {

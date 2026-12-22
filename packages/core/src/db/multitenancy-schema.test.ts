@@ -19,244 +19,110 @@ function postgresSchemaTenantTables(): string[] {
   return [...tables].sort();
 }
 
-function retiredTenantTables(): Set<string> {
-  const migration = [
-    readRepoFile('packages/core/drizzle/postgres/0067_drop_serialized_sessions.sql'),
-    readRepoFile('packages/core/drizzle/postgres/0099_drop_retired_agor_architecture.sql'),
-  ].join('\n');
-  return new Set(
-    [...migration.matchAll(/DROP TABLE(?: IF EXISTS)? "([^"]+)"/g)].map((match) => match[1])
-  );
-}
-
-function migrationTenantTables(): string[] {
-  const migration = readRepoFile('packages/core/drizzle/postgres/0054_app_level_multitenancy.sql');
-  const presetsMigration = readRepoFile(
-    'packages/core/drizzle/postgres/0059_agentic_tool_presets.sql'
-  );
-  const uploadsMigration = readRepoFile('packages/core/drizzle/postgres/0068_uploads.sql');
-  const executorTokenMigration = readRepoFile(
-    'packages/core/drizzle/postgres/0075_executor_session_token_authority.sql'
-  );
-  const gatewayHaMigration = readRepoFile(
-    'packages/core/drizzle/postgres/0076_gateway_listener_ha.sql'
-  );
-  const mcpOauthMigration = readRepoFile(
-    'packages/core/drizzle/postgres/0078_mcp_oauth_pending_flows.sql'
-  );
-  const githubInstallStateMigration = readRepoFile(
-    'packages/core/drizzle/postgres/0082_github_install_state.sql'
-  );
-  const agentsMigration = readRepoFile(
-    'packages/core/drizzle/postgres/0094_agents_and_direct_session_runtime.sql'
-  );
-  const usageLedgerMigration = readRepoFile(
-    'packages/core/drizzle/postgres/0100_task_usage_ledger.sql'
-  );
-  const retiredTables = retiredTenantTables();
-  return [
-    ...new Set(
-      [
-        ...migration.matchAll(/ALTER TABLE "([^"]+)" ADD COLUMN "tenant_id"/g),
-        ...presetsMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
-        ...uploadsMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
-        ...executorTokenMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
-        ...gatewayHaMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
-        ...mcpOauthMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
-        ...githubInstallStateMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
-        ...agentsMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
-        ...usageLedgerMigration.matchAll(/CREATE TABLE "([^"]+)" \([\s\S]*?"tenant_id"/g),
-      ]
-        .map((m) => m[1])
-        .filter((table) => !retiredTables.has(table))
-    ),
-  ].sort();
-}
-
-function rlsPolicyTables(): string[] {
-  const migration = [
-    readRepoFile('packages/core/drizzle/postgres/0055_app_level_multitenancy_rls.sql'),
-    readRepoFile('packages/core/drizzle/postgres/0059_agentic_tool_presets.sql'),
-    readRepoFile('packages/core/drizzle/postgres/0068_uploads.sql'),
-    readRepoFile('packages/core/drizzle/postgres/0075_executor_session_token_authority.sql'),
-    readRepoFile('packages/core/drizzle/postgres/0076_gateway_listener_ha.sql'),
-    readRepoFile('packages/core/drizzle/postgres/0078_mcp_oauth_pending_flows.sql'),
-    readRepoFile('packages/core/drizzle/postgres/0082_github_install_state.sql'),
-    readRepoFile('packages/core/drizzle/postgres/0094_agents_and_direct_session_runtime.sql'),
-    readRepoFile('packages/core/drizzle/postgres/0100_task_usage_ledger.sql'),
-  ].join('\n');
-  const retiredTables = retiredTenantTables();
-  return [
-    ...new Set(
-      [...migration.matchAll(/CREATE POLICY "tenant_isolation_([^"]+)" ON "([^"]+)"/g)]
-        .map((m) => m[2])
-        .filter((table) => !retiredTables.has(table))
-    ),
-  ].sort();
-}
+const migration = [
+  readRepoFile('packages/core/drizzle/postgres/0000_disco.sql'),
+  readRepoFile('packages/core/drizzle/postgres/0102_dialogue_changes.sql'),
+]
+  .join('\n')
+  .replaceAll('"', '')
+  .replaceAll('public.', '')
+  .replaceAll('::text', '')
+  .replaceAll('ONLY ', '')
+  .replaceAll('(CURRENT_TIMESTAMP -', 'CURRENT_TIMESTAMP -')
+  .replaceAll('(state_hash)', 'state_hash')
+  .replace(/\s+/g, ' ');
 
 describe('Postgres multitenancy schema coverage', () => {
-  it('keeps active tenant columns, tenant migrations, and RLS policies in sync', () => {
-    const schemaTables = postgresSchemaTenantTables();
-    const migrationTables = migrationTenantTables();
-    const rlsTables = rlsPolicyTables();
-
-    expect(schemaTables).toEqual(migrationTables);
-    expect(rlsTables).toEqual(migrationTables);
+  it('forces tenant read and write checks on every active tenant table', () => {
+    const tables = postgresSchemaTenantTables();
+    expect(tables.length).toBeGreaterThan(20);
+    const protectedTables = [
+      ...migration.matchAll(/CREATE POLICY tenant_isolation_(\w+) ON (\w+) ([^;]*);/g),
+    ];
+    expect(protectedTables.map((m) => m[2]).sort()).toEqual(tables);
+    for (const [, name, table, policy] of protectedTables) {
+      expect(name).toBe(table);
+      for (const flag of ['ENABLE', 'FORCE'])
+        expect(migration).toContain(`ALTER TABLE ${table} ${flag} ROW LEVEL SECURITY`);
+      expect(policy).toMatch(
+        /USING .*tenant_id = .*current_setting\('disco.tenant_id', true\).*WITH CHECK .*tenant_id = .*current_setting\('disco.tenant_id', true\)/
+      );
+    }
+    expect(readRepoFile('packages/core/src/db/schema.sqlite.ts')).not.toContain('tenant_id');
   });
 
-  it('keeps sqlite schema tenant-column free', () => {
-    const sqliteSchema = readRepoFile('packages/core/src/db/schema.sqlite.ts');
-    expect(sqliteSchema).not.toContain('tenant_id');
-    expect(sqliteSchema).not.toContain("tenant_id'");
+  it.each([
+    ['scheduler_discovery', 'scheduler_discovery', 'enabled = true'],
+    [
+      'scheduler_recovery_discovery',
+      'scheduler_discovery',
+      'is_scheduled = true',
+      'scheduled_run_at IS NOT NULL',
+      'scheduler_init_completed_at IS NULL',
+    ],
+    ['task_queue_discovery', 'task_queue_discovery', "status = 'queued'"],
+    [
+      'task_runtime_discovery',
+      'task_runtime_discovery',
+      "'dispatching'",
+      "'running'",
+      "'stopping'",
+      "'awaiting_permission'",
+      "'awaiting_input'",
+    ],
+    ['upload_maintenance_discovery', 'upload_maintenance', 'expires_at < CURRENT_TIMESTAMP'],
+    [
+      'executor_session_token_maintenance',
+      'executor_token_maintenance',
+      'expires_at < CURRENT_TIMESTAMP',
+      'revoked_at < CURRENT_TIMESTAMP',
+      '24:00:00',
+    ],
+    [
+      'mcp_oauth_callback_select',
+      'mcp_oauth_callback',
+      "state_hash = current_setting('disco.oauth_state_hash'",
+    ],
+    [
+      'mcp_oauth_callback_update',
+      'mcp_oauth_callback',
+      "state_hash = current_setting('disco.oauth_state_hash'",
+      "status = 'pending'",
+      'WITH CHECK',
+    ],
+    [
+      'mcp_oauth_maintenance_select',
+      'mcp_oauth_maintenance',
+      'expires_at <= CURRENT_TIMESTAMP',
+      'exchange_started_at <= CURRENT_TIMESTAMP',
+      'finished_at <= CURRENT_TIMESTAMP',
+    ],
+    [
+      'mcp_oauth_maintenance_update',
+      'mcp_oauth_maintenance',
+      'sealed_material IS NULL',
+      'WITH CHECK',
+    ],
+    ['mcp_oauth_maintenance_delete', 'mcp_oauth_maintenance', 'finished_at <= CURRENT_TIMESTAMP'],
+    ['github_install_state_callback_discovery', 'github_install_state_callback'],
+    [
+      'github_install_state_maintenance',
+      'github_install_state_maintenance',
+      'expires_at <= CURRENT_TIMESTAMP',
+    ],
+  ])('scopes and narrows %s', (name, capability, ...guards) => {
+    const policy = migration.split(`CREATE POLICY ${name} ON `)[1]?.split(';')[0];
+    expect(policy).toContain(`current_setting('disco.system_scope', true) = '${capability}'`);
+    for (const guard of guards) expect(policy).toContain(guard);
   });
 
-  it('limits cross-tenant gateway discovery to enabled rows and an explicit capability', () => {
-    const migration = readRepoFile(
-      'packages/core/drizzle/postgres/0066_gateway_listener_discovery.sql'
+  it('enforces tenant-aware scheduler and MCP uniqueness', () => {
+    expect(migration).toMatch(
+      /CREATE UNIQUE INDEX \w+ ON sessions USING btree \(tenant_id, schedule_id, scheduled_run_at\)/
     );
-
-    expect(migration).toContain('FOR SELECT');
-    expect(migration).toContain('"enabled" = true');
-    expect(migration).toContain("current_setting('disco.system_scope', true)");
-    expect(migration).toContain("= 'gateway_listener_discovery'");
-    expect(migration).not.toContain('WITH CHECK');
-  });
-
-  it('limits environment health discovery to active non-archived routing rows', () => {
-    const migration = readRepoFile('packages/core/drizzle/postgres/0077_environment_health_ha.sql');
-    expect(migration).toContain('FOR SELECT');
-    expect(migration).toContain('"archived" = false');
-    expect(migration).toContain("IN ('starting', 'running')");
-    expect(migration).toContain("= 'environment_health_discovery'");
-    expect(migration).not.toContain('WITH CHECK');
-  });
-
-  it('limits upload maintenance discovery to expired rows and an explicit capability', () => {
-    const migration = readRepoFile('packages/core/drizzle/postgres/0069_upload_maintenance.sql');
-
-    expect(migration).toContain('FOR SELECT');
-    expect(migration).toContain('"expires_at" IS NOT NULL');
-    expect(migration).toContain('"expires_at" < CURRENT_TIMESTAMP');
-    expect(migration).toContain("= 'upload_maintenance'");
-    expect(migration).not.toContain('WITH CHECK');
-  });
-
-  it('limits scheduler discovery to enabled rows and an explicit capability', () => {
-    const migration = readRepoFile('packages/core/drizzle/postgres/0071_scheduler_ha_indexes.sql');
-    const directScheduleMigration = readRepoFile(
-      'packages/core/drizzle/postgres/0098_schedule_direct_agent.sql'
+    expect(migration).toMatch(
+      /CREATE UNIQUE INDEX \w+ ON session_mcp_servers USING btree \(tenant_id, session_id, mcp_server_id\)/
     );
-
-    expect(migration).toContain('FOR SELECT');
-    expect(migration).toContain('"enabled" = true');
-    expect(migration).toContain('"scheduler_init_completed_at" IS NULL');
-    expect(migration).toContain('"scheduled_from_branch" = true');
-    expect(directScheduleMigration).toContain(
-      'RENAME COLUMN "scheduled_from_branch" TO "is_scheduled"'
-    );
-    expect(migration).toContain("current_setting('disco.system_scope', true)");
-    expect(migration).toContain("= 'scheduler_discovery'");
-    expect(migration).not.toContain('WITH CHECK');
-  });
-
-  it('limits task queue discovery to durable queued rows and an explicit capability', () => {
-    const migration = readRepoFile('packages/core/drizzle/postgres/0072_task_queue_ha.sql');
-
-    expect(migration).toContain('FOR SELECT');
-    expect(migration).toContain('"status" = \'queued\'');
-    expect(migration).toContain("current_setting('disco.system_scope', true)");
-    expect(migration).toContain("= 'task_queue_discovery'");
-    expect(migration).not.toContain('WITH CHECK');
-  });
-
-  it('limits task-runtime discovery to active routing rows and an explicit capability', () => {
-    const migration = readRepoFile(
-      'packages/core/drizzle/postgres/0073_task_runtime_reconciliation.sql'
-    );
-
-    expect(migration).toContain('FOR SELECT');
-    expect(migration).toContain('"status" IN');
-    expect(migration).toContain("'dispatching'");
-    expect(migration).toContain("'running'");
-    expect(migration).toContain("'stopping'");
-    expect(migration).toContain("current_setting('disco.system_scope', true)");
-    expect(migration).toContain("= 'task_runtime_discovery'");
-    expect(migration).not.toContain('WITH CHECK');
-  });
-
-  it('limits Knowledge embedding discovery to routing-only candidate rows', () => {
-    const migration = readRepoFile(
-      'packages/core/drizzle/postgres/0074_knowledge_embedding_claims.sql'
-    );
-
-    expect(migration).toContain('FOR SELECT');
-    expect(migration).toContain('"content_text" IS NOT NULL');
-    expect(migration).toContain('"embedding_status" IN');
-    expect(migration).toContain("= 'knowledge_embedding_discovery'");
-    const runtimeDiscoveryPolicy = migration.slice(
-      migration.indexOf('CREATE POLICY "knowledge_embedding_discovery"')
-    );
-    expect(runtimeDiscoveryPolicy).not.toContain('WITH CHECK');
-    expect(migration).toContain("= 'knowledge_embedding_migration_0074'");
-    expect(migration).toContain('WITH CHECK');
-    expect(migration.match(/DROP POLICY "knowledge_embedding_migration_0074_/g)).toHaveLength(4);
-    expect(migration).toContain("SET LOCAL lock_timeout = '3s'");
-    expect(migration.trim().endsWith('SET LOCAL lock_timeout = DEFAULT;')).toBe(true);
-  });
-
-  it('limits executor token maintenance to retained tombstones and an explicit capability', () => {
-    const migration = readRepoFile(
-      'packages/core/drizzle/postgres/0075_executor_session_token_authority.sql'
-    );
-
-    expect(migration).toContain('FOR SELECT');
-    expect(migration).toContain('"expires_at" < CURRENT_TIMESTAMP');
-    expect(migration).toContain('"revoked_at" < CURRENT_TIMESTAMP');
-    expect(migration).toContain("= 'executor_token_maintenance'");
-    expect(migration).not.toMatch(
-      /CREATE POLICY "executor_session_token_maintenance"[\s\S]*WITH CHECK/
-    );
-  });
-
-  it('binds OAuth callback RLS to one exact fingerprint and narrows maintenance to due rows', () => {
-    const migration = readRepoFile(
-      'packages/core/drizzle/postgres/0078_mcp_oauth_pending_flows.sql'
-    );
-
-    expect(migration).toContain('FORCE ROW LEVEL SECURITY');
-    expect(migration).toContain("COALESCE(current_setting('disco.system_scope', true), '') = ''");
-    expect(migration).toContain("= 'mcp_oauth_callback'");
-    expect(migration).toContain('"state_hash" = current_setting(\'disco.oauth_state_hash\', true)');
-    expect(migration).toContain("= 'mcp_oauth_maintenance'");
-    expect(migration).toContain('"expires_at" <= CURRENT_TIMESTAMP');
-    expect(migration).toContain(
-      '"exchange_started_at" <= CURRENT_TIMESTAMP - INTERVAL \'2 minutes\''
-    );
-    expect(migration).toContain('"finished_at" <= CURRENT_TIMESTAMP - INTERVAL \'24 hours\'');
-  });
-
-  it('limits GitHub install callback discovery and cleanup to explicit capabilities', () => {
-    const migration = readRepoFile('packages/core/drizzle/postgres/0082_github_install_state.sql');
-
-    expect(migration).toContain('FOR SELECT');
-    expect(migration).toContain("= 'github_install_state_callback'");
-    expect(migration).toContain("= 'github_install_state_maintenance'");
-    expect(migration).toContain('"expires_at" <= CURRENT_TIMESTAMP');
-    expect(migration).not.toMatch(
-      /CREATE POLICY "github_install_state_(?:callback_discovery|maintenance)"[\s\S]*WITH CHECK/
-    );
-  });
-
-  it('repairs scheduler occurrence and MCP idempotency indexes as tenant-aware uniques', () => {
-    const migration = readRepoFile('packages/core/drizzle/postgres/0071_scheduler_ha_indexes.sql');
-
-    expect(migration).toContain('ON "sessions" ("tenant_id", "schedule_id", "scheduled_run_at")');
-    expect(migration).toContain(
-      'ON "session_mcp_servers" ("tenant_id", "session_id", "mcp_server_id")'
-    );
-    expect(migration).toContain('bool_or("enabled")');
-    expect(migration.match(/CREATE UNIQUE INDEX/g)).toHaveLength(2);
   });
 
   it('keeps OAuth capabilities and token material out of Redis paths', () => {

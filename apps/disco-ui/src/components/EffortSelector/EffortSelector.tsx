@@ -10,11 +10,12 @@ import { useCodexModels } from '../../hooks/useCodexModels';
  * - Low: Minimal thinking, fastest responses
  * - Medium: Moderate thinking
  * - High: Deep reasoning
- * - X-High: Extra reasoning depth, below maximum
- * - Max: Highest effort level (model-dependent)
+ * - X-High: Extra reasoning depth
+ * - Max: Deep reasoning
+ * - Ultra: offered only when advertised by the model
  */
 
-import { BulbOutlined } from '@ant-design/icons';
+import { BulbOutlined, CheckOutlined } from '@ant-design/icons';
 import type { EffortLevel } from '@disco-live/client';
 import { Button, Select, Space, Tooltip, Typography, theme } from 'antd';
 import type React from 'react';
@@ -33,6 +34,7 @@ interface EffortSelectorProps {
   compact?: boolean;
   plain?: boolean;
   fullWidth?: boolean;
+  grid?: boolean;
 }
 
 const EFFORT_OPTIONS: {
@@ -67,11 +69,36 @@ const EFFORT_OPTIONS: {
   },
   {
     value: 'max',
-    shortLabel: 'Mx',
+    shortLabel: 'max',
     labelKey: 'effortMax',
     descriptionKey: 'effortMaxDescription',
   },
+  {
+    value: 'ultra',
+    shortLabel: 'ultra',
+    labelKey: 'effortUltra',
+    descriptionKey: 'effortUltraDescription',
+  },
 ];
+
+export function useEffortLabel(level: EffortLevel | undefined) {
+  const { t } = useLocale();
+  if (level === 'persistent') return t('effortReselect');
+  const option = EFFORT_OPTIONS.find((item) => item.value === level);
+  return option ? t(option.labelKey) : level;
+}
+
+export function useEffortOptions(supported?: readonly EffortLevel[]) {
+  const { locale, t } = useLocale();
+  return EFFORT_OPTIONS.filter(({ value: level }) =>
+    supported ? supported.includes(level) : level !== 'ultra'
+  ).map((option) => ({
+    ...option,
+    shortLabel: locale === 'zh-CN' ? t(option.labelKey) : option.shortLabel,
+    label: t(option.labelKey),
+    description: t(option.descriptionKey),
+  }));
+}
 
 /**
  * EffortSelector - Dropdown for selecting a supported reasoning effort level
@@ -89,6 +116,7 @@ export const EffortSelector: React.FC<EffortSelectorProps> = ({
   compact = false,
   plain = false,
   fullWidth = false,
+  grid = false,
 }) => {
   const { token } = theme.useToken();
   const { locale, t } = useLocale();
@@ -96,20 +124,66 @@ export const EffortSelector: React.FC<EffortSelectorProps> = ({
   const model = codexModel ? catalog.models.find((item) => item.id === codexModel) : undefined;
   const supported = model?.supportedReasoningEfforts ?? levels;
   const invalid =
-    catalog.source === 'dynamic' &&
-    Boolean(
-      value && model?.supportedReasoningEfforts && !model.supportedReasoningEfforts.includes(value)
-    );
-  const options = (
-    supported ? EFFORT_OPTIONS.filter((option) => supported.includes(option.value)) : EFFORT_OPTIONS
-  ).map((option) => ({
-    ...option,
-    shortLabel: locale === 'zh-CN' ? t(option.labelKey) : option.shortLabel,
-    label: t(option.labelKey),
-    description: t(option.descriptionKey),
-  }));
-  const resolvedValue = value ?? model?.defaultReasoningEffort ?? fallbackValue;
+    value === 'persistent' ||
+    (catalog.source === 'dynamic' &&
+      Boolean(
+        value &&
+          model?.supportedReasoningEfforts &&
+          !model.supportedReasoningEfforts.includes(value)
+      ));
+  const options = useEffortOptions(supported);
+  const requested = value ?? model?.defaultReasoningEffort ?? fallbackValue;
+  const resolvedValue = requested === 'persistent' ? undefined : requested;
 
+  if (grid) {
+    return (
+      <fieldset
+        aria-label={t('reasoningEffort')}
+        style={{
+          display: 'grid',
+          margin: 0,
+          border: 0,
+          minWidth: 0,
+          padding: 0,
+          gridTemplateColumns: 'repeat(2, minmax(0,1fr))',
+          gap: token.marginXS,
+        }}
+      >
+        {options.map((option) => {
+          const selected = resolvedValue === option.value;
+          return (
+            <Button
+              key={option.value}
+              autoInsertSpace={false}
+              title={option.description}
+              aria-description={option.description}
+              aria-pressed={selected}
+              aria-label={option.label}
+              color={selected ? 'primary' : 'default'}
+              variant="outlined"
+              style={{
+                minHeight: 44,
+                fontWeight: selected ? token.fontWeightStrong : undefined,
+                background: selected ? token.colorPrimaryBg : undefined,
+                color: selected ? token.colorText : undefined,
+              }}
+              onClick={() => onChange?.(option.value)}
+            >
+              {selected && <CheckOutlined aria-hidden />}
+              {option.label}
+            </Button>
+          );
+        })}
+        <Typography.Text
+          type="secondary"
+          aria-live="polite"
+          style={{ gridColumn: '1 / -1', fontSize: token.fontSizeSM }}
+        >
+          {options.find((option) => option.value === resolvedValue)?.description}
+        </Typography.Text>
+      </fieldset>
+    );
+  }
   if (value && !options.some((option) => option.value === value)) {
     const original = EFFORT_OPTIONS.find((option) => option.value === value);
     if (original)
@@ -124,11 +198,18 @@ export const EffortSelector: React.FC<EffortSelectorProps> = ({
     <div>
       <Tooltip title={t('reasoningEffort')}>
         <Select
+          aria-label={t('reasoningEffort')}
           value={resolvedValue}
           status={invalid ? 'warning' : undefined}
           onChange={onChange}
           allowClear={allowInherited}
-          placeholder={allowInherited ? t('inherited') : undefined}
+          placeholder={
+            requested === 'persistent'
+              ? t('effortReselect')
+              : allowInherited
+                ? t('inherited')
+                : undefined
+          }
           size={size}
           style={{
             width: fullWidth ? '100%' : compact ? undefined : 160,
@@ -165,7 +246,10 @@ export const EffortSelector: React.FC<EffortSelectorProps> = ({
                 <BulbOutlined style={{ marginTop: 3 }} />
                 <div style={{ lineHeight: 1.3, whiteSpace: 'normal' }}>
                   <div>{opt?.label}</div>
-                  <Typography.Text type="secondary" style={{ fontSize: 11, whiteSpace: 'normal' }}>
+                  <Typography.Text
+                    type="secondary"
+                    style={{ fontSize: token.fontSizeSM, whiteSpace: 'normal' }}
+                  >
                     {opt?.description}
                   </Typography.Text>
                 </div>

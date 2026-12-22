@@ -61,7 +61,7 @@ async function createSessionForUser(db: any, userId: UserID): Promise<SessionID>
 
   const data: Partial<Session> = {
     session_id: generateId() as SessionID,
-    agentic_tool: 'claude-code',
+    agentic_tool: 'codex',
     status: SessionStatus.IDLE,
     created_by: userId,
     created_at: new Date().toISOString(),
@@ -162,13 +162,19 @@ describe('resolveUserEnvironment — per-tool credential scoping', () => {
     });
     const userId = user.user_id as UserID;
 
-    await usersRepo.setToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY', 'anthropic-key');
-    await usersRepo.setToolConfigField(
-      userId,
-      'claude-code',
-      'ANTHROPIC_BASE_URL',
-      'https://gateway.example.com'
-    );
+    const row = await select(db).from(users).where(eq(users.user_id, userId)).one();
+    await update(db, users)
+      .set({
+        data: {
+          ...row?.data,
+          agentic_tools: {
+            'claude-code': { ANTHROPIC_API_KEY: encryptApiKey('legacy-key') },
+            gemini: { GEMINI_API_KEY: encryptApiKey('legacy-gemini-key') },
+          },
+        },
+      })
+      .where(eq(users.user_id, userId))
+      .run();
     await usersRepo.setToolConfigField(userId, 'codex', 'OPENAI_API_KEY', 'openai-key');
     await usersRepo.setToolConfigField(
       userId,
@@ -176,9 +182,6 @@ describe('resolveUserEnvironment — per-tool credential scoping', () => {
       'OPENAI_BASE_URL',
       'https://codex-gateway.example.com/v1'
     );
-    await usersRepo.setToolConfigField(userId, 'gemini', 'GEMINI_API_KEY', 'gemini-key');
-    await usersRepo.setToolConfigField(userId, 'copilot', 'COPILOT_GITHUB_TOKEN', 'gh-copilot');
-    await usersRepo.setToolConfigField(userId, 'cursor', 'CURSOR_API_KEY', 'cursor-key');
 
     return userId;
   }
@@ -190,18 +193,6 @@ describe('resolveUserEnvironment — per-tool credential scoping', () => {
     // see any per-SDK keys.
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
-    expect(env.OPENAI_API_KEY).toBeUndefined();
-    expect(env.GEMINI_API_KEY).toBeUndefined();
-    expect(env.COPILOT_GITHUB_TOKEN).toBeUndefined();
-    expect(env.CURSOR_API_KEY).toBeUndefined();
-  });
-
-  dbTest('tool=claude-code merges only claude-code fields', async ({ db }) => {
-    const userId = await createUserWithToolCreds(db);
-    const env = await resolveUserEnvironment(userId, db, { tool: 'claude-code' });
-    expect(env.ANTHROPIC_API_KEY).toBe('anthropic-key');
-    expect(env.ANTHROPIC_BASE_URL).toBe('https://gateway.example.com');
-    // Other tools' credentials must NOT leak.
     expect(env.OPENAI_API_KEY).toBeUndefined();
     expect(env.GEMINI_API_KEY).toBeUndefined();
     expect(env.COPILOT_GITHUB_TOKEN).toBeUndefined();
@@ -222,37 +213,8 @@ describe('resolveUserEnvironment — per-tool credential scoping', () => {
     expect(env.CURSOR_API_KEY).toBeUndefined();
   });
 
-  dbTest('tool=gemini merges only GEMINI_API_KEY', async ({ db }) => {
-    const userId = await createUserWithToolCreds(db);
-    const env = await resolveUserEnvironment(userId, db, { tool: 'gemini' });
-    expect(env.GEMINI_API_KEY).toBe('gemini-key');
-    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(env.OPENAI_API_KEY).toBeUndefined();
-    expect(env.CURSOR_API_KEY).toBeUndefined();
-  });
-
-  dbTest('tool=copilot merges only COPILOT_GITHUB_TOKEN', async ({ db }) => {
-    const userId = await createUserWithToolCreds(db);
-    const env = await resolveUserEnvironment(userId, db, { tool: 'copilot' });
-    expect(env.COPILOT_GITHUB_TOKEN).toBe('gh-copilot');
-    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(env.OPENAI_API_KEY).toBeUndefined();
-    expect(env.GEMINI_API_KEY).toBeUndefined();
-    expect(env.CURSOR_API_KEY).toBeUndefined();
-  });
-
-  dbTest('tool=cursor merges only CURSOR_API_KEY', async ({ db }) => {
-    const userId = await createUserWithToolCreds(db);
-    const env = await resolveUserEnvironment(userId, db, { tool: 'cursor' });
-    expect(env.CURSOR_API_KEY).toBe('cursor-key');
-    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(env.OPENAI_API_KEY).toBeUndefined();
-    expect(env.GEMINI_API_KEY).toBeUndefined();
-    expect(env.COPILOT_GITHUB_TOKEN).toBeUndefined();
-  });
-
   dbTest('tool credentials override same-named global env vars', async ({ db }) => {
-    // Seed env_vars with a global ANTHROPIC_API_KEY, then set a different
+    // Seed env_vars with a global OPENAI_API_KEY, then set a different
     // value via the agentic_tools bucket. The tool-scoped value should win
     // because per-SDK config is the explicit "use this for this tool" surface.
     const usersRepo = new UsersRepository(db);
@@ -269,21 +231,21 @@ describe('resolveUserEnvironment — per-tool credential scoping', () => {
         data: {
           ...currentData,
           env_vars: {
-            ANTHROPIC_API_KEY: encEntry('global-fallback', 'global'),
+            OPENAI_API_KEY: encEntry('global-fallback', 'global'),
           },
         },
       })
       .where(eq(users.user_id, userId))
       .run();
 
-    await usersRepo.setToolConfigField(userId, 'claude-code', 'ANTHROPIC_API_KEY', 'tool-specific');
+    await usersRepo.setToolConfigField(userId, 'codex', 'OPENAI_API_KEY', 'tool-specific');
 
-    const envWithTool = await resolveUserEnvironment(userId, db, { tool: 'claude-code' });
-    expect(envWithTool.ANTHROPIC_API_KEY).toBe('tool-specific');
+    const envWithTool = await resolveUserEnvironment(userId, db, { tool: 'codex' });
+    expect(envWithTool.OPENAI_API_KEY).toBe('tool-specific');
 
     // Without `tool`, the global env var still wins (no tool merge happens).
     const envNoTool = await resolveUserEnvironment(userId, db);
-    expect(envNoTool.ANTHROPIC_API_KEY).toBe('global-fallback');
+    expect(envNoTool.OPENAI_API_KEY).toBe('global-fallback');
   });
 });
 

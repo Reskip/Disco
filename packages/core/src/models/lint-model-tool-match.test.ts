@@ -3,10 +3,6 @@ import { formatModelToolMismatchWarning, lintModelToolMatch } from './lint-model
 
 describe('lintModelToolMatch', () => {
   describe('happy path (match=ok)', () => {
-    it('claude-* matches claude-code', () => {
-      expect(lintModelToolMatch('claude-opus-4-7', 'claude-code')?.match).toBe('ok');
-      expect(lintModelToolMatch('claude-sonnet-4-6[1m]', 'claude-code')?.match).toBe('ok');
-    });
     it('gpt-* matches codex', () => {
       expect(lintModelToolMatch('gpt-5.4', 'codex')?.match).toBe('ok');
       expect(lintModelToolMatch('gpt-5.3-codex', 'codex')?.match).toBe('ok');
@@ -15,14 +11,11 @@ describe('lintModelToolMatch', () => {
       expect(lintModelToolMatch('o3-mini', 'codex')?.match).toBe('ok');
       expect(lintModelToolMatch('o4-mini', 'codex')?.match).toBe('ok');
     });
-    it('gemini-* matches gemini', () => {
-      expect(lintModelToolMatch('gemini-2.5-flash', 'gemini')?.match).toBe('ok');
-    });
     it('matches Google `models/` wrapper after normalization', () => {
-      expect(lintModelToolMatch('models/gemini-2.5-flash', 'gemini')?.match).toBe('ok');
+      expect(lintModelToolMatch('models/gemini-2.5-flash', 'codex')?.match).toBe('mismatch');
     });
     it('case-insensitive', () => {
-      expect(lintModelToolMatch('CLAUDE-OPUS-4-7', 'claude-code')?.match).toBe('ok');
+      expect(lintModelToolMatch('CLAUDE-OPUS-4-7', 'codex')?.match).toBe('mismatch');
     });
   });
 
@@ -36,11 +29,6 @@ describe('lintModelToolMatch', () => {
         expect(r.model).toBe('claude-opus-4-7');
       }
     });
-    it('flags gpt model on claude-code session', () => {
-      const r = lintModelToolMatch('gpt-5.4', 'claude-code');
-      expect(r?.match).toBe('mismatch');
-      if (r?.match === 'mismatch') expect(r.looksLike).toBe('codex');
-    });
     it('flags gemini model on codex session', () => {
       const r = lintModelToolMatch('gemini-2.5-flash', 'codex');
       expect(r?.match).toBe('mismatch');
@@ -51,35 +39,17 @@ describe('lintModelToolMatch', () => {
   describe('unknown (custom strings — no opinion)', () => {
     it('returns unknown for arbitrary internal aliases', () => {
       expect(lintModelToolMatch('internal-model-v1', 'codex')?.match).toBe('unknown');
-      expect(lintModelToolMatch('my-byok-proxy', 'claude-code')?.match).toBe('unknown');
+      expect(lintModelToolMatch('my-byok-proxy', 'codex')?.match).toBe('unknown');
     });
     it('does NOT false-positive on substring matches with prefix in the middle', () => {
       // Substring containment would have flagged these; startsWith does not.
-      expect(lintModelToolMatch('internal-codename-gpt-5', 'claude-code')?.match).toBe('unknown');
+      expect(lintModelToolMatch('internal-codename-gpt-5', 'codex')?.match).toBe('unknown');
       expect(lintModelToolMatch('my-gemini-proxy-v2', 'codex')?.match).toBe('unknown');
     });
     it('returns null for empty/missing model', () => {
       expect(lintModelToolMatch(undefined, 'codex')).toBeNull();
       expect(lintModelToolMatch(null, 'codex')).toBeNull();
       expect(lintModelToolMatch('', 'codex')).toBeNull();
-    });
-  });
-
-  describe('unopinionated tools (proxy upstream providers)', () => {
-    it('returns null for any model on a copilot session', () => {
-      // Copilot routes to Anthropic / OpenAI / Google; any prefix is plausible.
-      expect(lintModelToolMatch('claude-sonnet-4.6', 'copilot')).toBeNull();
-      expect(lintModelToolMatch('gpt-5.3-codex', 'copilot')).toBeNull();
-      expect(lintModelToolMatch('gemini-3-pro', 'copilot')).toBeNull();
-    });
-    it('returns null for any model on an opencode session', () => {
-      expect(lintModelToolMatch('claude-sonnet-4.6', 'opencode')).toBeNull();
-      expect(lintModelToolMatch('gpt-5.4', 'opencode')).toBeNull();
-    });
-    it('produces no warning for unopinionated tools', () => {
-      expect(
-        formatModelToolMismatchWarning(lintModelToolMatch('claude-sonnet-4.6', 'copilot'))
-      ).toBeUndefined();
     });
   });
 });

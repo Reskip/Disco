@@ -7,6 +7,7 @@
 import type { DiscoClient, Schedule, Session } from '@disco-live/client';
 import { Button, Drawer, Empty, Spin, Table, Tag } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
+import { NextScheduledRun } from './NextScheduledRun';
 import { getDiscoPortalContainer } from '@/utils/portalContainer';
 
 const RUNS_LIMIT = 20;
@@ -125,6 +126,7 @@ export const ScheduleRunsPanel: React.FC<ScheduleRunsPanelProps> = ({
       width={640}
       destroyOnClose
     >
+      {schedule && <NextScheduledRun schedule={schedule} />}
       {loading ? (
         <Spin />
       ) : runs.length === 0 ? (

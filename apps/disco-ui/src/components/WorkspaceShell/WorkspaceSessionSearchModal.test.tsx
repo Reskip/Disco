@@ -62,13 +62,13 @@ describe('WorkspaceSessionSearchModal', () => {
       </AntApp>
     );
 
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索对话' }), {
+    fireEvent.change(screen.getByRole('combobox', { name: '搜索对话' }), {
       target: { value: '旅' },
     });
     await new Promise((resolve) => setTimeout(resolve, 280));
     expect(find).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索对话' }), {
+    fireEvent.change(screen.getByRole('combobox', { name: '搜索对话' }), {
       target: { value: '旅行' },
     });
     await waitFor(() => expect(find).toHaveBeenCalledTimes(1));
@@ -104,7 +104,7 @@ describe('WorkspaceSessionSearchModal', () => {
     );
 
     fireEvent.click(screen.getByText('已归档', { selector: '.ant-segmented-item-label' }));
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索对话' }), {
+    fireEvent.change(screen.getByRole('combobox', { name: '搜索对话' }), {
       target: { value: '旅行' },
     });
 
@@ -113,5 +113,39 @@ describe('WorkspaceSessionSearchModal', () => {
         query: { q: '旅行', scope: 'archived', limit: 60, offset: 0 },
       })
     );
+  });
+  it('keeps keyboard navigation visible and ignores IME and stale Enter events', async () => {
+    const { client } = createClient();
+    const onOpenSession = vi.fn();
+    const onOpenArchivedSession = vi.fn();
+    render(
+      <AntApp>
+        <WorkspaceSessionSearchModal
+          open
+          client={client}
+          onClose={() => {}}
+          onOpenSession={onOpenSession}
+          onOpenArchivedSession={onOpenArchivedSession}
+        />
+      </AntApp>
+    );
+    const input = screen.getByRole('combobox', { name: '搜索对话' });
+    fireEvent.change(input, { target: { value: '旅行' } });
+    const items = await screen.findAllByRole('option');
+    const scroll = vi.fn();
+    items[1].scrollIntoView = scroll;
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+    expect(input).toHaveAttribute('aria-activedescendant', items[1].id);
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(onOpenArchivedSession).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onOpenArchivedSession).toHaveBeenCalledWith('session-archived');
+    fireEvent.change(input, { target: { value: '另一项' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onOpenArchivedSession).toHaveBeenCalledTimes(1);
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(input).not.toHaveAttribute('aria-activedescendant');
   });
 });

@@ -17,9 +17,7 @@ import { useCodexModels } from '../../hooks/useCodexModels';
  */
 
 import { AGENTIC_TOOL_CAPABILITIES, getAgenticToolModelSelectionError } from '@disco/agentic-tools';
-import { getAgenticToolUIIntegration } from '@disco/agentic-tools/ui';
 import type { AgenticToolName, DiscoClient } from '@disco-live/client';
-import { DEFAULT_CLAUDE_MODEL } from '@disco-live/client';
 import { Form, Select } from 'antd';
 import { useLocale } from '../../contexts/LocaleContext';
 import { CodexNetworkAccessToggle } from '../CodexNetworkAccessToggle';
@@ -43,48 +41,23 @@ export interface AgenticToolConfigFormProps {
    *   Use CodexSettingsForm separately for those.
    */
   compact?: boolean;
-  /**
-   * Optional Feathers client. When set, the embedded ModelSelector can fetch
-   * dynamic Copilot models via `/copilot-models`. Without it, the picker
-   * silently uses the static fallback — fine for forms that don't need
-   * dynamic discovery (e.g., default-settings preview, schedule editor).
-   */
   client?: DiscoClient | null;
-  /**
-   * Render the Claude advisor model inline with the model selector. Surfaces
-   * that relocate it into their own "Advanced" area pass `false`.
-   */
-  showAdvisor?: boolean;
 }
 
-const MODEL_LABELS: Record<string, string> = {
-  codex: 'Codex Model',
-  gemini: 'Gemini Model',
-  copilot: 'Copilot Model',
-  cursor: 'Cursor Model',
-};
-
-/** The rendered label of a tool's model/provider selector (defaults to Claude). */
-export const modelLabelForTool = (tool: AgenticToolName): string =>
-  getAgenticToolUIIntegration(tool)?.modelLabel ?? MODEL_LABELS[tool] ?? 'Claude Model';
+export const modelLabelForTool = (_tool: AgenticToolName): string => 'Codex Model';
 
 export const AgenticToolConfigForm: React.FC<AgenticToolConfigFormProps> = ({
   agenticTool,
   showHelpText = true,
   compact = false,
   client,
-  showAdvisor = true,
 }) => {
   const { locale } = useLocale();
   const form = Form.useFormInstance();
   const model = Form.useWatch('modelConfig', form);
   const { catalog } = useCodexModels(client, agenticTool === 'codex');
   const isChinese = locale === 'zh-CN';
-  const modelLabel = isChinese
-    ? agenticTool === 'opencode'
-      ? 'OpenCode 模型供应商'
-      : `${agenticTool === 'claude-code' ? 'Claude' : agenticTool === 'codex' ? 'Codex' : agenticTool === 'gemini' ? 'Gemini' : agenticTool === 'copilot' ? 'Copilot' : agenticTool === 'cursor' ? 'Cursor' : agenticTool} 模型`
-    : modelLabelForTool(agenticTool);
+  const modelLabel = isChinese ? 'Codex 模型' : modelLabelForTool(agenticTool);
   const showCodexFields = agenticTool === 'codex' && !compact;
   const toolCapabilities = AGENTIC_TOOL_CAPABILITIES[agenticTool];
   const effortLevels = toolCapabilities.reasoningEffortLevels;
@@ -108,18 +81,10 @@ export const AgenticToolConfigForm: React.FC<AgenticToolConfigFormProps> = ({
             },
           },
         ]}
-        help={
-          showHelpText && agenticTool === 'claude-code'
-            ? isChinese
-              ? `选择要使用的 Claude 模型（默认 ${DEFAULT_CLAUDE_MODEL}）`
-              : `Choose which Claude model to use (defaults to ${DEFAULT_CLAUDE_MODEL})`
-            : undefined
-        }
       >
         <ModelSelector
           agentic_tool={agenticTool}
           client={client}
-          showAdvisor={showAdvisor}
           onChange={(config) => {
             if (agenticTool === 'codex' && config.effort)
               form.setFieldValue('effort', config.effort);

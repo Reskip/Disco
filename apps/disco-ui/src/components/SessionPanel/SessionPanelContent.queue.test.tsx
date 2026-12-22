@@ -7,7 +7,20 @@ import { AppActionsProvider } from '../../contexts/AppActionsContext';
 import { SessionPanelContent } from './SessionPanelContent';
 
 vi.mock('../ConversationView', () => ({
-  ConversationView: () => <div data-testid="conversation" />,
+  ConversationView: ({
+    onReadingHistoryChange,
+  }: {
+    onReadingHistoryChange: (value: boolean) => void;
+  }) => (
+    <div data-testid="conversation">
+      <button type="button" onClick={() => onReadingHistoryChange(true)}>
+        阅读历史
+      </button>
+      <button type="button" onClick={() => onReadingHistoryChange(false)}>
+        已到底部
+      </button>
+    </div>
+  ),
 }));
 
 const QUEUED_TASK = {
@@ -29,6 +42,7 @@ function renderQueue({
   task = QUEUED_TASK,
   tasks = [task],
   session = SESSION,
+  scrollToBottom = null as (() => void) | null,
 } = {}) {
   const steer = vi.fn(async () => ({ result: { steered: true } }));
   const remove = vi.fn(async () => QUEUED_TASK);
@@ -50,7 +64,7 @@ function renderQueue({
             client={client}
             session={session}
             currentUserId="user-1"
-            scrollToBottom={null}
+            scrollToBottom={scrollToBottom}
             scrollToTop={null}
             setScrollToBottom={vi.fn()}
             setScrollToTop={vi.fn()}
@@ -69,13 +83,37 @@ function renderQueue({
     );
   }
 
-  render(<Harness />);
-  return { client, steer, remove, onEdit, patch };
+  const { unmount } = render(<Harness />);
+  return { client, steer, remove, onEdit, patch, unmount };
 }
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('SessionPanelContent queued prompt controls', () => {
+  it('reserves the overlay height and exposes an icon-only jump button while reading history', () => {
+    const scrollToBottom = vi.fn();
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this.classList.contains('disco-session-overlay') ? 173 : 0;
+    });
+    const { unmount } = renderQueue({ scrollToBottom });
+    const panel = screen.getByTestId('conversation').parentElement!;
+    const overlay = screen.getByTestId('floating-composer').closest('.disco-session-overlay');
+    expect(overlay).toContainElement(screen.getByRole('button', { name: '排队消息' }));
+    expect(panel.style.getPropertyValue('--disco-session-bottom-inset')).toBe('173px');
+    expect(screen.queryByRole('button', { name: '回到最新' })).toBeNull();
+    fireEvent.click(screen.getByText('阅读历史'));
+    const jump = screen.getByRole('button', { name: '回到最新' });
+    expect(jump).not.toHaveTextContent('回到最新');
+    fireEvent.click(jump);
+    expect(scrollToBottom).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('已到底部'));
+    expect(screen.queryByRole('button', { name: '回到最新' })).toBeNull();
+    unmount();
+    expect(panel.style.getPropertyValue('--disco-session-bottom-inset')).toBe('');
+  });
+
   const answerTask = {
     ...QUEUED_TASK,
     task_id: 'answer-task' as never,
@@ -87,14 +125,14 @@ describe('SessionPanelContent queued prompt controls', () => {
   it('does not present an internal question continuation as a queued user message', () => {
     renderQueue({ task: answerTask });
     expect(screen.queryByRole('region', { name: '排队消息' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '改为追加提示' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '改为补充本轮' })).not.toBeInTheDocument();
     expect(answerTask.full_prompt).toContain('不是对其他操作的授权');
   });
   it('counts and manages only ordinary queued messages when answers share the durable queue', async () => {
     const { steer } = renderQueue({ tasks: [answerTask, QUEUED_TASK] });
     expect(screen.getByRole('button', { name: '排队消息' })).toHaveTextContent('排队消息1');
     expect(screen.queryByText(/怎样处理/u)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '改为追加提示' }));
+    fireEvent.click(screen.getByRole('button', { name: '改为补充本轮' }));
     await waitFor(() =>
       expect(steer).toHaveBeenCalledExactlyOnceWith({ taskId: QUEUED_TASK.task_id })
     );
@@ -125,7 +163,7 @@ describe('SessionPanelContent queued prompt controls', () => {
     const header = screen.getByRole('button', { name: '排队消息' });
     expect(header).toHaveTextContent('排队消息1');
     expect(header).not.toHaveTextContent(QUEUED_TASK.full_prompt);
-    expect(screen.getByRole('button', { name: '改为追加提示' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '改为补充本轮' })).toBeVisible();
     expect(screen.getByRole('button', { name: '编辑排队消息' })).toBeVisible();
     expect(screen.getByRole('button', { name: '删除排队消息' })).toBeVisible();
     expect(
@@ -142,13 +180,13 @@ describe('SessionPanelContent queued prompt controls', () => {
   it('追加走后端队列转换接口并从队列移除', async () => {
     const { steer } = renderQueue();
 
-    fireEvent.click(screen.getByRole('button', { name: '改为追加提示' }));
+    fireEvent.click(screen.getByRole('button', { name: '改为补充本轮' }));
 
     await waitFor(() => expect(steer).toHaveBeenCalledWith({ taskId: QUEUED_TASK.task_id }));
     await waitFor(() => expect(screen.queryByRole('button', { name: '排队消息' })).toBeNull());
   });
 
-  it('手机端保留队列管理，但不提供追加到当前任务', () => {
+  it('手机上可以把排队消息改为补充本轮', () => {
     vi.spyOn(window, 'matchMedia').mockImplementation(
       (query: string) =>
         ({
@@ -165,7 +203,7 @@ describe('SessionPanelContent queued prompt controls', () => {
 
     renderQueue();
 
-    expect(screen.queryByRole('button', { name: '改为追加提示' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '改为补充本轮' })).toBeVisible();
     expect(screen.getByRole('button', { name: '编辑排队消息' })).toBeVisible();
     expect(screen.getByRole('button', { name: '删除排队消息' })).toBeVisible();
   });

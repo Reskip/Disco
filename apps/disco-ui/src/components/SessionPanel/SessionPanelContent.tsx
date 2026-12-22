@@ -1,4 +1,5 @@
 import {
+  ArrowDownOutlined,
   ArrowUpOutlined,
   DeleteOutlined,
   DownOutlined,
@@ -6,11 +7,13 @@ import {
   OrderedListOutlined,
   UpOutlined,
 } from '@ant-design/icons';
+import { HOME_WIDGET_INTRO_V1 } from '@disco/core/types';
 import type { DiscoClient, Session, SpawnConfig, Task } from '@disco-live/client';
 import { Alert, Button, Tooltip, Typography } from 'antd';
 import React from 'react';
 import { useAppActions } from '../../contexts/AppActionsContext';
-import { MOBILE_COMPOSER_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
+import { WidgetStudioContext } from '../../contexts/WidgetStudioContext';
+import { usePermissions } from '../../hooks/usePermissions';
 import { useDiscoStore } from '../../store/discoStore';
 import { selectUserById } from '../../store/selectors';
 import { useThemedMessage } from '../../utils/message';
@@ -55,6 +58,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
     session,
     teammateEmoji = null,
     currentUserId,
+    scrollToBottom,
     setScrollToBottom,
     setScrollToTop,
     queuedTasks: allQueuedTasks,
@@ -65,26 +69,28 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
     pendingComposerSubmission = null,
     footerSlot = null,
   }) => {
-    const mobileComposer = useMediaQuery(MOBILE_COMPOSER_QUERY);
     // Answer continuations belong to their question cards, not the user's queue.
     const queuedTasks = React.useMemo(
       () => allQueuedTasks.filter((task) => !getQuestionReply(task)),
       [allQueuedTasks]
     );
+    const hasPendingReply = allQueuedTasks.length > queuedTasks.length;
     const questionReplyPaused =
-      allQueuedTasks.length > queuedTasks.length &&
+      hasPendingReply &&
       queuedTasks.length === 0 &&
       (session.status === 'failed' ||
         (session.status === 'idle' && session.ready_for_prompt === false));
     const { showError } = useThemedMessage();
     const userById = useDiscoStore(selectUserById);
     const { onPermissionDecision, onOpenAgenticToolSettings } = useAppActions();
+    const { isSuperAdmin } = usePermissions();
     const [resumeQueueInFlight, setResumeQueueInFlight] = React.useState(false);
     const [steeringQueueTaskId, setSteeringQueueTaskId] = React.useState<string | null>(null);
     const [editingQueueTaskId, setEditingQueueTaskId] = React.useState<string | null>(null);
     const [deletingQueueTaskId, setDeletingQueueTaskId] = React.useState<string | null>(null);
+    const [readingHistory, setReadingHistory] = React.useState(false);
     const [queueExpanded, setQueueExpanded] = React.useState(true);
-    const composerAnchorRef = React.useRef<HTMLDivElement>(null);
+    const overlayRef = React.useRef<HTMLDivElement>(null);
     const [taskPlanState, setTaskPlanState] = React.useState<{
       sessionId: string;
       plan: TaskPlanViewModel | null;
@@ -117,29 +123,26 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
     }, [queuedTasks.length]);
     const isQueueHeldByFailure = queuedTasks.length > 0 && session.status === 'failed';
 
-    // biome-ignore lint/correctness/useExhaustiveDependencies: Rebind the observer when the session or footer replaces the composer DOM.
     React.useLayoutEffect(() => {
-      const composer = composerAnchorRef.current;
-      const sessionBody = composer?.closest<HTMLElement>('.disco-session-body');
-      if (!composer || !sessionBody) return;
+      const overlay = overlayRef.current;
+      const panel = overlay?.parentElement;
+      if (!overlay || !panel) return;
 
-      const updateComposerHeight = () => {
-        // offsetHeight stays in the unscaled layout coordinate system. Using
-        // getBoundingClientRect() here would feed an already zoomed height back
-        // into CSS and move the floating queue/plan too far at 125%/150%.
-        const height = Math.ceil(composer.offsetHeight);
-        sessionBody.style.setProperty('--disco-session-composer-height', `${height}px`);
+      const updateInset = () => {
+        // Measure the composer, attachments and queue together in unscaled CSS
+        // pixels. The absolutely positioned jump button never changes this inset.
+        panel.style.setProperty('--disco-session-bottom-inset', `${overlay.offsetHeight}px`);
       };
 
-      updateComposerHeight();
+      updateInset();
       const observer =
-        typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateComposerHeight);
-      observer?.observe(composer);
+        typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateInset);
+      observer?.observe(overlay);
       return () => {
         observer?.disconnect();
-        sessionBody.style.removeProperty('--disco-session-composer-height');
+        panel.style.removeProperty('--disco-session-bottom-inset');
       };
-    }, [footerSlot, session.session_id]);
+    }, []);
 
     const handleScrollRef = React.useCallback(
       (scrollBottom: () => void, scrollTop: () => void) => {
@@ -173,7 +176,7 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
             previous.filter((candidate) => candidate.task_id !== task.task_id)
           );
         } catch (error) {
-          showError(`追加失败：${error instanceof Error ? error.message : String(error)}`);
+          showError(`补充失败：${error instanceof Error ? error.message : String(error)}`);
         } finally {
           setSteeringQueueTaskId(null);
         }
@@ -181,113 +184,147 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
       [client, session.session_id, setQueuedTasks, showError, steeringQueueTaskId]
     );
 
+    const widget = session.custom_context?.homeWidgetId;
+    const studio =
+      !!currentUserId &&
+      session.created_by === currentUserId &&
+      !session.agent_id &&
+      session.agentic_tool === 'codex' &&
+      typeof widget === 'string' &&
+      /^w-[a-f0-9]{32}$/.test(widget);
+
     return (
       <>
-        <ConversationView
-          client={client}
-          sessionId={session.session_id}
-          agentic_tool={session.agentic_tool}
-          sessionModel={session.model_config?.model}
-          userById={userById}
-          currentUserId={currentUserId}
-          onScrollRef={handleScrollRef}
-          onPermissionDecision={onPermissionDecision}
-          isScheduled={session.is_scheduled}
-          scheduledRunAt={session.scheduled_run_at}
-          emptyStateMessage="从下面输入消息，开始这段对话。"
-          isActive={isOpen}
-          teammateEmoji={teammateEmoji ?? undefined}
-          forceExpandAll={forceExpandAll}
-          onOpenAgenticToolSettings={onOpenAgenticToolSettings}
-          pendingComposerSubmission={pendingComposerSubmission}
-          onTaskPlanChange={handleTaskPlanChange}
-        />
+        <WidgetStudioContext.Provider value={studio}>
+          <ConversationView
+            openingMessage={
+              studio && session.custom_context?.homeWidgetIntro === 'v1'
+                ? HOME_WIDGET_INTRO_V1
+                : undefined
+            }
+            client={client}
+            sessionId={session.session_id}
+            agentic_tool={session.agentic_tool}
+            sessionModel={session.model_config?.model}
+            userById={userById}
+            currentUserId={currentUserId}
+            onScrollRef={handleScrollRef}
+            onReadingHistoryChange={setReadingHistory}
+            onPermissionDecision={onPermissionDecision}
+            isScheduled={session.is_scheduled}
+            scheduledRunAt={session.scheduled_run_at}
+            emptyStateMessage="从下面输入消息，开始这段对话。"
+            isActive={isOpen}
+            teammateEmoji={teammateEmoji ?? undefined}
+            forceExpandAll={forceExpandAll}
+            onOpenAgenticToolSettings={isSuperAdmin ? onOpenAgenticToolSettings : undefined}
+            pendingComposerSubmission={pendingComposerSubmission}
+            onTaskPlanChange={handleTaskPlanChange}
+          />
+        </WidgetStudioContext.Provider>
 
-        {(taskPlan || queuedTasks.length > 0 || questionReplyPaused) && (
-          <div className="disco-session-floating-dock">
-            {questionReplyPaused && (
-              <Alert
-                type="info"
-                showIcon
-                title="回答已保存，当前任务已暂停"
-                action={
-                  <Button
-                    size="small"
-                    onClick={() => void resumeQueue()}
-                    loading={resumeQueueInFlight}
-                    disabled={!client}
+        {readingHistory && scrollToBottom && (
+          <Button
+            className="disco-jump-to-latest"
+            shape="circle"
+            icon={<ArrowDownOutlined />}
+            onClick={scrollToBottom}
+            aria-label="回到最新"
+            title="回到最新"
+          />
+        )}
+        <div ref={overlayRef} className="disco-session-overlay">
+          <div className="disco-session-controls">
+            <div className="disco-session-floating-dock">
+              {hasPendingReply && !questionReplyPaused && (
+                <Typography.Text role="status" type="secondary">
+                  已记录，等待继续
+                </Typography.Text>
+              )}
+              {questionReplyPaused && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="回答已保存，当前任务已暂停"
+                  action={
+                    <Button
+                      size="small"
+                      onClick={() => void resumeQueue()}
+                      loading={resumeQueueInFlight}
+                      disabled={!client}
+                    >
+                      继续任务
+                    </Button>
+                  }
+                />
+              )}
+              {taskPlan && (
+                <div className="disco-task-plan-anchor">
+                  <TaskPlanProgress plan={taskPlan} />
+                </div>
+              )}
+
+              {queuedTasks.length > 0 && (
+                <section className="disco-queue-shelf" aria-label="排队消息">
+                  <button
+                    type="button"
+                    className="disco-queue-shelf-header"
+                    aria-label="排队消息"
+                    aria-expanded={queueExpanded}
+                    onClick={() => setQueueExpanded((expanded) => !expanded)}
                   >
-                    继续任务
-                  </Button>
-                }
-              />
-            )}
-            {taskPlan && (
-              <div className="disco-task-plan-anchor">
-                <TaskPlanProgress plan={taskPlan} />
-              </div>
-            )}
-
-            {queuedTasks.length > 0 && (
-              <section className="disco-queue-shelf" aria-label="排队消息">
-                <button
-                  type="button"
-                  className="disco-queue-shelf-header"
-                  aria-label="排队消息"
-                  aria-expanded={queueExpanded}
-                  onClick={() => setQueueExpanded((expanded) => !expanded)}
-                >
-                  <span className="disco-queue-shelf-icon">
-                    <OrderedListOutlined />
-                  </span>
-                  <span className="disco-queue-shelf-title">排队消息</span>
-                  <span className="disco-queue-shelf-count">{queuedTasks.length}</span>
-                  <span className="disco-queue-shelf-spacer" />
-                  {queueExpanded ? <UpOutlined /> : <DownOutlined />}
-                </button>
-                <div className={`disco-queue-shelf-body${queueExpanded ? ' is-expanded' : ''}`}>
-                  <div className="disco-queue-shelf-body-inner">
-                    {isQueueHeldByFailure && (
-                      <Alert
-                        type="warning"
-                        showIcon
-                        message="上一次运行失败，队列已暂停"
-                        description="排队消息仍然保留，可以从下一条继续。"
-                        action={
-                          <Button
-                            size="small"
-                            type="primary"
-                            loading={resumeQueueInFlight}
-                            disabled={!client}
-                            onClick={() => void resumeQueue()}
-                          >
-                            继续
-                          </Button>
-                        }
-                      />
-                    )}
-                    <div className="disco-queue-list">
-                      {queuedTasks.map((task, index) => (
-                        <div key={task.task_id} className="disco-queue-item">
-                          <span className="disco-queue-item-index">{index + 1}</span>
-                          <div className="disco-queue-item-content">
-                            <Typography.Text type="secondary">
-                              {index === 0 ? '下一条' : `随后第 ${index + 1} 条`}
-                            </Typography.Text>
-                            <Typography.Text ellipsis title={taskPromptDisplayText(task)}>
-                              {taskPromptDisplayText(task)}
-                            </Typography.Text>
-                          </div>
-                          <div className="disco-queue-item-actions">
-                            {!mobileComposer &&
-                              session.agentic_tool === 'codex' &&
-                              session.status === 'running' && (
-                                <Tooltip title="改为补充当前任务，不会打断正在执行的步骤">
+                    <span className="disco-queue-shelf-icon">
+                      <OrderedListOutlined />
+                    </span>
+                    <span className="disco-queue-shelf-title">排队消息</span>
+                    <span className="disco-queue-shelf-count">{queuedTasks.length}</span>
+                    <span className="disco-queue-shelf-spacer" />
+                    {queueExpanded ? <UpOutlined /> : <DownOutlined />}
+                  </button>
+                  <div
+                    inert={!queueExpanded}
+                    className={`disco-queue-shelf-body${queueExpanded ? ' is-expanded' : ''}`}
+                  >
+                    <div className="disco-queue-shelf-body-inner">
+                      {isQueueHeldByFailure && (
+                        <Alert
+                          type="warning"
+                          showIcon
+                          message="上一次运行失败，队列已暂停"
+                          description="排队消息仍然保留，可以从下一条继续。"
+                          action={
+                            <Button
+                              size="small"
+                              type="primary"
+                              loading={resumeQueueInFlight}
+                              disabled={!client}
+                              onClick={() => void resumeQueue()}
+                            >
+                              继续
+                            </Button>
+                          }
+                        />
+                      )}
+                      <div className="disco-queue-list">
+                        {queuedTasks.map((task, index) => (
+                          <div key={task.task_id} className="disco-queue-item">
+                            <span className="disco-queue-item-index">{index + 1}</span>
+                            <div className="disco-queue-item-content">
+                              <Typography.Text type="secondary">
+                                {index === 0 ? '下一条' : `随后第 ${index + 1} 条`}
+                              </Typography.Text>
+                              <Typography.Text ellipsis title={taskPromptDisplayText(task)}>
+                                {taskPromptDisplayText(task)}
+                              </Typography.Text>
+                            </div>
+                            <div className="disco-queue-item-actions">
+                              {session.agentic_tool === 'codex' && session.status === 'running' && (
+                                <Tooltip title="补充本轮，若已结束则开启新一轮">
                                   <Button
                                     type="text"
-                                    size="small"
+                                    size="middle"
                                     className="disco-queue-steer-button"
-                                    aria-label="改为追加提示"
+                                    aria-label="改为补充本轮"
                                     icon={<ArrowUpOutlined />}
                                     loading={steeringQueueTaskId === task.task_id}
                                     disabled={Boolean(
@@ -298,88 +335,85 @@ export const SessionPanelContent = React.memo<SessionPanelContentProps>(
                                     )}
                                     onClick={() => void steerQueuedTask(task)}
                                   >
-                                    追加
+                                    补充
                                   </Button>
                                 </Tooltip>
                               )}
-                            <Button
-                              type="text"
-                              size="small"
-                              aria-label="编辑排队消息"
-                              icon={<EditOutlined />}
-                              loading={editingQueueTaskId === task.task_id}
-                              disabled={Boolean(
-                                (editingQueueTaskId && editingQueueTaskId !== task.task_id) ||
-                                  deletingQueueTaskId ||
-                                  steeringQueueTaskId
-                              )}
-                              onClick={async () => {
-                                setEditingQueueTaskId(task.task_id);
-                                try {
-                                  await onEditQueuedTask(task);
-                                } catch (error) {
-                                  showError(
-                                    `编辑排队消息失败：${
-                                      error instanceof Error ? error.message : String(error)
-                                    }`
-                                  );
-                                } finally {
-                                  setEditingQueueTaskId(null);
-                                }
-                              }}
-                            >
-                              编辑
-                            </Button>
-                            <Button
-                              type="text"
-                              size="small"
-                              danger
-                              aria-label="删除排队消息"
-                              icon={<DeleteOutlined />}
-                              loading={deletingQueueTaskId === task.task_id}
-                              disabled={Boolean(
-                                (deletingQueueTaskId && deletingQueueTaskId !== task.task_id) ||
-                                  editingQueueTaskId ||
-                                  steeringQueueTaskId
-                              )}
-                              onClick={async () => {
-                                if (!client) return;
-                                setDeletingQueueTaskId(task.task_id);
-                                try {
-                                  await client.service('tasks').remove(task.task_id);
-                                  setQueuedTasks((previous) =>
-                                    previous.filter(
-                                      (candidate) => candidate.task_id !== task.task_id
-                                    )
-                                  );
-                                } catch (error) {
-                                  showError(
-                                    `删除排队消息失败：${
-                                      error instanceof Error ? error.message : String(error)
-                                    }`
-                                  );
-                                } finally {
-                                  setDeletingQueueTaskId(null);
-                                }
-                              }}
-                            >
-                              删除
-                            </Button>
+                              <Button
+                                type="text"
+                                size="middle"
+                                aria-label="编辑排队消息"
+                                icon={<EditOutlined />}
+                                loading={editingQueueTaskId === task.task_id}
+                                disabled={Boolean(
+                                  (editingQueueTaskId && editingQueueTaskId !== task.task_id) ||
+                                    deletingQueueTaskId ||
+                                    steeringQueueTaskId
+                                )}
+                                onClick={async () => {
+                                  setEditingQueueTaskId(task.task_id);
+                                  try {
+                                    await onEditQueuedTask(task);
+                                  } catch (error) {
+                                    showError(
+                                      `编辑排队消息失败：${
+                                        error instanceof Error ? error.message : String(error)
+                                      }`
+                                    );
+                                  } finally {
+                                    setEditingQueueTaskId(null);
+                                  }
+                                }}
+                              >
+                                编辑
+                              </Button>
+                              <Button
+                                type="text"
+                                size="middle"
+                                danger
+                                aria-label="删除排队消息"
+                                icon={<DeleteOutlined />}
+                                loading={deletingQueueTaskId === task.task_id}
+                                disabled={Boolean(
+                                  (deletingQueueTaskId && deletingQueueTaskId !== task.task_id) ||
+                                    editingQueueTaskId ||
+                                    steeringQueueTaskId
+                                )}
+                                onClick={async () => {
+                                  if (!client) return;
+                                  setDeletingQueueTaskId(task.task_id);
+                                  try {
+                                    await client.service('tasks').remove(task.task_id);
+                                    setQueuedTasks((previous) =>
+                                      previous.filter(
+                                        (candidate) => candidate.task_id !== task.task_id
+                                      )
+                                    );
+                                  } catch (error) {
+                                    showError(
+                                      `删除排队消息失败：${
+                                        error instanceof Error ? error.message : String(error)
+                                      }`
+                                    );
+                                  } finally {
+                                    setDeletingQueueTaskId(null);
+                                  }
+                                }}
+                              >
+                                删除
+                              </Button>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
                   </div>
-                </div>
-              </section>
-            )}
+                </section>
+              )}
+            </div>
+            {footerSlot && <div className="disco-session-composer-anchor">{footerSlot}</div>}
           </div>
-        )}
-        {footerSlot && (
-          <div ref={composerAnchorRef} className="disco-session-composer-anchor">
-            {footerSlot}
-          </div>
-        )}
+        </div>
       </>
     );
   }

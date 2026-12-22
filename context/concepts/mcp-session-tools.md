@@ -1,9 +1,6 @@
-# MCP session tools
+# MCP 会话工具
 
-> User-facing reference: [`apps/disco-docs/content/guide/internal-mcp.mdx`](../../apps/disco-docs/content/guide/internal-mcp.mdx).
-> Tool handlers: `apps/disco-daemon/src/mcp/tools/sessions.ts`. Tests: `sessions.test.ts` next door.
-
-The MCP-exposed surface for managing sessions, distinct from the broader `disco_*` toolset (boards, branches, repos, environments).
+[会话工具定义](../../apps/disco-daemon/src/mcp/tools/sessions.ts)和[注册入口](../../apps/disco-daemon/src/mcp/server.ts)决定可调用范围。
 
 ## Built-in transport boundary
 
@@ -35,35 +32,9 @@ catalog. With `mcp_tool_search` enabled, Disco therefore still exposes only
 facade. This preserves domain filtering and concise schemas without reaching
 into SDK-private registration state.
 
-## Three workflow tools
+## 常用操作
 
-1. **`disco_sessions_prompt`** — continue, fork, or spawn from an existing session. `mode: 'continue' | 'fork' | 'subsession'`.
-2. **`disco_sessions_create`** — new session in a specified branch. Optional `initialPrompt`, agent override, permission mode.
-3. **`disco_sessions_update`** — rename, change status, refresh description.
-
-All enforce the branch-centric model (every session references a branch). Permission modes map to each agent's native settings.
-
-`disco_sessions_prompt` also accepts `callback: true`. The daemon binds this
-one-shot request to the exact task created by the prompt and derives the
-destination from trusted current-session MCP context; callers cannot nominate
-an arbitrary destination. Task-level and existing session-level callbacks keep
-independent lifecycle semantics, while equal source-task/destination events are
-coalesced by a database uniqueness constraint. Delivery remains best-effort if
-the daemon exits after terminalizing the source task but before callback task
-creation.
-
-Callbacks enabled by `disco_sessions_create` default to `persistent`; use
-`callbackMode: "once"` for a single report. Durable remote relationships can
-be muted or resumed with `disco_session_relationships_set_callback` without
-deleting the relationship. Spawned child and `btw` callbacks remain one-shot.
-
-## Overrides at create/spawn/subsession time
-
-`disco_sessions_create`, `disco_sessions_spawn`, and `disco_sessions_prompt` with `mode: "subsession"` all accept:
-
-- **`modelConfig`** — `{ model: string, mode?: 'alias' | 'exact', effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max', provider?: string }`. `model` is required when the object is provided. Threaded into `session.model_config` and consumed by `packages/executor/src/sdk-handlers/claude/query-builder.ts`.
-- **`mcpServerIds`** — pins which MCP servers attach. `[]` = no MCPs. Omit to inherit (branch → parent → user default). Failed attachments surface as `mcpAttachFailures: [{ mcp_server_id, reason }]` in the response (not silently logged).
-
-## Security note for spawn/fork
-
-Cross-user `disco_sessions_spawn` / `disco_sessions_prompt(mode:"fork"|"subsession")` attribution depends on the branch's `dangerously_allow_session_sharing` flag. See [`context/explorations/session-sharing.md`](../explorations/session-sharing.md) and AGENTS.md "Branch-Level Flags".
+- `disco_sessions_list`、`disco_sessions_get` 和 `disco_sessions_get_current` 读取可见会话。返回前会过滤凭据及旧版工作区字段。
+- `disco_sessions_spawn` 和 `disco_sessions_prompt` 处理派生会话与提问。`disco_models_list` 返回当前账号可见的 Codex 模型。传入 `modelConfig` 时可用模型 ID 或带有 `model`、`mode`、`effort` 的配置。
+- `disco_session_relationships_list` 和 `disco_session_relationships_set_callback` 管理会话关系及回调。
+- `disco_sessions_update`、`disco_sessions_archive`、`disco_sessions_unarchive` 和 `disco_sessions_stop` 通过会话服务执行。操作前校验会话归属。

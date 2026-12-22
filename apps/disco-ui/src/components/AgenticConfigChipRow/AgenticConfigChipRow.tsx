@@ -1,9 +1,4 @@
-import {
-  ApiOutlined,
-  ExperimentOutlined,
-  InfoCircleOutlined,
-  RobotOutlined,
-} from '@ant-design/icons';
+import { ApiOutlined, ExperimentOutlined, RobotOutlined } from '@ant-design/icons';
 import {
   AGENTIC_TOOL_CAPABILITIES,
   agenticToolRequiresModelSelection,
@@ -35,12 +30,7 @@ import {
 import { useAgenticConfigurationSources } from '../AgenticToolConfigurationPicker/useAgenticConfigurationSources';
 import { EffortSelector } from '../EffortSelector';
 import { MCPServerSelect } from '../MCPServerSelect';
-import {
-  AdvisorModelSelect,
-  getModelDisplayName,
-  type ModelConfig,
-  ModelSelector,
-} from '../ModelSelector';
+import { getModelDisplayName, type ModelConfig, ModelSelector } from '../ModelSelector';
 import {
   getPermissionModeColor,
   getPermissionModeLabel,
@@ -74,10 +64,10 @@ const EFFORT_LABELS: Record<EffortLevel, string> = {
   medium: 'Medium',
   high: 'High',
   xhigh: 'X-High',
-  max: 'Max',
+  ultra: 'ultra',
+  persistent: 'Choose again',
+  max: 'max',
 };
-
-const CLAUDE_TOOLS = new Set<AgenticToolName>(['claude-code']);
 
 /**
  * Renders nothing but lets a `Form.Item` register a field so `Form.useWatch`
@@ -88,7 +78,7 @@ const HiddenField: React.FC<{ value?: unknown; onChange?: (value: unknown) => vo
 
 /** Short model name for a chip ("Claude Opus 4.8" → "Opus 4.8"). */
 function shortModelName(tool: AgenticToolName, modelId: string): string {
-  return getModelDisplayName(tool, modelId).replace(/^Claude\s+/, '');
+  return getModelDisplayName(tool, modelId);
 }
 
 /**
@@ -113,7 +103,6 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
 }) => {
   const { token } = theme.useToken();
   const form = Form.useFormInstance();
-  const isClaude = CLAUDE_TOOLS.has(tool);
   const codex = useCodexModels(client, tool === 'codex' && catalogEnabled);
   const toolCapabilities = AGENTIC_TOOL_CAPABILITIES[tool];
   const effortLevels = toolCapabilities.reasoningEffortLevels;
@@ -178,7 +167,6 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
   const resolvedPermission = resolved.permissionMode || getDefaultPermissionMode(tool);
   const explicitEffort = isInline ? formEffort : resolved.modelConfig?.effort;
   const resolvedEffort = explicitEffort ?? toolCapabilities.defaultReasoningEffort;
-  const advisorModel = resolved.modelConfig?.advisorModel;
   const mcpCount = formMcp?.length ?? 0;
 
   // Seed inline fields from the currently-resolved config, then flip to Custom.
@@ -213,14 +201,6 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
   const onEffortChange = (effort: EffortLevel | undefined) => {
     ensureCustom();
     form.setFieldValue('effort', effort);
-  };
-  const onAdvisorChange = (advisor: string | undefined) => {
-    ensureCustom();
-    const current = (form.getFieldValue('modelConfig') as ModelConfig | undefined) ?? {
-      mode: 'alias',
-      model: resolvedModel,
-    };
-    form.setFieldValue('modelConfig', { ...current, advisorModel: advisor });
   };
   const onMcpChange = (ids: string[]) => form.setFieldValue('mcpServerIds', ids);
   const onSelectSource = (value: string) => {
@@ -337,7 +317,6 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
                 agentic_tool={tool}
                 client={client}
                 catalogEnabled={catalogEnabled}
-                showAdvisor={false}
               />
             )}
           />
@@ -413,22 +392,6 @@ export const AgenticConfigChipRow: React.FC<AgenticConfigChipRowProps> = ({
             />
           )}
         />
-
-        {/* Advisor — applied from any source, so it must stay clearable from any source */}
-        {isClaude && (
-          <EditableChip
-            icon={<InfoCircleOutlined />}
-            label={advisorModel ? `Advisor: ${shortModelName(tool, advisorModel)}` : 'Advisor: Off'}
-            title="Advisor model"
-            editable={inlineAllowed}
-            managedNote={managedNote}
-            width={340}
-            testid="advisor-chip"
-            renderContent={() => (
-              <AdvisorModelSelect value={advisorModel} onChange={onAdvisorChange} client={client} />
-            )}
-          />
-        )}
       </Flex>
 
       {enableSaveAsDefault && isInline && currentUser && client && (

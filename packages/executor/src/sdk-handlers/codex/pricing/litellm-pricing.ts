@@ -1,3 +1,4 @@
+import { getOfficialTokenPricing } from '@disco/core/models';
 // Filtered vendored snapshot from LiteLLM's pricing catalog. When OpenAI ships
 // new Codex models or prices change, refresh this file from:
 // https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json
@@ -22,7 +23,18 @@ function normalizeModelId(modelId: string): string {
 
 export function getLiteLlmPricingForModel(modelId: string): LiteLlmModelPricing | undefined {
   const normalized = normalizeModelId(modelId);
-  return prices[normalized] ?? prices[modelId];
+  const snapshot = prices[normalized] ?? prices[modelId];
+  if (snapshot) return snapshot;
+  // Use the same published base rates as the dashboard for newer Codex models.
+  const rate = getOfficialTokenPricing(normalized);
+  if (!rate) return undefined;
+  return {
+    input_cost_per_token: rate.inputUsdPerMillion / 1_000_000,
+    output_cost_per_token: rate.outputUsdPerMillion / 1_000_000,
+    cache_read_input_token_cost: rate.cachedInputUsdPerMillion / 1_000_000,
+    cache_creation_input_token_cost:
+      (rate.cacheWriteUsdPerMillion ?? rate.inputUsdPerMillion) / 1_000_000,
+  };
 }
 
 export interface CodexEstimatedCostInput {

@@ -132,12 +132,7 @@ export interface DefaultAgenticToolConfig {
  * Default agentic configuration per tool
  */
 export interface DefaultAgenticConfig {
-  'claude-code'?: DefaultAgenticToolConfig;
   codex?: DefaultAgenticToolConfig;
-  gemini?: DefaultAgenticToolConfig;
-  opencode?: DefaultAgenticToolConfig;
-  copilot?: DefaultAgenticToolConfig;
-  cursor?: DefaultAgenticToolConfig;
 }
 
 export type UserAgenticDefaultSelections = Partial<
@@ -151,53 +146,24 @@ export type UserAgenticDefaultSelections = Partial<
  * Storage values are encrypted at rest; the public DTO (User.agentic_tools)
  * exposes the same field names with `boolean` presence flags.
  */
-export interface ClaudeCodeConfig {
-  ANTHROPIC_API_KEY?: string;
-  CLAUDE_CODE_OAUTH_TOKEN?: string;
-  ANTHROPIC_AUTH_TOKEN?: string;
-  ANTHROPIC_BASE_URL?: string;
-}
-
 export interface CodexConfig {
   OPENAI_API_KEY?: string;
   OPENAI_BASE_URL?: string;
 }
 
 export type AgenticAuthMethod = 'api_key' | 'subscription';
-export type AgenticAuthMethods = Partial<Record<'claude-code' | 'codex', AgenticAuthMethod>>;
-
-export interface GeminiConfig {
-  GEMINI_API_KEY?: string;
-}
-
-export interface CopilotConfig {
-  COPILOT_GITHUB_TOKEN?: string;
-}
-
-export interface CursorConfig {
-  CURSOR_API_KEY?: string;
-}
+export type AgenticAuthMethods = Partial<Record<'codex', AgenticAuthMethod>>;
 
 /**
  * Per-tool credential map. Each tool's config is independent and
  * scoped to its own SDK at session-spawn time.
  */
 export interface AgenticToolsConfig {
-  'claude-code'?: ClaudeCodeConfig;
   codex?: CodexConfig;
-  gemini?: GeminiConfig;
-  copilot?: CopilotConfig;
-  cursor?: CursorConfig;
-  opencode?: Record<string, never>;
 }
 
 /** Union of all valid env-var-named fields across all tool configs. */
-export type AgenticToolConfigField =
-  | keyof ClaudeCodeConfig
-  | keyof CodexConfig
-  | keyof GeminiConfig
-  | keyof CopilotConfig
-  | keyof CursorConfig;
+export type AgenticToolConfigField = keyof CodexConfig;
 
 /**
  * Public DTO shape: per-tool credential presence flags.
@@ -280,7 +246,6 @@ export const AGENTIC_TOOLS_PUBLIC_FIELDS: {
     keyof NonNullable<AgenticToolsConfig[Tool]> & string
   >;
 } = {
-  'claude-code': ['ANTHROPIC_BASE_URL'],
   codex: ['OPENAI_BASE_URL'],
 } as const;
 

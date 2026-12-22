@@ -61,9 +61,7 @@ export interface TenantPortabilityTable {
 
 /**
  * A PostgreSQL foreign key whose child and parent rows both move with a tenant
- * archive. Imports defer exactly this class of constraints so mutually
- * referencing tenant rows can be restored atomically without weakening normal
- * application transactions.
+ * archive. Cyclic constraints are deferred during import. Immediate references use insert order.
  */
 export interface TenantPortabilityForeignKey {
   readonly childTable: string;
@@ -117,10 +115,7 @@ function foreignKeyStructuralKey(foreignKey: TenantPortabilityForeignKey): strin
 
 /**
  * Derive and freeze every compiled-schema FK whose endpoints are both movable
- * tenant-manifest tables. The PostgreSQL migration freezes the same exact set
- * as DEFERRABLE INITIALLY IMMEDIATE; the live-catalog invariant test compares
- * this metadata (including columns and actions) to pg_constraint so schema
- * drift fails closed.
+ * tenant-manifest tables. The live-catalog test verifies the FK set and timing.
  */
 export function tenantPortabilityForeignKeys(): readonly TenantPortabilityForeignKey[] {
   if (cachedPortabilityForeignKeys) return cachedPortabilityForeignKeys;

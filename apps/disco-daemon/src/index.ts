@@ -48,6 +48,7 @@ import {
   resolveGitConfigParameters,
   resolveMultiTenancyConfig,
   resolveSecurity,
+  userWorkspacesDirectory,
 } from '@disco/core/config';
 import { generateId, resolveDatabaseUrl } from '@disco/core/db';
 import {
@@ -66,13 +67,14 @@ import express from 'express';
 import expressStaticGzip from 'express-static-gzip';
 import { scopeExecutorRuntimeAuth } from './auth/executor-runtime-scope.js';
 import { createRequireAuthHook } from './auth/require-auth.js';
+import { serveWidgetFrame } from './home-widgets/frame.js';
 import { RedisRealtimeRuntime } from './realtime/redis-realtime.js';
 import { registerHooks } from './register-hooks.js';
 import { registerRoutes } from './register-routes.js';
 import { registerServices } from './register-services.js';
 import { loadBuildInfo } from './setup/build-info.js';
 import { createDynamicCompressionMiddleware } from './setup/compression.js';
-import { buildCorsConfig, isSandpackOrigin } from './setup/cors.js';
+import { buildCorsConfig } from './setup/cors.js';
 import { initializeDatabase } from './setup/database.js';
 import { initializeDistributedWorkIdentity } from './setup/distributed-work-identity.js';
 import { resolveMasterSecretIntoEnv } from './setup/master-secret.js';
@@ -80,6 +82,7 @@ import { securityHeaders } from './setup/security-headers.js';
 import { configureChannels, createSocketIOConfig } from './setup/socketio.js';
 import {
   isBundledUiDeepLink,
+  redirectBundledVoiceUi,
   setBundledUiFallbackHeaders,
   setBundledUiStaticHeaders,
 } from './setup/static-assets.js';
@@ -322,7 +325,7 @@ export async function startDaemon(options?: DaemonStartOptions): Promise<void> {
       homeDir: homedir(),
       dataHome,
       protectedDataRoots: resolveSandboxProtectedDataRoots(effectiveConfig),
-      worktreesRoot: join(dataHome, 'worktrees'),
+      worktreesRoot: userWorkspacesDirectory(dataHome),
       agenticToolsPath: getAgenticToolsRoot(),
       discoConfigPath: configuredPath,
       discoDbPath: localDatabasePath,
@@ -378,10 +381,6 @@ export async function startDaemon(options?: DaemonStartOptions): Promise<void> {
     daemonUrl,
     corsOriginEnv: process.env.CORS_ORIGIN,
     legacyCorsOrigins: effectiveConfig.daemon?.cors_origins,
-    legacyAllowSandpack:
-      effectiveConfig.daemon?.cors_allow_sandpack !== undefined
-        ? effectiveConfig.daemon.cors_allow_sandpack
-        : undefined,
   });
 
   // CORS
@@ -420,14 +419,7 @@ export async function startDaemon(options?: DaemonStartOptions): Promise<void> {
     }
   }
 
-  // Per-request middleware (runs BEFORE cors()):
-  //   1. Echo Access-Control-Allow-Private-Network ONLY for explicit allow-list
-  //      origins (never for Sandpack, never for unknown wildcard origins).
-  //   2. Patch res.setHeader so that Access-Control-Allow-Credentials is
-  //      suppressed on Sandpack-origin responses — INCLUDING preflights. The
-  //      previous post-cors() removeHeader middleware never ran for OPTIONS,
-  //      because cors() short-circuits the preflight chain via res.end().
-  //      Patching setHeader catches headers cors() sets on its way to end().
+  // Only grant private network access to trusted origins before CORS handles preflight.
   app.use((req, res, next) => {
     const origin = req.headers.origin;
     if (
@@ -436,17 +428,6 @@ export async function startDaemon(options?: DaemonStartOptions): Promise<void> {
       isAllowedOrigin(origin)
     ) {
       res.setHeader('Access-Control-Allow-Private-Network', 'true');
-    }
-
-    if (typeof origin === 'string' && isSandpackOrigin(origin)) {
-      const originalSetHeader = res.setHeader.bind(res);
-      // biome-ignore lint/suspicious/noExplicitAny: setHeader has many overloads
-      (res as any).setHeader = (name: string, value: any) => {
-        if (typeof name === 'string' && name.toLowerCase() === 'access-control-allow-credentials') {
-          return res;
-        }
-        return originalSetHeader(name, value);
-      };
     }
     next();
   });
@@ -461,6 +442,7 @@ export async function startDaemon(options?: DaemonStartOptions): Promise<void> {
   // approved CDN scripts used by Codex visualizations. Serve an empty document
   // with a dedicated CSP instead; the sandboxed frame receives attachment HTML
   // from the authenticated parent via postMessage.
+  (app as unknown as express.Application).get('/widget-scene.html', serveWidgetFrame);
   (app as unknown as express.Application).get(VISUALIZATION_FRAME_PATH, serveVisualizationFrame);
 
   // CSP violation reporting endpoint. Only mounted when operators opt in via
@@ -543,6 +525,7 @@ export async function startDaemon(options?: DaemonStartOptions): Promise<void> {
         setBundledUiFallbackHeaders(res);
         res.sendFile(path.join(uiPath, 'index.html'));
       }) as never);
+      app.use(redirectBundledVoiceUi as never);
       app.use('/', ((req: express.Request, res: express.Response, next: express.NextFunction) => {
         if ((req.method === 'GET' || req.method === 'HEAD') && isBundledUiDeepLink(req.path)) {
           setBundledUiFallbackHeaders(res);
@@ -561,20 +544,6 @@ export async function startDaemon(options?: DaemonStartOptions): Promise<void> {
     } else {
       console.warn(`⚠️  UI bundle not found at ${uiPath} - UI will not be served`);
       console.warn(`   This is expected in development mode (UI runs on port ${UI_PORT})`);
-    }
-  }
-
-  // Serve static assets (e.g., self-hosted Sandpack bundler) if available
-  {
-    const pathMod = await import('node:path');
-    const { fileURLToPath: toPath } = await import('node:url');
-    const { existsSync: exists } = await import('node:fs');
-    const dir =
-      typeof __dirname !== 'undefined' ? __dirname : pathMod.dirname(toPath(import.meta.url));
-    const staticPath = pathMod.resolve(dir, '../static');
-    if (exists(staticPath)) {
-      console.log(`📂 Serving static assets from: ${staticPath}`);
-      app.use('/static', express.static(staticPath) as never);
     }
   }
 

@@ -140,6 +140,8 @@ export interface ExecutorTerminationCompleteInput {
  *   tasks — the child session/task whose completion produced this prompt.
  */
 export interface TaskMetadata {
+  /** Exact proposal the owner saw before sending this ordinary chat message. */
+  widget_plan_id?: string;
   is_disco_callback?: boolean;
   source?: PersistedMessageSource;
   queued_by_user_id?: string;
@@ -202,6 +204,7 @@ export interface TaskMetadata {
 }
 
 export interface TaskSteeringHint {
+  widget_plan_id?: string;
   hint_id: UUID;
   message_id: MessageID;
   prompt: string;
@@ -289,6 +292,8 @@ export interface ContextUsageSnapshot {
 
 /** One task-cumulative accounting checkpoint, sampled into a 30-second bucket. */
 export interface TokenUsageSample {
+  /** Persisted on the first ledger sample when scheduled session history expires. */
+  scheduled?: true;
   observedAt: string;
   inputTokens: number;
   outputTokens: number;

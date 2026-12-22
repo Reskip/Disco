@@ -13,7 +13,13 @@
  * as green message bubbles, NOT in AgentChain.
  */
 
-import { BulbOutlined, CheckCircleOutlined, DownOutlined, RightOutlined } from '@ant-design/icons';
+import {
+  BulbOutlined,
+  CheckCircleOutlined,
+  DownOutlined,
+  ExclamationCircleOutlined,
+  RightOutlined,
+} from '@ant-design/icons';
 import type {
   ContentBlock as CoreContentBlock,
   DiffEnrichment,
@@ -46,6 +52,7 @@ interface ToolResultBlock {
   tool_use_id: string;
   content: string | CoreContentBlock[];
   is_error?: boolean;
+  previewRecovered?: boolean;
   diff?: DiffEnrichment;
   deferred?: CoreContentBlock['deferred'];
 }
@@ -63,6 +70,8 @@ interface AgentChainProps {
   messages: Message[];
   /** Whether the parent task is still running (controls spinner vs stale for pending tools) */
   isTaskRunning?: boolean;
+  taskCompleted?: boolean;
+  taskInProgress?: boolean;
   /** Whether this is the latest (most recent) agent chain block — used for pending/stale status detection */
   isLatest?: boolean;
 }
@@ -466,7 +475,7 @@ function thinkingAfterToolLabel(toolUse: ToolUseBlock): string {
 }
 
 export const AgentChain = React.memo<AgentChainProps>(
-  ({ messages, isTaskRunning = false, isLatest, client }) => {
+  ({ messages, isTaskRunning = false, taskCompleted = false, taskInProgress = isTaskRunning, isLatest, client }) => {
     const { token } = theme.useToken();
     const [expanded, setExpanded] = useState(false);
     const renderDetails = useCollapsibleContent(expanded);
@@ -904,11 +913,39 @@ export const AgentChain = React.memo<AgentChainProps>(
       waitingForNextAction && latestActivity?.type === 'tool'
         ? thinkingAfterToolLabel((latestActivity.content as { toolUse: ToolUseBlock }).toolUse)
         : undefined;
+    const quiet = (item: ChainItem) => {
+      const { toolUse, toolResult } = item.content as {
+        toolUse: ToolUseBlock;
+        toolResult?: ToolResultBlock;
+      };
+      // A running turn may retry any step, including writes. Keep the actual
+      // result in the expandable log and assess outstanding deliveries at rest.
+      if (taskInProgress || toolResult?.previewRecovered) return true;
+      if (!taskCompleted) return false;
+      const name =
+        toolUse.name.endsWith('disco_execute_tool') && typeof toolUse.input?.tool_name === 'string'
+          ? toolUse.input.tool_name
+          : toolUse.name;
+      // Local exploration and lookups stay in the detail view. For an
+      // unrecognized action, preserve an unresolved failure at the end.
+      return (
+        /^(?:bash|shell|shell_command|exec_command|command_execution|read|grep|glob|list|ls|viewimage|web_?search|web_?fetch|search|disco_widget_current|disco_widget_find|node_repl\.js|js|toolsearch|update_plan|write_stdin)$/iu.test(
+          name
+        ) ||
+        /(?:^|[._])(?:read|search|lookup|find|list|get|inspect|query|fetch)(?:[._]|$)/iu.test(name)
+      );
+    };
     const summaryLabel = (() => {
       if (betweenActionLabel) return betweenActionLabel;
       if (!latestActivity) return '正在思考';
       if (latestActivity.type === 'tool') {
         const { toolUse } = latestActivity.content as { toolUse: ToolUseBlock };
+        if (
+          latestStatus === 'error' &&
+          quiet(latestActivity) &&
+          toolUse.name.toLowerCase() === 'viewimage'
+        )
+          return '查看图片';
         return toolActivityLabel(
           toolUse,
           latestStatus,
@@ -922,6 +959,13 @@ export const AgentChain = React.memo<AgentChainProps>(
           : '正在分析'
         : '分析与整理';
     })();
+    const counts = { success: 0, pending: 0, error: 0, stale: 0, intermediate: 0 };
+    chainItems.forEach((item, index) => {
+      if (item.type !== 'tool') return;
+      const status = statusForTool(item, index);
+      if ((status === 'error' || status === 'stale') && quiet(item)) counts.intermediate++;
+      else counts[status]++;
+    });
     const summaryIsRunning = latestStatus === 'pending' || waitingForNextAction;
 
     // A live executor can briefly have an empty message batch while it is
@@ -948,17 +992,34 @@ export const AgentChain = React.memo<AgentChainProps>(
           onClick={toggleExpandedWithoutLayoutJump}
         >
           {expanded ? <DownOutlined aria-hidden /> : <RightOutlined aria-hidden />}
-          {summaryIsRunning ? (
+          {!summaryIsRunning && (counts.error || counts.stale) ? (
+            <ExclamationCircleOutlined
+              aria-hidden
+              style={{ color: counts.error ? token.colorError : token.colorWarning }}
+            />
+          ) : summaryIsRunning ? (
             <Spin size="small" />
-          ) : (
+          ) : counts.intermediate > 0 && !counts.success ? null : (
             <CheckCircleOutlined aria-hidden style={{ color: token.colorTextTertiary }} />
           )}
           <Typography.Text type="secondary">{summaryLabel}</Typography.Text>
+          {counts.success > 0 && <span style={{ flexShrink: 0 }}>已完成 {counts.success} 项</span>}
+          {counts.error > 0 && (
+            <span style={{ flexShrink: 0, color: token.colorErrorText }}>
+              {counts.error} 项失败
+            </span>
+          )}
+          {counts.stale > 0 && (
+            <span style={{ flexShrink: 0, color: token.colorWarningText }}>
+              {counts.stale} 项未返回
+            </span>
+          )}
         </button>
 
         <div
           className={`disco-agent-chain-collapse${expanded ? ' is-expanded' : ''}`}
           aria-hidden={!expanded}
+          inert={!expanded}
         >
           <div className="disco-agent-chain-collapse-inner">
             {renderDetails && (

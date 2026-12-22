@@ -409,6 +409,13 @@ async function readTenantCatalog(db: Database): Promise<CatalogRelation[]> {
 
 const CANONICAL_TENANT_POLICY_EXPRESSION =
   "tenant_id=coalesce(nullif(current_setting('disco.tenant_id',true),''),'default')";
+// Tables introduced with fail-closed tenant scoping must never allow the default-tenant fallback.
+const STRICT_TENANT_TABLES = new Set([
+  'github_install_states',
+  'agents',
+  'task_usage_ledger',
+  'dialogue_changes',
+]);
 const STRICT_TENANT_POLICY_EXPRESSION =
   "tenant_id=nullif(current_setting('disco.tenant_id',true),'')";
 // The pending OAuth table also exposes two narrow transaction-local system
@@ -461,7 +468,7 @@ function assertSupportedPolicies(relation: CatalogRelation): void {
   const expectedTenantPolicyExpression =
     relation.tableName === 'mcp_oauth_pending_flows'
       ? MCP_OAUTH_PENDING_TENANT_POLICY_EXPRESSION
-      : relation.tableName === 'github_install_states'
+      : STRICT_TENANT_TABLES.has(relation.tableName)
         ? STRICT_TENANT_POLICY_EXPRESSION
         : CANONICAL_TENANT_POLICY_EXPRESSION;
 

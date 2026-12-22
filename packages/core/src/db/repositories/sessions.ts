@@ -17,11 +17,19 @@ import {
   isPostgresDatabase,
   lockRowForUpdate,
   select,
-  txAsDb,
+  runDatabaseTransaction,
   update,
 } from '../database-wrapper';
 import { sanitizeDbError } from '../sanitize-error';
-import { messages, type SessionInsert, type SessionRow, sessions, tasks } from '../schema';
+import {
+  messages,
+  type SessionInsert,
+  type SessionRow,
+  sessions,
+  type TaskUsageLedgerRow,
+  taskUsageLedger,
+  tasks,
+} from '../schema';
 import {
   AmbiguousIdError,
   attachHiddenTenant,
@@ -321,10 +329,7 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
     try {
       const baseUrl = await getBaseUrl();
 
-      const results = await select(this.db)
-        .from(sessions)
-        .where(eq(sessions.status, status))
-        .all();
+      const results = await select(this.db).from(sessions).where(eq(sessions.status, status)).all();
 
       return (results as SessionRow[]).map((row) => this.rowToSession(row, baseUrl));
     } catch (error) {
@@ -368,13 +373,12 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
       const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
       // Total matching rows — drives Feathers pagination + the findAll loop.
-      let countQuery: any = select(this.db, { count: sql<number>`count(*)` })
-        .from(sessions);
+      const countQuery = select(this.db, { count: sql<number>`count(*)` }).from(sessions);
       const countRow = await (whereClause ? countQuery.where(whereClause) : countQuery).one();
       const total = Number(countRow?.count ?? 0);
 
       // Page of rows, recency-sorted in SQL on the real `updated_at` column.
-      let dataQuery: any = select(this.db).from(sessions);
+      let dataQuery = select(this.db).from(sessions);
       if (whereClause) dataQuery = dataQuery.where(whereClause);
       if (opts.sortUpdatedAt !== undefined) {
         dataQuery = dataQuery.orderBy(
@@ -536,15 +540,15 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
 
       // Use transaction to make read-merge-write atomic
       // This prevents race conditions where another update happens between read and write
-      const result = await this.db.transaction(async (tx) => {
+      const result = await runDatabaseTransaction(this.db, async (tx) => {
         // STEP 0: Acquire row-level lock on PostgreSQL to prevent lost updates.
         // Without FOR UPDATE, two concurrent patches can both read the same state,
         // then the last writer silently overwrites the first writer's changes.
 
-        await lockRowForUpdate(txAsDb(tx), this.db, sessions, eq(sessions.session_id, fullId));
+        await lockRowForUpdate(tx, this.db, sessions, eq(sessions.session_id, fullId));
 
         // STEP 1: Read the direct Session row within the transaction.
-        const currentResult = await select(txAsDb(tx))
+        const currentResult = await select(tx)
           .from(sessions)
           .where(eq(sessions.session_id, fullId))
           .one();
@@ -594,10 +598,7 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
           insertData.updated_at = new Date();
         }
 
-        await update(txAsDb(tx), sessions)
-          .set(insertData)
-          .where(eq(sessions.session_id, fullId))
-          .run();
+        await update(tx, sessions).set(insertData).where(eq(sessions.session_id, fullId)).run();
 
         if (!insertData.updated_at) {
           throw new RepositoryError('Session update did not produce an updated_at timestamp');
@@ -661,7 +662,7 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
       }));
       const baseUrl = await getBaseUrl();
       const now = new Date();
-      const result = await this.db.transaction(async (tx) => {
+      const result = await runDatabaseTransaction(this.db, async (tx) => {
         const groups = new Map<string, SessionArchiveStateUpdate[]>();
         for (const updateTarget of updates) {
           const key = `${updateTarget.archived}:${updateTarget.archivedReason ?? ''}`;
@@ -673,7 +674,7 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
         for (const group of groups.values()) {
           const [first] = group;
           if (!first) continue;
-          await update(txAsDb(tx), sessions)
+          await update(tx, sessions)
             .set({
               archived: first.archived,
               archived_reason: first.archivedReason,
@@ -688,7 +689,7 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
             .run();
         }
 
-        const rows = await select(txAsDb(tx))
+        const rows = await select(tx)
           .from(sessions)
           .where(inArray(sessions.session_id, fullIds))
           .all();
@@ -741,13 +742,43 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
     try {
       const fullId = await this.resolveId(id);
 
-      const result = await deleteFrom(this.db, sessions)
-        .where(eq(sessions.session_id, fullId))
-        .run();
+      await runDatabaseTransaction(this.db, async (db) => {
+        const removed = (await deleteFrom(db, sessions)
+          .where(eq(sessions.session_id, fullId))
+          .returning()
+          .one()) as SessionRow | undefined;
+        if (!removed) throw new EntityNotFoundError('Session', id);
+        if (!removed.is_scheduled || !removed.created_by) return;
 
-      if (result.rowsAffected === 0) {
-        throw new EntityNotFoundError('Session', id);
-      }
+        // Retention removes the session, but not its usage. Preserve attribution
+        // in the same transaction without copying messages or changing totals.
+        const rows = (await select(db)
+          .from(taskUsageLedger)
+          .where(
+            and(
+              eq(taskUsageLedger.user_id, removed.created_by),
+              eq(taskUsageLedger.session_id, fullId)
+            )
+          )
+          .all()) as TaskUsageLedgerRow[];
+        for (const row of rows) {
+          const samples = [...(row.token_usage_samples ?? [])];
+          // Sample-less tasks use the exact fallback bucket used by the timeline.
+          const first = samples[0] ?? {
+            observedAt: (row.task_completed_at ?? row.task_created_at).toISOString(),
+            inputTokens: row.input_tokens,
+            outputTokens: row.output_tokens,
+            totalTokens: row.total_tokens,
+            cacheReadTokens: row.cache_read_tokens,
+            cacheCreationTokens: row.cache_creation_tokens,
+          };
+          samples[0] = { ...first, scheduled: true };
+          await update(db, taskUsageLedger)
+            .set({ token_usage_samples: samples })
+            .where(eq(taskUsageLedger.task_id, row.task_id))
+            .run();
+        }
+      });
     } catch (error) {
       console.error(`❌ [SessionRepo] Failed to delete session ${id}:`, sanitizeDbError(error));
       if (error instanceof EntityNotFoundError) throw error;
@@ -902,9 +933,7 @@ export class SessionRepository implements BaseRepository<Session, Partial<Sessio
   ): Promise<Session[]> {
     try {
       const baseUrl = await getBaseUrl();
-      let query = select(this.db)
-        .from(sessions)
-        .where(eq(sessions.schedule_id, scheduleId));
+      let query = select(this.db).from(sessions).where(eq(sessions.schedule_id, scheduleId));
       if (opts.orderByScheduledRunAt === 'desc') {
         query = query.orderBy(desc(sessions.scheduled_run_at));
       } else if (opts.orderByScheduledRunAt === 'asc') {

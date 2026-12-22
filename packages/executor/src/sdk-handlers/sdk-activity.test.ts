@@ -7,14 +7,12 @@ import {
 } from '../sdk-watchdog.js';
 
 describe('SDK activity mapping', () => {
-  it.each([
-    ['claude-code', 'assistant'],
-    ['codex', 'item.started'],
-    ['gemini', 'content'],
-    ['copilot', 'assistant.message_delta'],
-  ] as const)('%s maps healthy activity to progress', (adapter, event) => {
-    expect(mapSdkActivity(adapter, event)).toEqual({ kind: 'progress', detail: event });
-  });
+  it.each([['codex', 'item.started']] as const)(
+    '%s maps healthy activity to progress',
+    (adapter, event) => {
+      expect(mapSdkActivity(adapter, event)).toEqual({ kind: 'progress', detail: event });
+    }
+  );
 
   it('does not treat the observed Codex initialization signature as progress', () => {
     expect(mapSdkActivity('codex', 'event_msg.turn_context')).toEqual({
@@ -23,17 +21,15 @@ describe('SDK activity mapping', () => {
     });
   });
 
-  it.each([
-    ['claude-code', 'future.event'],
-    ['codex', 'future.event'],
-    ['gemini', 'future.event'],
-    ['copilot', 'future.event'],
-  ] as const)('%s keeps unknown activity visible but non-progressing', (adapter, event) => {
-    expect(mapSdkActivity(adapter, event)).toEqual({
-      kind: 'unknown_activity',
-      detail: event,
-    });
-  });
+  it.each([['codex', 'future.event']] as const)(
+    '%s keeps unknown activity visible but non-progressing',
+    (adapter, event) => {
+      expect(mapSdkActivity(adapter, event)).toEqual({
+        kind: 'unknown_activity',
+        detail: event,
+      });
+    }
+  );
 
   it('bounds diagnostic detail', () => {
     const pulse = mapSdkActivity('codex', `bad secret ${'x'.repeat(200)}`);
@@ -43,17 +39,15 @@ describe('SDK activity mapping', () => {
 
   it('invokes one in-memory callback without retaining raw payloads', () => {
     const callback = vi.fn();
-    reportSdkActivity(callback, 'claude-code', 'assistant');
-    expect(callback).toHaveBeenCalledWith('progress', 'assistant');
+    reportSdkActivity(callback, 'codex', 'item.started');
+    expect(callback).toHaveBeenCalledWith('progress', 'item.started');
   });
 });
 
 describe('SDK activity version manifest', () => {
   it('matches every reviewed resolved dependency version', () => {
     const lockfile = readFileSync(new URL('../../../../pnpm-lock.yaml', import.meta.url), 'utf8');
-    expect(Object.keys(SDK_ACTIVITY_VERSION_MANIFEST).sort()).toEqual(
-      ['claude-code', 'codex', 'gemini', 'copilot'].sort()
-    );
+    expect(Object.keys(SDK_ACTIVITY_VERSION_MANIFEST).sort()).toEqual(['codex']);
     for (const dependency of Object.values(SDK_ACTIVITY_VERSION_MANIFEST)) {
       expect(lockfile).toContain(`'${dependency}':`);
     }

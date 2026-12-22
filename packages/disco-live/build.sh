@@ -8,7 +8,6 @@
 #   ./build.sh --bump minor       # Bump to next minor version
 #   ./build.sh --version 0.25.0-rc.1 # Set an explicit aligned release candidate
 #   ./build.sh --skip-install     # Skip pnpm install step
-#   ./build.sh --with-sandpack    # Include self-hosted Sandpack bundler in build
 
 set -e  # Exit on error
 
@@ -20,7 +19,6 @@ export NODE_OPTIONS="--max-old-space-size=4096 ${NODE_OPTIONS:-}"
 # ── Parse flags ──────────────────────────────────────────────────────────────
 
 SKIP_INSTALL=false
-WITH_SANDPACK=false
 BUMP=""
 TARGET_VERSION=""
 
@@ -33,7 +31,6 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || { echo "--version requires an exact SemVer version"; exit 1; }
       TARGET_VERSION="$2"; shift 2 ;;
     --skip-install) SKIP_INSTALL=true; shift ;;
-    --with-sandpack) WITH_SANDPACK=true; shift ;;
     *) echo "Unknown option: $1"; exit 1 ;;
   esac
 done
@@ -59,7 +56,7 @@ CLIENT_DIR="$REPO_ROOT/packages/client"
 CLI_DIR="$REPO_ROOT/apps/disco-cli"
 INTERNAL_STAGE="$SCRIPT_DIR/.internal.stage"
 RELEASE_DIR="$SCRIPT_DIR/release"
-INTEGRATION_IDS=(claude codex copilot gemini opencode cursor)
+INTEGRATION_IDS=(codex)
 INTEGRATION_DIRS=()
 for id in "${INTEGRATION_IDS[@]}"; do
   INTEGRATION_DIRS+=("$REPO_ROOT/packages/disco-$id")
@@ -191,73 +188,17 @@ mkdir -p "$INTERNAL_STAGE"
 # adds a new cross-package import the wrong order silently passes locally
 # (because of stale dist/) and explodes on a clean CI checkout.
 #
-# Excludes @disco/docs (Nextra docs site, not part of the published artifact).
 # NODE_ENV=production matters for the UI's vite build; harmless for the rest.
 
 echo ""
 echo "📦 Building all workspace packages (turbo, dep-ordered)..."
 cd "$REPO_ROOT"
-NODE_ENV=production pnpm exec turbo run build --filter='!@disco/docs'
+NODE_ENV=production pnpm exec turbo run build
 
 echo ""
 echo "🔍 Verifying @disco-live/client pack..."
 cd "$CLIENT_DIR"
 pnpm check:pack
-
-# ── Build self-hosted Sandpack bundler (optional) ────────────────────────────
-
-if [[ "$WITH_SANDPACK" == true ]]; then
-  echo ""
-  echo "🧩 Building self-hosted Sandpack bundler..."
-  # IMPORTANT: Clone OUTSIDE the monorepo. sandpack-bundler uses yarn, but yarn
-  # walks up from CWD looking for package.json and will find the monorepo root's
-  # "packageManager": "pnpm@..." field and refuse to run. Keeping it outside the
-  # repo avoids the collision entirely.
-  SANDPACK_DIR="${DISCO_SANDPACK_DIR:-$HOME/.cache/disco/sandpack-bundler}"
-  if [[ ! -d "$SANDPACK_DIR" ]]; then
-    echo "  → Cloning sandpack-bundler to $SANDPACK_DIR..."
-    mkdir -p "$(dirname "$SANDPACK_DIR")"
-    git clone --depth 1 https://github.com/codesandbox/sandpack-bundler.git "$SANDPACK_DIR"
-  fi
-  cd "$SANDPACK_DIR"
-  echo "  → Installing dependencies..."
-  yarn install --frozen-lockfile 2>/dev/null || yarn install
-  echo "  → Patching build script for relative asset paths..."
-  # sandpack-bundler's build script chains `parcel build ... && cp ...`, so we
-  # can't override via `yarn build` args (they'd land on cp). Patch the script
-  # in package.json to force `--public-url ./`, which makes Parcel emit relative
-  # asset paths that work when served from /static/sandpack/ (Parcel's default
-  # is `/`, which bakes absolute paths into index.html and breaks subpath mounts).
-  node -e "
-    const fs = require('fs');
-    const path = 'package.json';
-    const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-    if (pkg.scripts && pkg.scripts.build) {
-      const before = pkg.scripts.build;
-      let after;
-      if (/--public-url\s+\S+/.test(before)) {
-        // Replace existing flag value
-        after = before.replace(/--public-url\s+\S+/g, '--public-url ./');
-      } else {
-        // Insert flag right after 'parcel build <entry>'
-        after = before.replace(
-          /(parcel\s+build\s+\S+)/,
-          '\$1 --public-url ./'
-        );
-      }
-      if (after !== before) {
-        pkg.scripts.build = after;
-        fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
-        console.log('    patched: ' + after);
-      } else {
-        console.log('    WARNING: could not find parcel build command to patch');
-      }
-    }
-  "
-  echo "  → Building..."
-  yarn build
-  echo "  ✓ Sandpack bundler built"
-fi
 
 # ── Copy artifacts to disco-live ──────────────────────────────────────────────
 
@@ -299,21 +240,6 @@ jq '
 ' "$REPO_ROOT/packages/core/package.json" > "$INTERNAL_STAGE/core/package.json"
 
 echo "  → Copying OpenCode agentic-tool package..."
-mkdir -p "$INTERNAL_STAGE/agentic-tool-opencode"
-cp -r "$REPO_ROOT/packages/agentic-tool-opencode/dist/"* "$INTERNAL_STAGE/agentic-tool-opencode/"
-
-echo "  → Creating package.json for bundled @disco/agentic-tool-opencode..."
-jq '
-  def strip_dist: gsub("\\./dist/"; "./");
-  {
-    name: "@disco/agentic-tool-opencode",
-    version: "0.1.0",
-    type: "module",
-    main: "./shared/index.js",
-    types: "./shared/index.d.ts",
-    exports: (.exports | walk(if type == "string" then strip_dist else . end))
-  }
-' "$REPO_ROOT/packages/agentic-tool-opencode/package.json" > "$INTERNAL_STAGE/agentic-tool-opencode/package.json"
 
 echo "  → Copying agentic-tool registry package..."
 mkdir -p "$INTERNAL_STAGE/agentic-tools"
@@ -368,20 +294,6 @@ find "$DIST_STAGE" "$INTERNAL_STAGE" -type f \
      -o -name '*.tsbuildinfo' -o -name '*.backup' \) -delete
 find "$DIST_STAGE" "$INTERNAL_STAGE" -type d -name test -prune -exec rm -rf {} +
 
-if [[ "$WITH_SANDPACK" == true ]]; then
-  # sandpack-bundler outputs to www/ or dist/ depending on version
-  SANDPACK_OUT=""
-  if [[ -d "$SANDPACK_DIR/www" ]]; then SANDPACK_OUT="$SANDPACK_DIR/www"; fi
-  if [[ -d "$SANDPACK_DIR/dist" ]]; then SANDPACK_OUT="$SANDPACK_DIR/dist"; fi
-  if [[ -n "$SANDPACK_OUT" ]]; then
-    echo "  → Copying Sandpack bundler..."
-    mkdir -p "$DIST_STAGE/static/sandpack"
-    cp -r "$SANDPACK_OUT/"* "$DIST_STAGE/static/sandpack/"
-  else
-    echo "  ⚠️  Sandpack bundler build output not found, skipping"
-  fi
-fi
-
 # ── Atomic swap: stage → dist ───────────────────────────────────────────────
 # Swap the old dist with the new one in two fast renames. The running daemon
 # only loses its backing files for the instant between mv commands (~ms).
@@ -413,9 +325,6 @@ du -sh "$SCRIPT_DIR/dist/cli" | awk '{print "    CLI:      " $1}'
 du -sh "$SCRIPT_DIR/dist/daemon" | awk '{print "    Daemon:   " $1}'
 du -sh "$SCRIPT_DIR/dist/executor" | awk '{print "    Executor: " $1}'
 du -sh "$SCRIPT_DIR/dist/ui" | awk '{print "    UI:       " $1}'
-if [[ -d "$SCRIPT_DIR/dist/static/sandpack" ]]; then
-  du -sh "$SCRIPT_DIR/dist/static/sandpack" | awk '{print "    Sandpack: " $1}'
-fi
 du -sh "$CLIENT_DIR/dist" | awk '{print "  @disco-live/client: " $1}'
 
 echo ""

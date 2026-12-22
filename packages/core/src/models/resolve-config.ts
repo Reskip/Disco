@@ -18,10 +18,7 @@
  */
 import type { AgenticToolName } from '../types/index.js';
 import type { EffortLevel, Session } from '../types/session.js';
-import { DEFAULT_CLAUDE_MODEL } from './claude.js';
 import { DEFAULT_CODEX_MODEL } from './codex.js';
-import { DEFAULT_COPILOT_MODEL } from './copilot.js';
-import { DEFAULT_GEMINI_MODEL } from './gemini-shared.js';
 
 /**
  * Loose input shape accepted by the resolver.
@@ -139,23 +136,8 @@ export function resolveModelConfigPrecedence(
   return undefined;
 }
 
-/**
- * Static default model for a tool. Undefined for cursor / opencode whose
- * defaults are sourced elsewhere (async daemon fetch / provider+model pair).
- */
 export function getDefaultModelForTool(tool: AgenticToolName): string | undefined {
-  switch (tool) {
-    case 'claude-code':
-      return DEFAULT_CLAUDE_MODEL;
-    case 'codex':
-      return DEFAULT_CODEX_MODEL;
-    case 'gemini':
-      return DEFAULT_GEMINI_MODEL;
-    case 'copilot':
-      return DEFAULT_COPILOT_MODEL;
-    default:
-      return undefined;
-  }
+  return tool === 'codex' ? DEFAULT_CODEX_MODEL : undefined;
 }
 
 /** Extract model-less overrides that are safe to carry onto a fallback model. */

@@ -11,7 +11,7 @@ describe('user MCP tools in sessionless context', () => {
   it('disco_users_get_current works without current session context', async () => {
     const getUser = vi.fn(async () => ({
       user_id: 'user-1',
-      email: 'alice@example.com',
+      username: 'alice',
       role: 'member',
     }));
     let handler: ToolHandler | undefined;
@@ -31,7 +31,7 @@ describe('user MCP tools in sessionless context', () => {
       db: {} as any,
       userId: 'user-1' as any,
       sessionId: undefined,
-      authenticatedUser: { user_id: 'user-1', email: 'alice@example.com', role: 'member' } as any,
+      authenticatedUser: { user_id: 'user-1', username: 'alice', role: 'member' } as any,
       baseServiceParams: {},
     });
 
@@ -52,7 +52,7 @@ describe('user MCP tools in sessionless context', () => {
       data: [
         {
           user_id: 'user-2',
-          email: 'reed@preset.io',
+          username: 'reed_preset',
           name: 'Reed',
           emoji: '🎸',
           role: 'member',
@@ -81,7 +81,7 @@ describe('user MCP tools in sessionless context', () => {
       db: {} as any,
       userId: 'admin-1' as any,
       sessionId: undefined,
-      authenticatedUser: { user_id: 'admin-1', email: 'admin@example.com', role: 'admin' } as any,
+      authenticatedUser: { user_id: 'admin-1', username: 'admin', role: 'admin' } as any,
       baseServiceParams: { authenticated: true },
     });
 
@@ -96,7 +96,7 @@ describe('user MCP tools in sessionless context', () => {
     expect(parsed).toMatchObject({ total: 2, limit: 1, skip: 1 });
     expect(parsed.data[0]).toEqual({
       user_id: 'user-2',
-      email: 'reed@preset.io',
+      username: 'reed_preset',
       name: 'Reed',
       emoji: '🎸',
       role: 'member',
@@ -109,7 +109,7 @@ describe('user MCP tools in sessionless context', () => {
   it('disco_users_list supports detailed and field-selected output modes', async () => {
     const detailedUser = {
       user_id: 'user-2',
-      email: 'reed@preset.io',
+      username: 'reed_preset',
       name: 'Reed',
       emoji: '🎸',
       role: 'member',
@@ -140,7 +140,7 @@ describe('user MCP tools in sessionless context', () => {
       db: {} as any,
       userId: 'admin-1' as any,
       sessionId: undefined,
-      authenticatedUser: { user_id: 'admin-1', email: 'admin@example.com', role: 'admin' } as any,
+      authenticatedUser: { user_id: 'admin-1', username: 'admin', role: 'admin' } as any,
       baseServiceParams: {},
     });
 
@@ -161,7 +161,7 @@ describe('user MCP tools in sessionless context', () => {
       data: [
         {
           user_id: 'user-2',
-          email: 'reed@preset.io',
+          username: 'reed_preset',
           name: 'Reed',
           emoji: '🎸',
           role: 'member',
@@ -188,7 +188,7 @@ describe('user MCP tools in sessionless context', () => {
       db: {} as any,
       userId: 'admin-1' as any,
       sessionId: undefined,
-      authenticatedUser: { user_id: 'admin-1', email: 'admin@example.com', role: 'admin' } as any,
+      authenticatedUser: { user_id: 'admin-1', username: 'admin', role: 'admin' } as any,
       baseServiceParams: {},
     });
 
@@ -201,7 +201,7 @@ describe('user MCP tools in sessionless context', () => {
     });
     expect(parsed.data[0]).toEqual({
       user_id: 'user-2',
-      email: 'reed@preset.io',
+      username: 'reed_preset',
       name: 'Reed',
       emoji: '🎸',
       role: 'member',
@@ -217,7 +217,7 @@ describe('user MCP tools in sessionless context', () => {
       data: [
         {
           user_id: 'user-2',
-          email: 'reed@preset.io',
+          username: 'reed_preset',
           name: 'Reed',
           emoji: '🎸',
           role: 'member',
@@ -225,7 +225,7 @@ describe('user MCP tools in sessionless context', () => {
         },
         {
           user_id: 'user-3',
-          email: 'other@example.com',
+          username: 'other',
           name: 'Reed Elsewhere',
           emoji: '🧪',
           role: 'member',
@@ -250,16 +250,16 @@ describe('user MCP tools in sessionless context', () => {
       db: {} as any,
       userId: 'admin-1' as any,
       sessionId: undefined,
-      authenticatedUser: { user_id: 'admin-1', email: 'admin@example.com', role: 'admin' } as any,
+      authenticatedUser: { user_id: 'admin-1', username: 'admin', role: 'admin' } as any,
       baseServiceParams: {},
     });
 
     if (!handler) throw new Error('disco_users_find was not registered');
-    const result = await handler({ email: 'preset.io', limit: 5 });
+    const result = await handler({ username: 'preset', limit: 5 });
     const parsed = JSON.parse(result.content[0].text);
 
     expect(findUsers).toHaveBeenCalledWith({
-      query: { search: 'preset.io', $limit: 10000, $skip: 0 },
+      query: { search: 'preset', $limit: 10000, $skip: 0 },
     });
     expect(parsed.total).toBe(1);
     expect(parsed.limit).toBe(5);
@@ -285,7 +285,7 @@ describe('user MCP input schemas', () => {
       db: {} as any,
       userId: 'admin-1' as any,
       sessionId: undefined,
-      authenticatedUser: { user_id: 'admin-1', email: 'admin@example.com', role: 'admin' } as any,
+      authenticatedUser: { user_id: 'admin-1', username: 'admin', role: 'admin' } as any,
       baseServiceParams: {},
     });
 
@@ -299,11 +299,11 @@ describe('user MCP input schemas', () => {
     expect(badLimit).toMatchObject({ success: false });
     expect(JSON.stringify(badLimit)).toContain('limit must be greater than 0');
 
-    const emptyCreateEmail = configs
+    const emptyCreateUsername = configs
       .get('disco_user_create')
-      ?.inputSchema.safeParse({ email: '', password: 'secret' });
-    expect(emptyCreateEmail).toMatchObject({ success: false });
-    expect(JSON.stringify(emptyCreateEmail)).toContain('email cannot be empty');
+      ?.inputSchema.safeParse({ username: '', password: 'secret' });
+    expect(emptyCreateUsername).toMatchObject({ success: false });
+    expect(JSON.stringify(emptyCreateUsername)).toContain('username cannot be empty');
 
     const emptyUserId = configs.get('disco_users_get')?.inputSchema.safeParse({ userId: '' });
     expect(emptyUserId).toMatchObject({ success: false });

@@ -115,7 +115,7 @@ describe('walkTenantFilesystemTree', () => {
     const realDir = join(scratch, 'real');
     await seedTree(realDir);
     const linkRoot = join(scratch, 'linkroot');
-    await symlink(realDir, linkRoot);
+    await symlink(realDir, linkRoot, process.platform === 'win32' ? 'junction' : 'dir');
     await expect(walkTenantFilesystemTree(linkRoot)).rejects.toThrow(UnsafeArchivePathError);
   });
 
@@ -286,7 +286,7 @@ describe('copy → stage → publish round trip', () => {
     await writeFile(join(outside, 'file.txt'), 'foreign-bytes');
     // `sub` is a symlink to the outside directory; its target `file.txt` is a
     // real regular file, so O_NOFOLLOW alone would happily read it.
-    await symlink(outside, join(root, 'sub'));
+    await symlink(outside, join(root, 'sub'), process.platform === 'win32' ? 'junction' : 'dir');
     const destination = join(scratch, 'copied.txt');
     await expect(
       copyRegularFileNoFollow(join(root, 'sub', 'file.txt'), destination, root)
@@ -408,7 +408,7 @@ describe('deleteTenantFilesystemTree', () => {
     // A symlink inside the base pointing at an unrelated tree must not be
     // followed (realpath would otherwise escape to the target).
     const linkTenant = join(base, 'tenant-link');
-    await symlink(realTree, linkTenant);
+    await symlink(realTree, linkTenant, process.platform === 'win32' ? 'junction' : 'dir');
     await expect(deleteTenantFilesystemTree(linkTenant, base)).rejects.toThrow(
       UnsafeArchivePathError
     );

@@ -35,18 +35,6 @@ vi.mock('./SessionPanelContent', () => ({
 
 // Footer + modal children that need wider context / a live client. None are
 // under test here; stub them to keep the harness focused on SessionPanel.
-vi.mock('./SessionAttachmentsDropdown', () => ({
-  __esModule: true,
-  SessionAttachmentsDropdown: () => null,
-}));
-vi.mock('./SessionMcpFooterControl', () => ({
-  __esModule: true,
-  SessionMcpFooterControl: () => null,
-}));
-vi.mock('./SessionRunSettingsPopover', () => ({
-  __esModule: true,
-  SessionRunSettingsPopover: () => null,
-}));
 vi.mock('../AutocompleteTextarea', () => ({
   __esModule: true,
   AutocompleteTextarea: () => null,
@@ -59,19 +47,6 @@ vi.mock('../FileUpload', () => ({
   __esModule: true,
   FileUpload: () => null,
   FileUploadButton: () => null,
-}));
-vi.mock('../SessionIds', () => ({
-  __esModule: true,
-  SessionIdsButton: () => null,
-  SessionIdsList: () => null,
-}));
-vi.mock('../MCPServer', () => ({
-  __esModule: true,
-  MCPServerPill: () => null,
-}));
-vi.mock('../metadata', () => ({
-  __esModule: true,
-  CreatedByTag: () => null,
 }));
 
 const SESSION_ID = 'sA';

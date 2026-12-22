@@ -91,13 +91,5 @@ export function resolveSdkWatchdogConfig(
       15_000,
       'execution.sdk_watchdog.abort_grace_ms'
     ),
-    claude_idle_timeout_ms:
-      raw?.claude_idle_timeout_ms === null
-        ? null
-        : positiveSafeInteger(
-            raw?.claude_idle_timeout_ms,
-            3_600_000,
-            'execution.sdk_watchdog.claude_idle_timeout_ms'
-          ),
   };
 }

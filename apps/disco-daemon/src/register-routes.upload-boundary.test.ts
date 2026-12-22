@@ -10,7 +10,7 @@ import {
 } from './register-routes.js';
 
 describe('browser upload route boundary ordering', () => {
-  const source = readFileSync(join(__dirname, 'register-routes.ts'), 'utf8');
+  const source = readFileSync(join(__dirname, 'register-uploads.ts'), 'utf8');
 
   it('authenticates and authorizes before the multipart parser can accept bytes', () => {
     const route = source.slice(source.indexOf("'/sessions/:sessionId/upload'"));

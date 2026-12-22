@@ -24,6 +24,22 @@ export interface UserQuestion {
 
 export interface QuestionsParams {
   questions: UserQuestion[];
+  /** Only the widget editor can issue a development plan. */
+  widgetPlan?: {
+    /** Missing only on plans recorded before execution settings were versioned. */
+    execution?: import('./home-widgets').WidgetExecution;
+    name: string;
+    autoUpdate: boolean;
+    style: string;
+    /** Only when the user explicitly requests a deviation from the shared palette. */
+    customPalette?: string;
+    source: string;
+    initial: string;
+    frequency: string;
+    updateMode: string;
+    configuration: string;
+    other?: string;
+  };
 }
 
 export interface QuestionAnswer {

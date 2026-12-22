@@ -64,9 +64,9 @@ describe('agentic tool preset resolution', () => {
     await expect(resolveAgenticToolPreset(db, 'codex', preset.preset_id)).resolves.toMatchObject({
       preset_id: preset.preset_id,
     });
-    await expect(resolveAgenticToolPreset(db, 'claude-code', preset.preset_id)).rejects.toThrow(
-      AgenticConfigurationResolutionError
-    );
+    await expect(
+      resolveAgenticToolPreset(db, 'claude-code' as never, preset.preset_id)
+    ).rejects.toThrow(AgenticConfigurationResolutionError);
   });
 
   dbTest('inline policy fails closed', async ({ db }) => {
@@ -137,7 +137,7 @@ describe('agentic tool preset resolution', () => {
       username: `materialized-default-${Date.now()}-${Math.random()}@example.com`,
       name: 'Configured User',
       default_agentic_config: {
-        opencode: {
+        codex: {
           modelConfig: { mode: 'exact', provider: 'openai', model: 'gpt-test' },
         },
       },
@@ -145,7 +145,7 @@ describe('agentic tool preset resolution', () => {
 
     await expect(
       materializeAgenticToolConfiguration(db, {
-        tool: 'opencode',
+        tool: 'codex',
         source: { reference: USER_DEFAULT_AGENTIC_CONFIGURATION },
         executionOwnerId: user.user_id as UserID,
         modelConfiguration: exactPairPolicy,
@@ -253,23 +253,23 @@ describe('agentic tool preset resolution', () => {
         username: `atomic-preset-${Date.now()}-${Math.random()}@example.com`,
         name: 'Configured User',
         default_agentic_config: {
-          opencode: {
+          codex: {
             modelConfig: { mode: 'exact', provider: 'owner', model: 'owner-model' },
           },
         },
       });
       const preset = await new AgenticToolPresetRepository(db).create(
-        { tool: 'opencode', name: 'Incomplete', configuration: {} },
+        { tool: 'codex', name: 'Incomplete', configuration: {} },
         user.user_id as UserID
       );
 
       await expect(
         materializeAgenticToolConfiguration(db, {
-          tool: 'opencode',
+          tool: 'codex',
           source: { reference: preset.preset_id },
           executionOwnerId: user.user_id as UserID,
           parent: {
-            agentic_tool: 'opencode',
+            agentic_tool: 'codex',
             permission_config: { mode: 'default' },
             model_config: {
               mode: 'exact',
@@ -292,7 +292,7 @@ describe('agentic tool preset resolution', () => {
         username: `atomic-workspace-${Date.now()}-${Math.random()}@example.com`,
         name: 'Configured User',
         default_agentic_config: {
-          opencode: {
+          codex: {
             modelConfig: { mode: 'exact', provider: 'owner', model: 'owner-model' },
           },
         },
@@ -300,7 +300,7 @@ describe('agentic tool preset resolution', () => {
 
       await expect(
         materializeAgenticToolConfiguration(db, {
-          tool: 'opencode',
+          tool: 'codex',
           source: { reference: WORKSPACE_DEFAULT_AGENTIC_CONFIGURATION },
           executionOwnerId: user.user_id as UserID,
           modelConfiguration: exactPairPolicy,

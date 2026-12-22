@@ -40,8 +40,7 @@ function registerAndCapture(ctx: {
   db?: unknown;
   userId: string;
   sessionId: string;
-  /** Authenticated caller role — defaults to 'member'. Set 'admin' to exercise
-   * the gateway-token admin gate. */
+  /** Authenticated caller role, defaults to 'member'. */
   role?: string;
   baseServiceParams?: Parameters<typeof registerWidgetTools>[1]['baseServiceParams'];
 }): Record<string, CapturedTool> {
@@ -652,44 +651,11 @@ describe('disco_widgets_request_env_vars', () => {
   });
 });
 
-describe('disco_widgets_request_gateway_token', () => {
-  const appendStub = appendSystemMessage as unknown as ReturnType<typeof vi.fn>;
-
-  beforeEach(() => {
-    appendStub.mockReset();
-  });
-
-  it('rejects a non-admin caller before creating any widget (admin-only)', async () => {
-    // The gateway-token widget mints platform credentials, so a non-admin agent
-    // must NOT be able to render the form. requireAdmin runs before any service
-    // call, so no gateway-channels/messages plumbing is needed here.
+describe('credential forms', () => {
+  it.each(['member', 'admin'])('does not advertise a gateway token form to %s', (role) => {
     const { app } = makeApp({ sessionCreator: 'user-creator' });
-    const captured = registerAndCapture({
-      app,
-      userId: 'user-member',
-      sessionId: 'sess-1',
-      role: 'member',
-    });
-
-    await expect(
-      captured.disco_widgets_request_gateway_token.cb({ gatewayChannelId: 'channel-1' })
-    ).rejects.toThrow(/admin role required/i);
-
-    // No widget message was created for the dead-end form.
-    expect(appendStub).not.toHaveBeenCalled();
-  });
-
-  it('tool description marks it admin-only and prefers the widget over manual setup', () => {
-    const { app } = makeApp({ sessionCreator: 'user-creator' });
-    const captured = registerAndCapture({
-      app,
-      userId: 'user-admin',
-      sessionId: 'sess-1',
-      role: 'admin',
-    });
-    const desc = (captured.disco_widgets_request_gateway_token.cfg.description ?? '').toLowerCase();
-    expect(desc).toContain('admin-only');
-    expect(desc).toContain('prefer');
-    expect(desc).toContain('fire-and-forget');
+    const tools = registerAndCapture({ app, userId: 'user-creator', sessionId: 'sess-1', role });
+    expect(tools.disco_widgets_request_gateway_token).toBeUndefined();
+    expect(tools.disco_widgets_request_env_vars).toBeDefined();
   });
 });

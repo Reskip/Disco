@@ -1,7 +1,7 @@
 import type { LeaderboardEntry } from '@disco-live/client';
 import { render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useRankingFlipAnimation } from './HomeTokenUsageCard';
+import { useRankingFlipAnimation } from './usage/UserRanking';
 
 function entry(userId: string): LeaderboardEntry {
   return {
@@ -24,11 +24,11 @@ function Harness({ ids, range }: { ids: string[]; range: 'today' | 'week' | 'all
   const setElement = useRankingFlipAnimation(entries, range);
   return (
     <div>
-      {ids.map(id => (
+      {ids.map((id) => (
         <div
           key={id}
           data-testid={`row-${id}`}
-          ref={element => {
+          ref={(element) => {
             setElement(id, element);
           }}
         >
@@ -63,14 +63,10 @@ describe('user ranking FLIP animation', () => {
       view.rerender(<Harness ids={['carol', 'alice', 'bob']} range="week" />);
 
       expect(animate).toHaveBeenCalledTimes(3);
-      expect(animate.mock.calls.map(call => call[0])).toEqual(
+      expect(animate.mock.calls.map((call) => call[0])).toEqual(
         expect.arrayContaining([
-          expect.arrayContaining([
-            expect.objectContaining({ transform: 'translateY(80px)' }),
-          ]),
-          expect.arrayContaining([
-            expect.objectContaining({ transform: 'translateY(-40px)' }),
-          ]),
+          expect.arrayContaining([expect.objectContaining({ transform: 'translateY(80px)' })]),
+          expect.arrayContaining([expect.objectContaining({ transform: 'translateY(-40px)' })]),
         ])
       );
 

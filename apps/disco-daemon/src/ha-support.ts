@@ -11,7 +11,6 @@ export const HA_UNSUPPORTED_FEATURES = {
   mcpOAuth: 'MCP OAuth flows',
   codexAuth: 'Codex credential-file import/logout without a consistent executor user home',
   codexDeviceAuth: 'Codex device authentication polling without durable attempt ownership',
-  openCodeAuth: 'OpenCode OAuth/native authentication flows',
   artifactRuntime: 'synchronous artifact runtime introspection',
 } as const;
 
@@ -57,21 +56,6 @@ export function isHaNonInteractivePermission(options: {
   const { session, requestedMode } = options;
   const mode = requestedMode ?? session.permission_config?.mode;
   switch (session.agentic_tool) {
-    case 'claude-code':
-      // Only bypassPermissions omits Disco's canUseTool callback entirely.
-      return mode === 'bypassPermissions';
-    case 'copilot':
-      return mode === 'bypassPermissions' || mode === 'allow-all';
-    case 'cursor':
-      // The current Cursor SDK surface is autonomous and does not register an
-      // Disco permission callback regardless of the persisted display mode.
-      return true;
-    case 'gemini':
-      return mapPermissionMode(mode ?? 'default', 'gemini') === 'yolo';
-    case 'opencode':
-      // Even bypass/yolo still routes OpenCode `question` and `task`
-      // permission effects through Disco's process-local permission manager.
-      return false;
     case 'codex':
       if (session.permission_config?.codex?.approvalPolicy !== undefined) {
         return session.permission_config.codex.approvalPolicy === 'never';
@@ -86,20 +70,7 @@ export function assertHaTaskPermissionSupported(
   deployment: ResolvedDeploymentConfig,
   options: Parameters<typeof isHaNonInteractivePermission>[0]
 ): void {
-  // Claude, Copilot, and OpenCode route their interactive callback through the
-  // executor's Disco PermissionService. The task-scoped Feathers control room
-  // can deliver those decisions across replicas while the executor remains
-  // alive. Gemini and Codex still rely on provider-native confirmation
-  // surfaces that Disco does not answer, so retain their noninteractive gate.
-  const hasDiscoRealtimeDecisionHandler =
-    options.session.agentic_tool === 'claude-code' ||
-    options.session.agentic_tool === 'copilot' ||
-    options.session.agentic_tool === 'opencode';
-  if (
-    isConstrainedHa(deployment) &&
-    !hasDiscoRealtimeDecisionHandler &&
-    !isHaNonInteractivePermission(options)
-  ) {
+  if (isConstrainedHa(deployment) && !isHaNonInteractivePermission(options)) {
     throw haUnavailable('providerNativeInteractivePermissions');
   }
 }

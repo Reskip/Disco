@@ -1,10 +1,17 @@
 import { act, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearViewOwner, setViewOwner } from '../../utils/viewCache';
 import { HomeQuotaBar } from './HomeQuotaBar';
 
 const ready = { status: 'ready', remainingPercent: 17, resetsAt: '2026-09-19T08:10:00.000Z' };
 const client = (find: () => Promise<unknown>) => ({ service: () => ({ find }) }) as never;
-afterEach(() => vi.useRealTimers());
+beforeEach(() => {
+  vi.setSystemTime(new Date('2026-09-16T08:00:00Z'));
+});
+afterEach(() => {
+  clearViewOwner();
+  vi.useRealTimers();
+});
 
 describe('home primary quota strip', () => {
   it('renders the approved single quota with a Beijing reset time and no extra controls', async () => {
@@ -48,9 +55,14 @@ describe('home primary quota strip', () => {
     await act(async () => resolveOld(ready));
     expect(screen.queryByText('17')).not.toBeInTheDocument();
   });
-  it('refreshes once per minute and clears stale data on a failed refresh', async () => {
+  it('retains a valid value during failed and unavailable minute refreshes', async () => {
     vi.useFakeTimers();
-    const find = vi.fn().mockResolvedValueOnce(ready).mockRejectedValue(new Error('offline'));
+    vi.setSystemTime(new Date('2026-09-19T08:07:30Z'));
+    const find = vi
+      .fn()
+      .mockResolvedValueOnce(ready)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ status: 'unavailable', remainingPercent: null, resetsAt: null });
     render(<HomeQuotaBar client={client(find)} connected currentUserId="user-a" />);
     await act(async () => {});
     expect(screen.getByText('17')).toBeInTheDocument();
@@ -58,7 +70,42 @@ describe('home primary quota strip', () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(find).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('17')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByText('17')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(screen.getByText('暂无数据')).toBeInTheDocument();
     expect(screen.queryByText('17')).not.toBeInTheDocument();
+  });
+  it('restores before first paint and keeps the strip through reconnect until fresh data wins', async () => {
+    setViewOwner('daemon', 'tenant', 'user-a');
+    const first = render(
+      <HomeQuotaBar client={client(async () => ready)} connected currentUserId="user-a" />
+    );
+    await screen.findByText('17');
+    first.unmount();
+    let resolve!: (quota: unknown) => void;
+    const deferred = client(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        })
+    );
+    const page = (connected: boolean) => (
+      <HomeQuotaBar client={deferred} connected={connected} currentUserId="user-a" />
+    );
+    const { rerender, container } = render(page(false));
+    const bar = container.querySelector('.ant-progress');
+    expect(bar).toBeInTheDocument();
+    expect(screen.getByText('17')).toBeInTheDocument();
+    rerender(page(true));
+    expect(container.querySelector('.ant-progress')).toBe(bar);
+    expect(container.querySelector('.ant-skeleton')).toBeNull();
+    await act(async () => resolve({ ...ready, remainingPercent: 0 }));
+    expect(screen.getByText('0')).toBeInTheDocument();
+    expect(screen.queryByText('17')).toBeNull();
+    setViewOwner('daemon', 'tenant', 'user-b');
+    rerender(<HomeQuotaBar client={deferred} connected currentUserId="user-b" />);
+    expect(screen.queryByText('0')).toBeNull();
   });
 });

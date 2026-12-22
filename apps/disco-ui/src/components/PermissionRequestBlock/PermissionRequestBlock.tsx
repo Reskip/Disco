@@ -15,9 +15,8 @@ import {
   PermissionStatus,
 } from '@disco-live/client';
 import { CheckOutlined, ClockCircleOutlined, CloseOutlined, LockOutlined } from '@ant-design/icons';
-import { Button, Card, Descriptions, Radio, Select, Space, Typography, theme } from 'antd';
+import { Button, Card, Descriptions, Space, Typography, theme } from 'antd';
 import type React from 'react';
-import { useState } from 'react';
 import { getToolDisplayName } from '../../utils/toolDisplayName';
 import { Tag } from '../Tag';
 
@@ -28,17 +27,8 @@ interface PermissionRequestBlockProps {
   content: PermissionRequestContent;
   isActive: boolean; // true if awaiting decision and can interact
   isWaiting?: boolean; // true if pending but waiting for previous permission
-  agenticTool?: string; // Agent type for scope-aware UI
   onApprove?: (messageId: string, scope: PermissionScope) => void;
   onDeny?: (messageId: string) => void;
-}
-
-/**
- * Whether the agent supports persistent permission scopes (saved to disk).
- * Claude Code persists to .claude/settings.json; other agents only support session-level.
- */
-function supportsPersistentScopes(agenticTool?: string): boolean {
-  return agenticTool === 'claude-code' || !agenticTool;
 }
 
 export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
@@ -46,13 +36,10 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
   content,
   isActive,
   isWaiting = false,
-  agenticTool,
   onApprove,
   onDeny,
 }) => {
   const { token } = theme.useToken();
-  const [remember, setRemember] = useState<boolean>(false);
-  const [rememberScope, setRememberScope] = useState<PermissionScope>(PermissionScope.PROJECT);
 
   const { tool_name, tool_input, status, approved_at } = content;
 
@@ -213,51 +200,18 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
 
         {/* Action Buttons - show only when active */}
         {isActive && onApprove && onDeny && (
-          <Space orientation="vertical" size={token.sizeUnit} style={{ width: '100%' }}>
-            {/* Radio group for remember choice */}
-            {supportsPersistentScopes(agenticTool) && (
-              <Radio.Group
-                value={remember}
-                onChange={(e) => setRemember(e.target.value)}
-                style={{ width: '100%' }}
-              >
-                <Space orientation="vertical" size={token.sizeUnit / 2} style={{ width: '100%' }}>
-                  <Radio value={false}>仅允许这一次</Radio>
-                  <Space size={token.sizeUnit / 2} style={{ width: '100%', alignItems: 'center' }}>
-                    <Radio value={true}>记住此决定：</Radio>
-                    <Select
-                      value={rememberScope}
-                      onChange={setRememberScope}
-                      disabled={!remember}
-                      style={{ width: 200 }}
-                      size="small"
-                      options={[
-                        { value: PermissionScope.PROJECT, label: '当前项目（.claude/）' },
-                        { value: PermissionScope.USER, label: '当前用户（~/.claude/）' },
-                        { value: PermissionScope.LOCAL, label: '仅本机（不提交 Git）' },
-                      ]}
-                    />
-                  </Space>
-                </Space>
-              </Radio.Group>
-            )}
-
-            {/* Action buttons */}
-            <Space size={token.sizeUnit}>
-              <Button
-                type="primary"
-                icon={<CheckOutlined />}
-                onClick={() =>
-                  onApprove?.(message.message_id, remember ? rememberScope : PermissionScope.ONCE)
-                }
-                style={{ backgroundColor: token.colorSuccess }}
-              >
-                允许
-              </Button>
-              <Button danger icon={<CloseOutlined />} onClick={() => onDeny?.(message.message_id)}>
-                拒绝
-              </Button>
-            </Space>
+          <Space size={token.sizeUnit}>
+            <Button
+              type="primary"
+              icon={<CheckOutlined />}
+              onClick={() => onApprove?.(message.message_id, PermissionScope.ONCE)}
+              style={{ backgroundColor: token.colorSuccess }}
+            >
+              允许
+            </Button>
+            <Button danger icon={<CloseOutlined />} onClick={() => onDeny?.(message.message_id)}>
+              拒绝
+            </Button>
           </Space>
         )}
       </Space>

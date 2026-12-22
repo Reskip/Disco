@@ -6,13 +6,26 @@ import {
   PlusOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
+import { scheduleText } from '@disco/core/utils/cron';
 import type { Agent, DiscoClient, MCPServer, Schedule, User } from '@disco-live/client';
-import { humanizeCron } from '@disco-live/client';
-import { Alert, Button, Empty, Popconfirm, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
+import {
+  Alert,
+  Button,
+  Empty,
+  Modal,
+  Popconfirm,
+  Space,
+  Spin,
+  Switch,
+  Table,
+  Tag,
+  Typography,
+} from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScheduleModal } from '../ScheduleModal';
 import { ScheduleRunsPanel } from '../ScheduleRunsPanel';
+import { NextScheduledRun, nextExecution } from '../ScheduleRunsPanel/NextScheduledRun';
 
 interface SchedulesManagementPanelProps {
   client?: DiscoClient | null;
@@ -21,14 +34,6 @@ interface SchedulesManagementPanelProps {
 
 function rows<T>(result: T[] | { data: T[] }): T[] {
   return Array.isArray(result) ? result : result.data;
-}
-
-function describeCron(cron: string): string {
-  try {
-    return humanizeCron(cron);
-  } catch {
-    return cron;
-  }
 }
 
 export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> = ({
@@ -43,6 +48,48 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
   const [editing, setEditing] = useState<Schedule | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [runsFor, setRunsFor] = useState<Schedule | null>(null);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const historyId = runsFor?.schedule_id;
+  const historyOwner = runsFor?.created_by;
+  useEffect(() => {
+    if (!historyId || !client || historyOwner !== currentUser?.user_id) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const refresh = async () => {
+      try {
+        const row = await client.service('schedules').get(historyId);
+        if (cancelled) return;
+        if (row.schedule_id !== historyId || row.created_by !== historyOwner) {
+          setRunsFor(null);
+          return;
+        }
+        setRunsFor(row);
+        setHistoryError(false);
+        const now = Date.now();
+        const next = nextExecution(row, now);
+        if (!next) return;
+        const running = row.agentic_tool_config.widget?.runs[0]?.state === 'running';
+        const due = row.next_run_at && row.next_run_at <= now;
+        // Refresh when a tick arrives, and while a widget is still updating.
+        timer = window.setTimeout(
+          refresh,
+          Math.min(next - now + 1500, running || due ? 10000 : 3600000)
+        );
+      } catch {
+        if (!cancelled) setHistoryError(true);
+      } finally {
+        if (!cancelled) setHistoryLoading(false);
+      }
+    };
+    setHistoryError(false);
+    setHistoryLoading(true);
+    void refresh();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [client, currentUser?.user_id, historyId, historyOwner]);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
@@ -56,7 +103,7 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
         client.service('agents').find({ query: { archived: false } }),
         client.service('mcp-servers').find(),
       ]);
-      setSchedules(rows(scheduleResult));
+      setSchedules(rows(scheduleResult).filter((s) => s.created_by === currentUser?.user_id));
       setAgents(rows(agentResult));
       setMcpServers(rows(mcpResult));
     } catch (reason) {
@@ -64,7 +111,7 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
     } finally {
       setLoading(false);
     }
-  }, [client]);
+  }, [client, currentUser?.user_id]);
 
   useEffect(() => {
     void load();
@@ -74,13 +121,22 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
     if (!client) return;
     const service = client.service('schedules');
     const onCreated = (schedule: Schedule) =>
-      setSchedules((current) => [schedule, ...current.filter((item) => item.schedule_id !== schedule.schedule_id)]);
+      schedule.created_by === currentUser?.user_id &&
+      setSchedules((current) => [
+        schedule,
+        ...current.filter((item) => item.schedule_id !== schedule.schedule_id),
+      ]);
     const onPatched = (schedule: Schedule) =>
+      schedule.created_by === currentUser?.user_id &&
       setSchedules((current) =>
         current.map((item) => (item.schedule_id === schedule.schedule_id ? schedule : item))
       );
-    const onRemoved = (schedule: Schedule) =>
-      setSchedules((current) => current.filter((item) => item.schedule_id !== schedule.schedule_id));
+    const onRemoved = (schedule: Schedule) => {
+      setSchedules((current) =>
+        current.filter((item) => item.schedule_id !== schedule.schedule_id)
+      );
+      setRunsFor((row) => (row?.schedule_id === schedule.schedule_id ? null : row));
+    };
     service.on('created', onCreated);
     service.on('patched', onPatched);
     service.on('removed', onRemoved);
@@ -89,7 +145,7 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
       service.off('patched', onPatched);
       service.off('removed', onRemoved);
     };
-  }, [client]);
+  }, [client, currentUser?.user_id]);
 
   const agentById = useMemo(
     () => new Map(agents.map((agent) => [agent.agent_id, agent])),
@@ -134,7 +190,9 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
     setError(null);
     try {
       await client.service('schedules').remove(schedule.schedule_id);
-      setSchedules((current) => current.filter((item) => item.schedule_id !== schedule.schedule_id));
+      setSchedules((current) =>
+        current.filter((item) => item.schedule_id !== schedule.schedule_id)
+      );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '计划任务删除失败');
     }
@@ -144,28 +202,39 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
     {
       title: '启用',
       width: 68,
-      render: (_, schedule) => (
-        <Switch
-          size="small"
-          checked={schedule.enabled}
-          loading={togglingId === schedule.schedule_id}
-          aria-label={`${schedule.enabled ? '停用' : '启用'} ${schedule.name}`}
-          onChange={(enabled) => void patchEnabled(schedule, enabled)}
-        />
-      ),
+      render: (_, schedule) =>
+        schedule.agentic_tool_config.widget ? (
+          <Typography.Text type="secondary">
+            {schedule.enabled ? '已启用' : '已暂停'}
+          </Typography.Text>
+        ) : (
+          <Switch
+            size="small"
+            checked={schedule.enabled}
+            loading={togglingId === schedule.schedule_id}
+            aria-label={`${schedule.enabled ? '停用' : '启用'} ${schedule.name}`}
+            onChange={(enabled) => void patchEnabled(schedule, enabled)}
+          />
+        ),
     },
     {
       title: '任务',
       render: (_, schedule) => {
+        const origin = schedule.agentic_tool_config.widget;
         const agent = schedule.agent_id ? agentById.get(schedule.agent_id) : null;
         return (
           <Space orientation="vertical" size={2} style={{ minWidth: 0 }}>
             <Typography.Text strong>{schedule.name}</Typography.Text>
             <Typography.Text type="secondary" ellipsis>
-              {describeCron(schedule.cron_expression)} ·{' '}
-              {agent
-                ? `${agent.emoji ? `${agent.emoji} ` : ''}${agent.display_name}`
-                : '独立会话'}
+              {scheduleText(schedule.cron_expression)} ·{' '}
+              {origin
+                ? '主页控件「' +
+                  (origin.widgetName ?? schedule.name.split(' · ')[0]) +
+                  '」' +
+                  (origin.hidden ? ' · 已移出' : '')
+                : agent
+                  ? `${agent.emoji ? `${agent.emoji} ` : ''}${agent.display_name}`
+                  : '独立会话'}
             </Typography.Text>
           </Space>
         );
@@ -185,48 +254,56 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
       title: '',
       width: 176,
       align: 'right',
-      render: (_, schedule) => (
-        <Space size={2}>
-          <Button
-            type="text"
-            aria-label={`立即运行 ${schedule.name}`}
-            icon={<PlayCircleOutlined />}
-            loading={runningId === schedule.schedule_id}
-            disabled={!schedule.enabled}
-            onClick={() => void runNow(schedule)}
-          />
+      render: (_, schedule) =>
+        schedule.agentic_tool_config.widget ? (
           <Button
             type="text"
             aria-label={`查看运行记录 ${schedule.name}`}
             icon={<HistoryOutlined />}
             onClick={() => setRunsFor(schedule)}
           />
-          <Button
-            type="text"
-            aria-label={`编辑 ${schedule.name}`}
-            icon={<EditOutlined />}
-            onClick={() => {
-              setEditing(schedule);
-              setModalOpen(true);
-            }}
-          />
-          <Popconfirm
-            title={`删除“${schedule.name}”？`}
-            description="已产生的会话会保留，但计划任务本身将永久删除。"
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => void remove(schedule)}
-          >
+        ) : (
+          <Space size={2}>
             <Button
               type="text"
-              danger
-              aria-label={`删除 ${schedule.name}`}
-              icon={<DeleteOutlined />}
+              aria-label={`立即运行 ${schedule.name}`}
+              icon={<PlayCircleOutlined />}
+              loading={runningId === schedule.schedule_id}
+              disabled={!schedule.enabled}
+              onClick={() => void runNow(schedule)}
             />
-          </Popconfirm>
-        </Space>
-      ),
+            <Button
+              type="text"
+              aria-label={`查看运行记录 ${schedule.name}`}
+              icon={<HistoryOutlined />}
+              onClick={() => setRunsFor(schedule)}
+            />
+            <Button
+              type="text"
+              aria-label={`编辑 ${schedule.name}`}
+              icon={<EditOutlined />}
+              onClick={() => {
+                setEditing(schedule);
+                setModalOpen(true);
+              }}
+            />
+            <Popconfirm
+              title={`删除“${schedule.name}”？`}
+              description="已产生的会话会保留，但计划任务本身将永久删除。"
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => void remove(schedule)}
+            >
+              <Button
+                type="text"
+                danger
+                aria-label={`删除 ${schedule.name}`}
+                icon={<DeleteOutlined />}
+              />
+            </Popconfirm>
+          </Space>
+        ),
     },
   ];
 
@@ -238,7 +315,7 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
             计划任务
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: '6px 0 0' }}>
-            按固定时间启动独立会话，或以指定智能体的人格、记忆和技能运行。
+            按计划启动会话或更新主页控件。
           </Typography.Paragraph>
         </div>
         <Space className="disco-schedule-toolbar">
@@ -280,7 +357,7 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
           size="small"
           pagination={false}
           tableLayout="fixed"
-          dataSource={schedules}
+          dataSource={schedules.filter((s) => s.created_by === currentUser?.user_id)}
           columns={columns}
           style={{ marginTop: 16 }}
         />
@@ -304,12 +381,84 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
           ])
         }
       />
-      <ScheduleRunsPanel
-        open={Boolean(runsFor)}
-        schedule={runsFor}
-        client={client ?? null}
-        onClose={() => setRunsFor(null)}
-      />
+      {runsFor &&
+      runsFor.created_by === currentUser?.user_id &&
+      runsFor.agentic_tool_config.widget ? (
+        <Modal
+          title={runsFor.name + ' · 运行记录'}
+          open
+          footer={null}
+          onCancel={() => setRunsFor(null)}
+        >
+          <NextScheduledRun schedule={runsFor} />
+          {historyLoading ? (
+            <Spin />
+          ) : historyError ? (
+            <Alert type="warning" title="运行详情读取失败" />
+          ) : !runsFor.agentic_tool_config.widget.runs.length ? (
+            <Empty description="暂无运行记录" />
+          ) : (
+            runsFor.agentic_tool_config.widget.runs.slice(0, 10).map((run) => {
+              const usage = run.usage;
+              const state = {
+                done: '已完成',
+                running: '更新中',
+                failed: '失败',
+                skipped: '已跳过',
+              }[run.state];
+              const row = (
+                <span>
+                  {new Date(run.startedAt ?? run.at).toLocaleString()}　{state}
+                  {run.durationMs !== undefined && ` · ${(run.durationMs / 1000).toFixed(1)} 秒`}
+                </span>
+              );
+              return (
+                <div
+                  key={run.at}
+                  style={{
+                    borderTop: '1px solid var(--ant-color-border-secondary)',
+                    paddingBlock: 10,
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {usage || run.output || run.summary ? (
+                    <details>
+                      <summary style={{ cursor: 'pointer' }}>{row}</summary>
+                      {usage && (
+                        <p>
+                          {usage.model} · 输入 {usage.inputTokens.toLocaleString()} / 输出{' '}
+                          {usage.outputTokens.toLocaleString()} Token
+                        </p>
+                      )}
+                      {run.summary && <p>{run.summary}</p>}
+                      {run.output && (
+                        <div>
+                          <strong>模型输出</strong>
+                          <pre
+                            style={{ whiteSpace: 'pre-wrap', fontSize: 'inherit', marginBottom: 0 }}
+                          >
+                            {run.output}
+                          </pre>
+                        </div>
+                      )}
+                    </details>
+                  ) : (
+                    row
+                  )}
+                  {run.message && <div>{run.message}</div>}
+                </div>
+              );
+            })
+          )}
+        </Modal>
+      ) : (
+        <ScheduleRunsPanel
+          open={Boolean(runsFor && runsFor.created_by === currentUser?.user_id)}
+          schedule={runsFor?.created_by === currentUser?.user_id ? runsFor : null}
+          client={client ?? null}
+          onClose={() => setRunsFor(null)}
+        />
+      )}
     </div>
   );
 };

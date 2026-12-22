@@ -82,7 +82,11 @@ function ownerAccess(ownerId: string | null = 'owner') {
   return { accessCache, findCreatedByBySessionId };
 }
 
-function configure(app: any, ownerId: string | null = 'owner', extra: Record<string, unknown> = {}) {
+function configure(
+  app: any,
+  ownerId: string | null = 'owner',
+  extra: Record<string, unknown> = {}
+) {
   const owner = ownerAccess(ownerId);
   configureRealtimePublish({
     app,
@@ -97,12 +101,33 @@ function unionConnections(result: unknown): unknown[] {
   const channels = Array.isArray(result) ? result : [result];
   return [
     ...new Set(
-      channels.flatMap((channel) => ((channel as FakeChannel | undefined)?.connections ?? []))
+      channels.flatMap((channel) => (channel as FakeChannel | undefined)?.connections ?? [])
     ),
   ];
 }
 
 describe('configureRealtimePublish direct Session ownership', () => {
+  it('keeps widget schedule changes on the owner’s own browser sockets', async () => {
+    const owner = { user: user('owner') };
+    const executor = {
+      user: owner.user,
+      authentication: { payload: { type: 'executor-session', purpose: 'executor-task' } },
+    };
+    const app = makeApp([
+      owner,
+      executor,
+      { user: user('another') },
+      { user: user('admin', ROLES.SUPERADMIN) },
+      serviceConnection(),
+    ]);
+    configure(app);
+    const ctx = { path: 'schedules', method: 'patch', event: 'patched', params: {} };
+    expect(
+      unionConnections(await app.runPublish({ created_by: 'owner', name: 'private' }, ctx))
+    ).toEqual([owner]);
+    expect(unionConnections(await app.runPublish({ name: 'missing' }, ctx))).toEqual([]);
+  });
+
   it('delivers Session events only to the creator and service accounts', async () => {
     const owner = { user: user('owner') };
     const member = { user: user('member') };
@@ -383,7 +408,7 @@ describe('HA publication relay', () => {
     });
 
     expect(app.emit).toHaveBeenCalledOnce();
-    expect((app.emit.mock.calls[0]?.[2] as FakeChannel).connections).toEqual([owner]);
+    expect((app.emit.mock.calls[0]?.[2] as FakeChannel | undefined)?.connections).toEqual([owner]);
   });
 
   it('does not relay credential or authentication services', async () => {

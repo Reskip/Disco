@@ -23,6 +23,21 @@ interface CatalogStore {
 }
 const stores = new WeakMap<DiscoClient, CatalogStore>();
 
+// Cached catalogs can outlive a rolling upgrade of the executor.
+function selectableCatalog(catalog: CodexModelCatalog): CodexModelCatalog {
+  return {
+    ...catalog,
+    models: catalog.models.map((model) => ({
+      ...model,
+      supportedReasoningEfforts: model.supportedReasoningEfforts?.filter(
+        (level) => level !== 'persistent'
+      ),
+      defaultReasoningEffort:
+        model.defaultReasoningEffort === 'persistent' ? undefined : model.defaultReasoningEffort,
+    })),
+  };
+}
+
 function storeFor(client: DiscoClient): CatalogStore {
   const existing = stores.get(client);
   if (existing) return existing;
@@ -53,7 +68,7 @@ function storeFor(client: DiscoClient): CatalogStore {
             catalog:
               catalog.source === 'static' && store.state.catalog.source !== 'static'
                 ? { ...store.state.catalog, source: 'cached' }
-                : catalog,
+                : selectableCatalog(catalog),
           };
         })
         .catch(() => {

@@ -41,6 +41,7 @@ import { ContextWindowPill, ModelPill, ScheduledRunPill, TimerPill, TokenCountPi
 import { RateLimitBlock } from '../RateLimitBlock';
 import { Tag } from '../Tag';
 import { TaskStatusIcon } from '../TaskStatusIcon';
+import { widgetPreviewHistory } from './widgetPreviewHistory';
 
 const { Paragraph } = Typography;
 
@@ -281,7 +282,7 @@ function isAgentChainMessage(message: Message): boolean {
  */
 export function groupMessagesIntoBlocks(messages: Message[]): Block[] {
   // Separate top-level messages from nested (parent_tool_use_id)
-  const topLevel = messages.filter((m) => !m.parent_tool_use_id);
+  const topLevel = widgetPreviewHistory(messages.filter((m) => !m.parent_tool_use_id));
   const nested = messages.filter((m) => m.parent_tool_use_id);
 
   // Build compaction event map: task_id -> [start_message, complete_message?]
@@ -938,6 +939,8 @@ export const TaskBlock = React.memo<TaskBlockProps>(
                             <AgentChain
                               client={client}
                               messages={block.messages}
+                              taskCompleted={task.status === TaskStatus.COMPLETED}
+                              taskInProgress={runtimeLive}
                               isTaskRunning={runtimeLive && !compactionInProgress}
                               isLatest={isLatestTask && blockIndex === activeAgentChainIndex}
                             />

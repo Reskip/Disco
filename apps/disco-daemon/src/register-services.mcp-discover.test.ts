@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { mcpRegistrationSource as source } from '../test/registration.js';
 
 /**
  * Structural regression check for the `/mcp-servers/discover` endpoint.
@@ -17,7 +16,7 @@ import { describe, expect, it } from 'vitest';
  * unrelated edits elsewhere in `register-services.ts` don't trigger it.
  */
 describe('register-services /mcp-servers/discover wiring', () => {
-  const rawSource = readFileSync(join(__dirname, 'register-services.ts'), 'utf8');
+  const rawSource = source;
 
   // Strip block + line comments so prose explaining the bug can't satisfy
   // or fool the structural checks. Keep `://` so URLs survive.

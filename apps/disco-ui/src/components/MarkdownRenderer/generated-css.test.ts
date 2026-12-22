@@ -9,38 +9,18 @@
  *    changes without regenerating (`pnpm --filter disco-ui gen:streamdown-css`)
  *  - the token bridge stops resolving colors to --ant-* variables
  */
-import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { computeSourceHash, HASH_STAMP_PATTERN } from '../../../scripts/gen-streamdown-css.mjs';
 
-const require = createRequire(import.meta.url);
-const streamdownRoot = path.dirname(require.resolve('streamdown/styles.css'));
-
-const themeCssPath = 'src/components/MarkdownRenderer/streamdown-theme.css';
 const generatedCss = readFileSync(
   'src/components/MarkdownRenderer/streamdown-tailwind.generated.css',
   'utf8'
 );
 
-// Mirrors computeSourceHash in scripts/gen-streamdown-css.mjs; the stamp
-// equality assertion below keeps the two implementations honest.
-function computeSourceHash(): string {
-  const distDir = path.join(streamdownRoot, 'dist');
-  const hash = createHash('sha256');
-  hash.update(readFileSync(themeCssPath));
-  for (const file of readdirSync(distDir).sort()) {
-    if (!file.endsWith('.js')) continue;
-    hash.update(file);
-    hash.update(readFileSync(path.join(distDir, file)));
-  }
-  return hash.digest('hex');
-}
-
 describe('streamdown-tailwind.generated.css', () => {
   it('stays in sync with the installed streamdown dist and theme bridge', () => {
-    const stamp = generatedCss.match(/source-hash: ([0-9a-f]{64}) \(streamdown@([^)]+)\)/);
+    const stamp = generatedCss.match(HASH_STAMP_PATTERN);
     expect(stamp, 'generated file is missing its @generated source-hash stamp').not.toBeNull();
     expect(
       stamp?.[1],

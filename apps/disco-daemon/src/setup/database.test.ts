@@ -11,7 +11,6 @@ const dbMocks = vi.hoisted(() => ({
   createDatabaseAsync: vi.fn(),
   createTenantScopedDatabaseProxy: vi.fn(),
   runWithSystemDatabaseScope: vi.fn(),
-  seedInitialData: vi.fn(),
 }));
 
 const adminBootstrapMocks = vi.hoisted(() => ({
@@ -47,7 +46,6 @@ describe('initializeDatabase logging', () => {
     dbMocks.runWithSystemDatabaseScope.mockImplementation(
       async (_db, _operation, run: () => Promise<void>) => run()
     );
-    dbMocks.seedInitialData.mockResolvedValue(undefined);
     adminBootstrapMocks.runFirstRunAdminBootstrap.mockResolvedValue({
       admin: null,
       createdAdmin: false,
@@ -94,7 +92,6 @@ describe('initializeDatabase logging', () => {
 
       expect(dbMocks.createDatabaseAsync).toHaveBeenCalledWith({ url });
       expect(dbMocks.checkMigrationStatus).toHaveBeenCalledTimes(1);
-      expect(dbMocks.seedInitialData).toHaveBeenCalledTimes(1);
     }
   );
 

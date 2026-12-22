@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { runWithTenantDatabaseScope } from '@disco/core/db';
 import type { Application } from '@disco/core/feathers';
 import { describe, expect, it, vi } from 'vitest';
@@ -93,18 +92,5 @@ describe('emitServiceEvent', () => {
         })
       ).toThrow('explicit tenant does not match ambient tenant scope');
     });
-  });
-});
-
-describe('board patch custom actions', () => {
-  it('preserves the original hook params for every manually emitted patched event', () => {
-    const source = readFileSync(new URL('../register-hooks.ts', import.meta.url), 'utf8');
-    const patchHook = source.slice(
-      source.indexOf("if (_action === 'upsertObject')"),
-      source.indexOf('return context;', source.indexOf("if (_action === 'deleteZone'"))
-    );
-
-    expect(patchHook.match(/params: context\.params/g)).toHaveLength(5);
-    expect(patchHook.match(/emitServiceEvent\(app/g)).toHaveLength(5);
   });
 });

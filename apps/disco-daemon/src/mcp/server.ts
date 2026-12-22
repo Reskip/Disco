@@ -38,24 +38,27 @@ import { createMcpHandler, type ListToolsResult, McpServer } from '@modelcontext
 import type { Request, Response } from 'express';
 import { toJSONSchema } from 'zod/v4-mini';
 import type { AuthenticatedParams, AuthenticatedUser } from '../declarations.js';
+import { registerStudioTools } from '../home-widgets/tools.js';
 import {
   filteredToolRegistrationProxy,
   ToolDispatcher,
   toolDispatcherProxy,
+  wrapRegisterTool,
 } from './register-tool-proxy.js';
 import { tenantScopedToolProxy } from './tenant-scope.js';
-import { observedToolRegistrationProxy } from './tool-observability.js';
 import { validateVerifiedSessionToken, verifySessionToken } from './tokens.js';
+import { observedToolRegistrationProxy } from './tool-observability.js';
 import {
-  ToolRegistry,
   type ToolAudience,
   type ToolDomainGovernance,
   type ToolGovernanceOverride,
+  ToolRegistry,
 } from './tool-registry.js';
 import { registerFileTools } from './tools/files.js';
+import { registerKnowledgeTools } from './tools/knowledge.js';
 import { registerMcpServerTools } from './tools/mcp-servers.js';
-import { registerMessageTools } from './tools/messages.js';
 import { registerMemoryTools } from './tools/memories.js';
+import { registerMessageTools } from './tools/messages.js';
 import { registerSearchTools } from './tools/search.js';
 import { registerSessionTools } from './tools/sessions.js';
 import { registerSkillTools } from './tools/skills.js';
@@ -86,6 +89,7 @@ export interface McpContext {
   userId: UserID;
   /** Current Disco session context, when the caller supplied or authenticated with one. */
   sessionId?: SessionID;
+  widgetStudio?: boolean;
   /** Freshly authorized Session identity available to session-aware tool boundaries. */
   authenticatedSession?: Pick<
     Session,
@@ -230,6 +234,17 @@ type DomainToolRegistrar = ToolDomainGovernance & {
 
 export const DISCO_AGENT_TOOL_DOMAINS: DomainToolRegistrar[] = [
   {
+    domain: 'knowledge',
+    description: '当前用户的跨会话资料、知识、经验和完整原文',
+    provider: 'disco-mcp',
+    audiences: ['standalone', 'agent'],
+    ownership: 'current-user',
+    outputKinds: ['text'],
+    lifecycle: 'runtime',
+    dependencies: ['local-knowledge-library'],
+    register: registerKnowledgeTools,
+  },
+  {
     domain: 'sessions',
     description: 'Current-user conversations, tasks, messages, models, and continuation controls',
     provider: 'disco-mcp',
@@ -289,7 +304,7 @@ export const DISCO_AGENT_TOOL_DOMAINS: DomainToolRegistrar[] = [
   },
   {
     domain: 'skills',
-    description: 'Disco shared and agent-owned skill installation, state, removal, and audit',
+    description: 'Disco account-wide and agent-owned skill installation, state, removal, and audit',
     provider: 'disco-mcp',
     audiences: ['standalone', 'agent'],
     ownership: 'context-dependent',
@@ -348,6 +363,30 @@ function registerDomainTools(
   }
 }
 
+function describeTool(name: string, config: Record<string, unknown>) {
+  // Convert Zod schema to JSON Schema using Zod v4's built-in converter
+  let jsonSchema: import('@modelcontextprotocol/server').Tool['inputSchema'] = {
+    type: 'object',
+  };
+  if (config.inputSchema) {
+    try {
+      jsonSchema = toJSONSchema(
+        config.inputSchema as Parameters<typeof toJSONSchema>[0]
+      ) as unknown as import('@modelcontextprotocol/server').Tool['inputSchema'];
+    } catch {
+      // Fallback: empty object schema if conversion fails
+      jsonSchema = { type: 'object' };
+    }
+  }
+
+  return {
+    name,
+    description: (config.description as string) ?? '',
+    inputSchema: jsonSchema,
+    annotations: config.annotations as import('@modelcontextprotocol/server').ToolAnnotations,
+  };
+}
+
 /**
  * Build the tool registry by registering tools against a temporary server.
  * Captures metadata (name, description, JSON Schema, annotations, domain)
@@ -371,27 +410,7 @@ export function buildRegistry(): ToolRegistry {
       registerTool: (name: string, config: Record<string, unknown>, cb: unknown) => void;
     }
   ).registerTool = (name: string, config: Record<string, unknown>, cb: unknown) => {
-    // Convert Zod schema to JSON Schema using Zod v4's built-in converter
-    let jsonSchema: import('@modelcontextprotocol/server').Tool['inputSchema'] = {
-      type: 'object',
-    };
-    if (config.inputSchema) {
-      try {
-        jsonSchema = toJSONSchema(
-          config.inputSchema as Parameters<typeof toJSONSchema>[0]
-        ) as unknown as import('@modelcontextprotocol/server').Tool['inputSchema'];
-      } catch {
-        // Fallback: empty object schema if conversion fails
-        jsonSchema = { type: 'object' };
-      }
-    }
-
-    registry.register({
-      name,
-      description: (config.description as string) ?? '',
-      inputSchema: jsonSchema,
-      annotations: config.annotations as import('@modelcontextprotocol/server').ToolAnnotations,
-    });
+    registry.register(describeTool(name, config));
 
     // Still register with the temp server so Zod schemas are valid
     return originalRegisterTool(name, config, cb);
@@ -499,6 +518,17 @@ function createMcpServer(
     }
   );
 
+  // Keep the shared catalog immutable. Editor tools are only registered on the
+  // server for this authenticated session, alongside its usual discovery tools.
+  const editorTools: ListToolsResult['tools'] = [];
+  if (ctx.widgetStudio) {
+    const editor = wrapRegisterTool(server, (register, name, config, handler) => {
+      if (toolSearchEnabled) editorTools.push(describeTool(name, config));
+      return register(name, config, handler);
+    });
+    registerStudioTools(tenantScopedToolProxy(editor, ctx), ctx);
+  }
+
   // MCP custom methods bypass Feathers around hooks. Scope every tool at this
   // execution boundary so tenant-aware repositories and manual events share one
   // consistent ambient context.
@@ -529,14 +559,16 @@ function createMcpServer(
 
     assertCatalogHandlerConsistency(registry, dispatcher.listNames(), ctx.audiences, 'request');
 
-    // Register search/detail/execute as the complete visible MCP catalog.
+    // Register the shared search/detail/execute catalog.
     registerSearchTools(observe(server), registry, dispatcher, ctx.audiences);
 
-    // Keep the advertised catalog to the three progressive-discovery facade
+    // Keep domain tools behind the three progressive-discovery facade
     // tools without removing direct tools/call compatibility. This uses the
     // SDK's public low-level handler seam; domain tools remain registered with
     // McpServer for native annotations, validation, and direct dispatch.
-    server.server.setRequestHandler('tools/list', async () => toolsList);
+    server.server.setRequestHandler('tools/list', async () =>
+      editorTools.length ? { tools: [...toolsList.tools, ...editorTools] } : toolsList
+    );
 
     // Guard the invariant that the SDK-generated catalog is the same stable
     // three-tool surface captured in the shared registry.
@@ -907,12 +939,18 @@ export function setupMCPRoutes(
         // internal tokens carry a signed full ID, but still need a fresh
         // ownership check after a permission change. This also canonicalizes
         // short IDs.
+        let widgetStudio = false;
         let authenticatedSession: McpContext['authenticatedSession'];
         let workspaceAudience: Extract<ToolAudience, 'standalone' | 'agent'> = 'standalone';
         if (sessionId) {
           try {
             const session = await app.service('sessions').get(sessionId, baseServiceParams);
             sessionId = session.session_id;
+            widgetStudio =
+              !session.agent_id &&
+              session.created_by === userId &&
+              typeof session.custom_context?.homeWidgetId === 'string' &&
+              /^w-[a-f0-9]{32}$/.test(session.custom_context.homeWidgetId);
             authenticatedSession = {
               session_id: session.session_id,
               agentic_tool: session.agentic_tool,
@@ -952,6 +990,7 @@ export function setupMCPRoutes(
           userId,
           sessionId,
           authenticatedSession,
+          widgetStudio,
           authenticatedUser,
           audiences: [
             workspaceAudience,

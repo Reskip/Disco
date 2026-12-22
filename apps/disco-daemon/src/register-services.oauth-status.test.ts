@@ -1,9 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { mcpRegistrationSource as source } from '../test/registration.js';
 
 describe('register-services durable OAuth status authority', () => {
-  const source = readFileSync(join(__dirname, 'register-services.ts'), 'utf8');
   const start = source.indexOf("app.use('/mcp-servers/oauth-status'");
   const end = source.indexOf("app.use('/mcp-servers/oauth-attempt-status'", start);
   const statusBlock = start < 0 || end < 0 ? '' : source.slice(start, end);

@@ -18,7 +18,6 @@ import type {
   SessionRepository,
   UsersRepository,
 } from '../../db/feathers-repositories.js';
-import type { NormalizedSdkResponse, RawSdkResponse } from '../../types/sdk-response.js';
 import type { TokenUsage } from '../../types/token-usage.js';
 import {
   type ContextUsageSnapshot,
@@ -49,8 +48,8 @@ import type {
 } from '../base/index.js';
 import { buildAssistantMessageMetadata, patchTaskModelIfKnown } from '../base/model-recording.js';
 import type { NormalizedTokenUsageSample } from '../base/normalizer.interface.js';
-import { createSystemMessage, createUserMessage } from '../claude/message-builder.js';
 import { normalizeRawSdkResponse } from '../normalizer-factory.js';
+import { createSystemMessage, createUserMessage } from './message-builder.js';
 import { CodexPromptService } from './prompt-service.js';
 import { extractCodexContextSnapshotFromEvent, extractCodexContextWindowUsage } from './usage.js';
 
@@ -1153,18 +1152,6 @@ export class CodexTool implements ITool {
   // ============================================================
   // Token Accounting (NEW)
   // ============================================================
-
-  /**
-   * Normalize Codex SDK response to common format
-   *
-   * @deprecated This method is deprecated - use normalizeRawSdkResponse() from utils/sdk-normalizer instead
-   * This stub remains for API compatibility but should not be used.
-   */
-  normalizedSdkResponse(_rawResponse: RawSdkResponse): NormalizedSdkResponse {
-    throw new Error(
-      'normalizedSdkResponse() is deprecated - use normalizeRawSdkResponse() from utils/sdk-normalizer instead'
-    );
-  }
 
   /**
    * Last-resort context-window computation for Codex.

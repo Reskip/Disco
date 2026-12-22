@@ -14,6 +14,7 @@ import {
   generateId,
   insert,
   select,
+  SessionRepository,
   sessions,
   tasks,
   taskUsageLedger,
@@ -250,6 +251,116 @@ describe('LeaderboardService user-first contract', () => {
 // ---------------------------------------------------------------------------
 
 describe('LeaderboardService permanent accounting lifecycle', () => {
+  dbTest(
+    'excludes historical auto-review samples while retaining usage with unknown prices or model IDs',
+    async ({ db }) => {
+      await seedUser(db, 'local', 'Local', 'local@example.test');
+      const now = new Date(BASE_TS);
+      for (const [id, model, input] of [
+        ['hc:review', 'codex-auto-review', 900],
+        ['hc:model', 'gpt-test', 90],
+        ['hc:unknown', null, 10],
+      ] as const) {
+        await insert(db, taskUsageLedger)
+          .values({
+            task_id: id,
+            session_id: 'hc:thread',
+            user_id: 'local',
+            agentic_tool: 'codex',
+            model,
+            task_created_at: now,
+            task_completed_at: now,
+            recorded_at: now,
+            updated_at: now,
+            input_tokens: input,
+            output_tokens: 0,
+            total_tokens: input,
+            token_usage_samples: [
+              {
+                observedAt: now.toISOString(),
+                inputTokens: input,
+                outputTokens: 0,
+                totalTokens: input,
+              },
+            ],
+          })
+          .run();
+      }
+      const service = new LeaderboardService(db);
+      const totals = await service.find({ query: { groupBy: 'user' } });
+      expect(totals.data).toHaveLength(1);
+      expect(totals.data[0]).toMatchObject({
+        userId: 'local',
+        totalTokens: 100,
+        totalInputTokens: 100,
+      });
+      const models = await service.find({
+        query: { groupBy: 'user,model', userId: 'local', limit: 1 },
+      });
+      expect(models.total).toBe(2);
+      const review = await service.find({
+        query: { groupBy: 'model', model: 'codex-auto-review' },
+      });
+      expect(review.data).toEqual([]);
+      for (const bucket of ['day', '30s']) {
+        const result = await service.find({
+          query: { groupBy: '', userId: 'local', timeSource: 'samples', bucket, sortBy: 'tokens' },
+        });
+        expect(result.data.map((row) => row.totalTokens)).toEqual([100]);
+      }
+    }
+  );
+
+  dbTest('counts host Codex usage without inventing Disco tasks or sessions', async ({ db }) => {
+    const now = new Date(BASE_TS);
+    await seedUser(db, 'local', 'Local', 'local@example.test');
+    await insert(db, taskUsageLedger)
+      .values({
+        task_id: 'hc:usage',
+        session_id: 'hc:thread',
+        user_id: 'local',
+        agentic_tool: 'codex',
+        model: 'gpt-6.3-astra',
+        task_created_at: now,
+        task_completed_at: new Date(BASE_TS + 40_000),
+        recorded_at: now,
+        updated_at: now,
+        input_tokens: 300,
+        output_tokens: 20,
+        total_tokens: 320,
+        cache_read_tokens: 200,
+        token_usage_samples: [
+          { observedAt: now.toISOString(), inputTokens: 100, outputTokens: 10, totalTokens: 110 },
+        ],
+      })
+      .run();
+    const service = new LeaderboardService(db);
+    const totals = await service.find({ query: { groupBy: 'user,model', userId: 'local' } });
+    expect(totals.data[0]).toMatchObject({
+      totalTokens: 320,
+      totalCacheReadTokens: 200,
+      taskCount: 0,
+      sessionCount: 0,
+      model: 'gpt-6.3-astra',
+      userId: 'local',
+    });
+    const query = {
+      groupBy: '',
+      timeSource: 'samples',
+      userId: 'local',
+      sortBy: 'tokens',
+      sortOrder: 'asc',
+    };
+    const daily = await service.find({ query: { ...query, bucket: 'day' } });
+    expect(daily.data[0]).toMatchObject({ totalTokens: 320, taskCount: 0, sessionCount: 0 });
+    const recent = await service.find({ query: { ...query, bucket: '30s' } });
+    expect(recent.data.map((row) => row.totalTokens)).toEqual([110, 210]);
+    const partial = await service.find({
+      query: { ...query, bucket: 'day', startDate: new Date(BASE_TS + 30_000).toISOString() },
+    });
+    expect(partial.data[0].totalTokens).toBe(210);
+  });
+
   dbTest('deleting a Session removes its Tasks but preserves all usage totals', async ({ db }) => {
     const { aliceId, claudeSessionId } = await seedCanonicalDataset(db);
     const service = new LeaderboardService(db);
@@ -419,6 +530,52 @@ describe('LeaderboardService metrics', () => {
 // ---------------------------------------------------------------------------
 
 describe('LeaderboardService bucketing', () => {
+  dbTest('background usage only follows the linked scheduled session', async ({db})=>{
+    await seedUser(db,'test-user','owner','owner@example.test');
+    for(const [sessionId,inputTokens] of [['ad-hoc',72],['scheduled',14]] as const){
+      await seedSession(db,{sessionId,tool:'codex'});
+      await seedTask(db,{sessionId,inputTokens,outputTokens:0,model:'gpt-6.1-sol',createdBy:'test-user',createdAt:tsAt({})});
+    }
+    await update(db,sessions).set({is_scheduled:true}).where(eq(sessions.session_id,'scheduled')).run();
+    const result=await new LeaderboardService(db).find({
+      query:{groupBy:'',userId:'test-user',timeSource:'samples',bucket:'30s',sortBy:'tokens'}
+    });
+    expect(result.data).toMatchObject([{totalTokens:86,knowledgeTokens:14}]);
+  });
+  dbTest('retention keeps sampled and unsampled scheduled usage in the same buckets', async ({ db }) => {
+    await seedUser(db, 'test-user', 'owner', 'owner@example.test');
+    const repo = new SessionRepository(db);
+    const manualId = generateId();
+    const scheduledId = generateId();
+    for (const sessionId of [manualId, scheduledId]) {
+      await seedSession(db, { sessionId, tool: 'codex' });
+      const observed = tsAt({}).getTime();
+      for (const sampled of [false, true]) {
+        await seedTask(db, {
+          sessionId,
+          createdBy: 'test-user',
+          createdAt: tsAt({}),
+          model: 'gpt-6.1-sol',
+          inputTokens: 17,
+          outputTokens: 3,
+          tokenUsageSamples: sampled ? [
+            { observedAt: new Date(observed).toISOString(), inputTokens: 6, outputTokens: 0, totalTokens: 6 },
+            { observedAt: new Date(observed + 45000).toISOString(), inputTokens: 17, outputTokens: 3, totalTokens: 20 },
+          ] : undefined,
+        });
+      }
+    }
+    await update(db, sessions).set({ is_scheduled: true }).where(eq(sessions.session_id, scheduledId)).run();
+    const read = () => new LeaderboardService(db).find({
+      query: {groupBy: '', userId: 'test-user', timeSource: 'samples', bucket: '30s', sortBy: 'tokens'},
+    });
+    const before = await read();
+    expect(before.data).toMatchObject([{totalTokens:52,knowledgeTokens:26},{totalTokens:28,knowledgeTokens:14}]);
+    await repo.delete(scheduledId);
+    await repo.delete(manualId);
+    expect((await read()).data).toEqual(before.data);
+  });
+
   dbTest('bucket: "30s" merges tasks inside each half-minute window', async ({ db }) => {
     const { aliceId, claudeSessionId } = await seedCanonicalDataset(db);
     await seedTask(db, {

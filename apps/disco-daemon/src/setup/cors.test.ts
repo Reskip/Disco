@@ -4,15 +4,14 @@
  * Covers:
  *   - Wildcard reflection drops credentials.
  *   - Tightened localhost regex only matches the configured UI port range.
- *   - Sandpack origins are reachable but excluded from `isAllowedOrigin`
- *     (so they don't get credentials / private-network).
+ *   - Shared third-party origins have no implicit access.
  *   - Configured methods/headers/max_age are passed through to cors().
  */
 
 import type { DiscoConfig } from '@disco/core/config';
 import { resolveSecurity } from '@disco/core/config';
 import { describe, expect, it, vi } from 'vitest';
-import { buildCorsConfig, isSandpackOrigin } from './cors';
+import { buildCorsConfig } from './cors';
 
 function resolve(
   config: DiscoConfig = {},
@@ -98,16 +97,20 @@ describe('buildCorsConfig', () => {
     expect(custom.isAllowedOrigin('http://localhost:3030')).toBe(false);
   });
 
-  it('treats Sandpack origins as accepted but not "allowed" for credentials', () => {
-    const result = buildCorsConfig({
-      uiPort: 5173,
-      daemonPort: 3030,
-      resolved: resolve({ security: { cors: { allow_sandpack: true } } }),
-    });
-    // The actual cors origin callback would still permit the request through,
-    // but the public isAllowedOrigin predicate (used to gate PNA + credentials)
-    // excludes them.
-    expect(result.isAllowedOrigin('https://2-19-8-sandpack.codesandbox.io')).toBe(false);
+  it('rejects the retired shared preview host at both origin gates', () => {
+    const origin = 'https://preview.codesandbox.io';
+    for (const origins of [[], ['/.*[.]codesandbox[.]io$/']]) {
+      const result = buildCorsConfig({
+        uiPort: 5173,
+        daemonPort: 3030,
+        resolved: resolve({ security: { cors: { origins } } }),
+      });
+      expect(result.isAllowedOrigin(origin)).toBe(false);
+      if (typeof result.origin !== 'function') throw new Error('Expected list mode');
+      const done = vi.fn();
+      result.origin(origin, done);
+      expect(done).toHaveBeenCalledWith(expect.any(Error));
+    }
   });
 
   it('honours security.cors.origins with exact strings and regex patterns', () => {
@@ -159,22 +162,5 @@ describe('buildCorsConfig', () => {
     cb.mockReset();
     (result.origin as (o: string | undefined, cb: typeof cb) => void)('https://attacker.com', cb);
     expect(cb.mock.calls[0][0]).toBeInstanceOf(Error);
-  });
-});
-
-describe('isSandpackOrigin', () => {
-  // Exported helper so the daemon entrypoint doesn't have to reproduce the
-  // regex (and risk drifting from the cors() origin-allow list).
-  it('matches *.codesandbox.io subdomains', () => {
-    expect(isSandpackOrigin('https://2-19-8-sandpack.codesandbox.io')).toBe(true);
-    expect(isSandpackOrigin('https://anything-here.codesandbox.io')).toBe(true);
-  });
-
-  it('rejects non-Sandpack origins', () => {
-    expect(isSandpackOrigin('https://attacker.com')).toBe(false);
-    expect(isSandpackOrigin('http://localhost:5173')).toBe(false);
-    // Defence: must be HTTPS, must be the exact codesandbox.io suffix.
-    expect(isSandpackOrigin('http://x.codesandbox.io')).toBe(false);
-    expect(isSandpackOrigin('https://codesandbox.io.attacker.com')).toBe(false);
   });
 });

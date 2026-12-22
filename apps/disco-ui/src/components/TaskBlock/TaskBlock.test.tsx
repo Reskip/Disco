@@ -173,6 +173,59 @@ describe('groupMessagesIntoBlocks — widget_request ordering', () => {
 });
 
 describe('groupMessagesIntoBlocks — assistant activity', () => {
+  it('omits old lookup footers only with a matching probe and preserves other failures', () => {
+    const lookup = assistantActivity(1, 'probe', [
+      { type: 'tool_use', id: 'read', name: 'disco.disco_widget_find', input: {} },
+      { type: 'tool_result', tool_use_id: 'read', is_error: true, content: '仅支持文本' },
+    ]);
+    const notice = '⚠️ 以下方法调用未完成：disco.disco_widget_find。如回复声称这些操作已经成功，应以此失败状态为准。';
+    const reply = assistantText(2, 'last', '四张图\n' + notice);
+    expect(groupMessagesIntoBlocks([lookup, reply]).at(-1)).toMatchObject({
+      message: { content: [{ text: '四张图' }] },
+    });
+    const mixed = assistantText(2, 'mixed', notice.replace('find', 'find、other.write'));
+    expect(groupMessagesIntoBlocks([lookup, mixed]).at(-1)).toMatchObject({
+      message: { content: [{ text: notice.replace('disco.disco_widget_find', 'other.write') }] },
+    });
+    expect(groupMessagesIntoBlocks([reply])[0]).toMatchObject({ message: reply });
+    expect(JSON.stringify(reply)).toContain(notice);
+  });
+
+  it('keeps failed attempts inspectable but drops only a superseded preview warning in this task', () => {
+    const attempt = (index: number, failed: boolean, input: object) =>
+      assistantActivity(index, 'msg' + index, [
+        { type: 'tool_use', id: 'call' + index, name: 'disco.disco_widget_preview', input },
+        {
+          type: 'tool_result',
+          tool_use_id: 'call' + index,
+          is_error: failed,
+          content: failed ? 'name' : 'saved',
+        },
+      ]);
+    const warning =
+      '⚠️ 以下方法调用未完成：disco.disco_widget_preview。如回复声称这些操作已经成功，应以此失败状态为准。';
+    const first = attempt(1, true, { name: 'bad/', ui: 'a' });
+    const second = attempt(2, false, { ui: 'b', name: 'ok' });
+    const final = assistantText(3, 'last', '已保存。\n' + warning);
+    const result = groupMessagesIntoBlocks([first, second, final]);
+    expect(result[0]).toMatchObject({
+      type: 'agent-chain',
+      messages: [{ content: [{}, { is_error: true, previewRecovered: true }] }, second],
+    });
+    expect(result.at(-1)).toMatchObject({ message: { content: [{ text: '已保存。' }] } });
+    expect(first.content).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ previewRecovered: true })])
+    );
+    expect(groupMessagesIntoBlocks([first, final]).at(-1)).toMatchObject({ message: final });
+    expect(
+      groupMessagesIntoBlocks([first, attempt(2, false, { dataChange: 'x' }), final]).at(-1)
+    ).toMatchObject({ message: final });
+    expect(groupMessagesIntoBlocks([second, first, final]).at(-1)).toMatchObject({
+      message: final,
+    });
+    expect(JSON.stringify(final.content)).toContain(warning);
+  });
+
   it('renders thinking plus user-facing text as a regular message', () => {
     const message = assistantActivity(0, 'a0', [
       { type: 'thinking', text: 'Internal reasoning' },

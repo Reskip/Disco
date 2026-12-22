@@ -70,6 +70,7 @@ describe('executor payload governance', () => {
       'agentic-tool.invoke',
       'workspace.files.list',
       'codex.auth-file',
+      'codex.models',
       'codex.generate-title',
       'codex.lookup-token-pricing',
     ]);

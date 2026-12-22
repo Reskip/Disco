@@ -15,6 +15,8 @@ const entries = Object.fromEntries(
 export default defineConfig({
   entry: entries,
   format: ['esm'],
+  // Prefix-only builtins such as node:sqlite cannot be resolved as packages.
+  removeNodeProtocol: false,
   dts: false,
   clean: true,
   splitting: false,
@@ -27,5 +29,5 @@ export default defineConfig({
     /^@octokit\/(auth-app|rest)$/,
     /^(mdast-util-gfm|mdast-util-to-markdown|remark-gfm|remark-parse|unified)$/,
   ],
-  external: [/^@disco\/core/, '@cursor/sdk'],
+  external: [/^@disco\/core/],
 });

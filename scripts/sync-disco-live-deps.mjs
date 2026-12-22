@@ -10,7 +10,6 @@ const repoRoot = resolve(__dirname, '..');
 
 const targetManifest = 'packages/disco-live/package.json';
 const sourceManifests = [
-  'packages/agentic-tool-opencode/package.json',
   'packages/agentic-tools/package.json',
   'packages/core/package.json',
   'packages/git/package.json',
@@ -22,19 +21,8 @@ const sourceManifests = [
 // Internal workspace packages are materialized inside the disco-live tarball.
 // Keep workspace references in the source manifest so pnpm links local projects;
 // the release packer rewrites them to the materialized packages' exact versions.
-const skipDeps = new Set([
-  '@disco/agentic-tool-opencode',
-  '@disco/agentic-tools',
-  '@disco/core',
-  '@disco/daemon',
-  '@disco/git',
-]);
-const bundledInternalPackages = new Set([
-  '@disco/agentic-tool-opencode',
-  '@disco/agentic-tools',
-  '@disco/core',
-  '@disco/git',
-]);
+const skipDeps = new Set(['@disco/agentic-tools', '@disco/core', '@disco/daemon', '@disco/git']);
+const bundledInternalPackages = new Set(['@disco/agentic-tools', '@disco/core', '@disco/git']);
 const mode = process.argv.includes('--check') ? 'check' : 'write';
 
 const readJson = (relPath) => JSON.parse(readFileSync(resolve(repoRoot, relPath), 'utf8'));

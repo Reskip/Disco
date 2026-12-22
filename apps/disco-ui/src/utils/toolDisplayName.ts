@@ -68,6 +68,24 @@ function parseMcpToolName(rawName: string): { server: string; tool: string } | n
  */
 export function getToolDisplayName(rawName: string, input?: Record<string, unknown>): string {
   const parsed = parseMcpToolName(rawName);
+  if (!parsed || parsed.server === 'disco') {
+    switch (parsed?.tool ?? rawName) {
+      case 'image_generation':
+        return '生成图片';
+      case 'disco_files_publish':
+        return '交付文件';
+      case 'disco_ask_questions':
+        return '确认需求';
+      case 'disco_widget_confirm':
+        return '确认控件方案';
+      case 'disco_widget_current':
+        return '检查控件与预览';
+      case 'disco_widget_find':
+        return '查找我的数据';
+      case 'disco_widget_preview':
+        return '生成控件预览';
+    }
+  }
 
   // Not an MCP tool — return as-is
   if (!parsed) return rawName;
@@ -76,7 +94,9 @@ export function getToolDisplayName(rawName: string, input?: Record<string, unkno
   if (input) {
     // Execute-style proxy: extract the actual tool being called
     if (parsed.tool.endsWith('execute_tool') && typeof input.tool_name === 'string') {
-      return input.tool_name;
+      return input.tool_name === 'disco_execute_tool'
+        ? input.tool_name
+        : getToolDisplayName(input.tool_name);
     }
 
     // Search-style proxy: show what's being searched for

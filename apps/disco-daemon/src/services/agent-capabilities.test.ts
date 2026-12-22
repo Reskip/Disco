@@ -532,6 +532,7 @@ describe('按证据整理记忆', () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'disco-organize-'));
     roots.push(root);
     const agent = agentFixture('agent-1', root);
+    agent.description = '文稿校对。';
     const p = params('agent-1');
     vi.spyOn(AgentRepository.prototype, 'findOwnedById').mockResolvedValue(agent);
     vi.spyOn(SkillLifecycleRepository.prototype, 'findRecords').mockResolvedValue([]);
@@ -571,6 +572,80 @@ describe('按证据整理记忆', () => {
     return { p, root, service, mcp, add, context, inspect, complete, items };
   }
 
+  it('moves only owner-confirmed responsibilities, retains the personal remainder and protects stale suggestions', async () => {
+    const { p, service, add, inspect, items, mcp, context } = await setup();
+    const source = await add('审校与格式', '负责核对稿件。作者习惯使用全角标点。');
+    const single = await add('分工', '只处理授权稿件。');
+    const propose = async (content: string) => {
+      const view = await inspect();
+      const role = view.profiles?.find((x) => x.field === 'responsibilities');
+      if (!role) throw new Error('missing profile');
+      const input = {
+        kind: 'learning-review' as const,
+        phase: 'complete' as const,
+        taskId: 't',
+        source_session_id: 's',
+        memoryDecision: '拆分',
+        skillDecision: '无需技能',
+        fingerprint: view.fingerprint,
+        checkedIds: [source.id, single.id],
+        decisions: [],
+        profileDecisions: [
+          {
+            id: role.id,
+            revision: role.revision,
+            reason: '长期分工与个人排版分开。',
+            content,
+            fromMemories: [
+              { id: source.id, remaining: '作者习惯使用全角标点。', topic: '排版习惯' },
+              { id: single.id },
+            ],
+          },
+        ],
+      };
+      await expect(
+        service.create(
+          { ...input, decisions: [{ id: single.id, action: 'archive', reason: '冲突' }] },
+          mcp
+        )
+      ).rejects.toThrow(/一个整理去向/);
+      await service.create(input, mcp);
+      const suggestion = (await service.get(role.id, p)).profile?.proposal;
+      return { role, changeId: suggestion?.id };
+    };
+    const initial = await propose('负责核对已授权的文稿。');
+    const legacy = await service.get(initial.role.id, { ...p, provider: 'socketio' });
+    expect(legacy.content).toBe(legacy.profile?.summary);
+    expect(legacy.content).toBeTruthy();
+    expect((await items()).every((x) => x.memory?.pendingProfile === initial.role.id)).toBe(true);
+    expect(context()).not.toContain('负责核对已授权的文稿。');
+    await service.patch(initial.role.id, { action: 'dismiss', changeId: initial.changeId }, p);
+    expect((await items()).every((x) => !x.memory?.pendingProfile)).toBe(true);
+    expect(context()).toContain('作者习惯使用全角标点。');
+    const stale = await propose('仅负责复核已授权的文稿。');
+    await service.patch(source.id, { scope: '投稿时' }, p);
+    await expect(
+      service.patch(stale.role.id, { action: 'accept', changeId: stale.changeId }, p)
+    ).rejects.toThrow(/建议已变化/);
+    await expect(propose('核对稿件，只处理已授权的内容。')).rejects.toThrow(/可编辑/);
+    await service.patch(source.id, { locked: false }, p);
+    const ready = await propose('核对稿件，只处理已授权的内容。');
+    const accepted = await service.patch(
+      ready.role.id,
+      { action: 'accept', changeId: ready.changeId },
+      p
+    );
+    expect(accepted.profile?.body).toBe('核对稿件，只处理已授权的内容。');
+    expect((await service.get(single.id, p)).memory?.use).toBe('archived');
+    expect((await service.get(source.id, p)).memory).toMatchObject({
+      scope: '投稿时',
+      body: '作者习惯使用全角标点。',
+      use: 'active',
+    });
+    expect(context()).toContain('核对稿件，只处理已授权的内容。');
+    expect(context()).toContain('作者习惯使用全角标点。');
+    expect(context()).not.toContain('负责核对稿件。');
+  });
   it('compares different names, previews a semantic merge, then retires and restores all sources together', async () => {
     const { p, service, add, context, inspect, complete, items, root } = await setup();
     const a = await add('文字格式', '项目通讯用短句。', { scope: '项目通讯' });

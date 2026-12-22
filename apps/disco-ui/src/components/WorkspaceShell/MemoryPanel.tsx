@@ -54,7 +54,11 @@ const formatTime = (time?: string) =>
       })
     : '';
 const groupOf = (entry: Entry) =>
-  !entry.enabled ? 'disabled' : entry.memory.proposal ? 'proposal' : entry.memory.use;
+  !entry.enabled
+    ? 'disabled'
+    : entry.memory.proposal || entry.memory.pendingProfile
+      ? 'proposal'
+      : entry.memory.use;
 // Imported notes can carry source labels inside the prose as well as the
 // structured metadata. Preserve the editable text and any following caveats.
 function readingText(name: string, text: string) {
@@ -168,6 +172,7 @@ function ChangePreview({
 function Reader({
   entry,
   all,
+  openProfile,
   busy,
   onPatch,
   onDelete,
@@ -178,6 +183,7 @@ function Reader({
 }: {
   entry: Entry;
   all: Entry[];
+  openProfile?: (id: string) => void;
   busy: boolean;
   onPatch: Patch;
   onDelete: (item: AgentCapabilityEntry) => Promise<void>;
@@ -404,6 +410,21 @@ function Reader({
               {successor.name}
             </Button>
           )}
+          {m.pendingProfile && (
+            <div className="memory-scope">
+              建议将其中的职责或原则归入核心设定。采纳前，这条记忆仍然有效。
+              {openProfile && (
+                <Button
+                  type="link"
+                  size="small"
+                  disabled={busy}
+                  onClick={() => m.pendingProfile && openProfile(m.pendingProfile)}
+                >
+                  查看核心设定建议
+                </Button>
+              )}
+            </div>
+          )}
           <article>
             <MarkdownRenderer
               content={readingText(entry.name, m.brief || m.body) || '暂无整理后的正文。'}
@@ -428,6 +449,7 @@ function Reader({
 }
 export function MemoryPanel({
   legacy,
+  openProfile,
   entries,
   loading,
   busyId,
@@ -436,6 +458,7 @@ export function MemoryPanel({
   onDelete,
 }: {
   legacy?: React.ReactNode;
+  openProfile?: (id: string) => void;
   entries: AgentCapabilityEntry[];
   loading: boolean;
   busyId: string | null;
@@ -484,7 +507,7 @@ export function MemoryPanel({
             prefix={<SearchOutlined />}
             value={query}
             disabled={editing}
-            placeholder="搜索标题、范围和正文"
+            placeholder="搜索偏好、事实和适用条件"
             onChange={(e) => setQuery(e.target.value)}
           />
           <Button
@@ -518,7 +541,10 @@ export function MemoryPanel({
                   >
                     <span>
                       <strong>{x.name}</strong>
-                      <small>{preview(x)}</small>
+                      <small>
+                        {x.memory.pendingProfile ? '归入核心设定 · ' : ''}
+                        {preview(x)}
+                      </small>
                     </span>
                     {x.memory.locked ? (
                       <LockOutlined aria-label="已锁定" />
@@ -542,6 +568,7 @@ export function MemoryPanel({
           key={selected.id + selected.memory.revision}
           entry={selected}
           all={all}
+          openProfile={openProfile}
           onPatch={onPatch}
           onDelete={onDelete}
           busy={busy}

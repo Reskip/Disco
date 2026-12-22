@@ -213,14 +213,96 @@ describe('WorkspaceAgentEditModal', () => {
     expect(screen.getByText('长期分工', { selector: 'dd' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(patch).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('tab', { name: '人设' }));
+    fireEvent.click(screen.getByRole('tab', { name: '核心设定' }));
     rerender(editor());
     expect(await screen.findByLabelText('编辑身份')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).toBeNull();
     fireEvent.click(screen.getByLabelText('编辑身份'));
+    expect(screen.getByText('测试智能体', { selector: 'p' })).toBeVisible();
     expect(screen.getByLabelText('身份内容')).toHaveValue('负责跨团队协作');
     fireEvent.click(screen.getByLabelText('取消编辑身份'));
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('opens the relevant role proposal from a pending memory without writing or exposing a blank editor', async () => {
+    const common = {
+      agent_id: agent.agent_id,
+      enabled: true,
+      updated_at: agent.updated_at,
+      description: '',
+      content: '',
+    };
+    const proposal = {
+      id: 'review',
+      reason: '区分分工和习惯',
+      content: '核对稿件中的标点。',
+      revision: 'p1',
+      transfers: [{ id: 'm', name: '校对', topic: '排版偏好', remaining: '默认用全角标点。' }],
+    };
+    const find = vi.fn().mockResolvedValue([
+      {
+        ...common,
+        kind: 'profile',
+        id: 'i',
+        relative_path: '.disco/IDENTITY.md',
+        name: '身份',
+        profile: { field: 'identity', body: '', summary: '校对助手', revision: 'i1' },
+      },
+      {
+        ...common,
+        kind: 'profile',
+        id: 'r',
+        relative_path: '.disco/RESPONSIBILITIES.md',
+        name: '长期职责',
+        profile: {
+          field: 'responsibilities',
+          body: '',
+          summary: '负责文字校对',
+          revision: 'p1',
+          proposal,
+        },
+      },
+      {
+        ...common,
+        kind: 'memory',
+        id: 'm',
+        relative_path: 'a.md',
+        name: '校对',
+        memory: {
+          body: '校对标点，默认全角。',
+          use: 'active',
+          scope: '',
+          pendingProfile: 'r',
+          revision: 'v1',
+        },
+      },
+    ]);
+    const patch = vi.fn();
+    const client = { service: () => ({ find, patch }) } as any;
+    render(
+      <AntApp>
+        <LocaleProvider>
+          <WorkspaceAgentEditModal
+            open
+            client={client}
+            agent={agent}
+            onDeleteAgent={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </LocaleProvider>
+      </AntApp>
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: '核心设定 · 待确认' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^身份/u }));
+    expect(await screen.findByLabelText('编辑身份')).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: '长期记忆' }));
+    expect(await screen.findByText('待确认 · 1')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '查看核心设定建议' }));
+    expect(await screen.findByText('负责文字校对', { selector: 'p' })).toBeVisible();
+    expect(screen.getByText('长期记忆保留 · 排版偏好')).toBeVisible();
+    expect(screen.getByText('默认用全角标点。')).toBeVisible();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(patch).not.toHaveBeenCalled();
   });
 
   it('shows only the selected Agent skill and supports disable plus confirmed uninstall', async () => {

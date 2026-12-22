@@ -120,12 +120,29 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext): void {
                 .min(1)
                 .max(512 * 1024),
               reason: z.string().trim().min(1).max(1000),
+              fromMemories: z
+                .array(
+                  z.object({
+                    id: z.string().min(1),
+                    remaining: z
+                      .string()
+                      .trim()
+                      .min(1)
+                      .max(512 * 1024)
+                      .optional(),
+                    topic: z.string().trim().min(1).max(120).optional(),
+                  })
+                )
+                .optional()
+                .describe(
+                  '旧记忆中用户明确的角色和职责可迁入。混合内容须在 remaining 保留其余偏好、适用条件与例外，并用 topic 命名。完全迁入的才省略 remaining。不要在 decisions 重复选择。'
+                ),
             })
           )
           .max(3)
           .optional()
           .describe(
-            '仅当用户明确调整长期角色、职责范围或工作原则时，从第一页 profiles 选择未锁定且没有待确认建议的项。提交完整新正文和依据。保留原有约束，不重复名称和摘要，不含用户偏好、任务记录或技能步骤。用户确认后才生效。'
+            '每次整理须将现存记忆与第一页 profiles 核对，即使本轮未提角色。职责、身份和行事原则来自用户明确设定，可从旧记忆拆出或按当轮要求修订。只选未锁定且没有待确认建议的项。提交完整新正文和依据。保留原有约束，不重复名称和摘要，不含用户偏好、任务记录或技能步骤。用户确认后才生效。'
           ),
         checkedIds: z.array(z.string().min(1)).optional(),
         decisions: z

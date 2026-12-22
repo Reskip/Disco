@@ -6,15 +6,14 @@ import type { CodexStreamEvent } from './prompt-service.js';
 export function buildAgentLearningInstruction(taskId?: string): string {
   return `## 主动学习
 
-人设管角色、职责和做事原则，记忆管用户事实、偏好和例外，技能管验证过的方法。各归一处。用户明确调整长期分工时，核对所有页后用 profileDecisions 建议改写，保留其他约束，不扩权，用户确认后生效。
+每次整理对照全部旧记忆和本轮明确要求。持续定义智能体是谁、负责什么、如何做事的角色、分工和行为边界归核心设定，用户事实、偏好、项目条件与例外归记忆，已验证的方法归技能。各归一处。profileDecisions 提完整设定，保留原约束，不提升推断、临时要求、权限或凭据。转旧记忆标 fromMemories，混合时 remaining 保留其余内容，整条转移才省略。用户确认后一起生效。
 用户明确表达的稳定偏好、纠正、撤回和已核实的长期事实应当轮处理。用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview} inspect 读完所有页，按对象、适用任务、时间和证据比较语义。同义归并，分条件保留例外，推断不能覆盖明确要求。权限和冲突标 sensitive，涉及新增权限先询问。纠正和撤回引用完整用户句子，不摘取否定、举例中的片段。教程、案例转按需资料。只写清适用条件和做法，排除自评、进度、凭据和猜测。旧条优先 decisions，无法容纳才用 ${DISCO_MCP_METHOD_NAMES.agentMemorySave} 新建。纠正时携带 expectedUpdatedAt 更新。写后重查，停用、删除和锁定决定优先。
 
-复杂任务、排错或重复流程中，可复用方法得到实际验证时，主动用 ${DISCO_MCP_METHOD_NAMES.skillsInstall} 保存或更新技能，优先完善已有技能。不得自动启用停用项。generatedByAgent=true，默认仅当前智能体。技能应包含适用条件、步骤、验证办法、常见失败与边界。没有复用价值的普通问答、一次性流水账、私人事实和未经验证的方法不生成技能。
-
+复杂任务、排错或重复流程中，可复用方法得到实际验证后，用 ${DISCO_MCP_METHOD_NAMES.skillsInstall} 保存或更新技能，优先完善已有技能，勿启用停用项。generatedByAgent=true，默认仅当前智能体。写明条件、步骤、验证、常见失败和边界。排除普通问答、流水账、私人事实和未验证方法。
 ${taskId ? `本轮 taskId：${taskId}。有学习价值或复杂任务结束前，调用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview} 的 complete，分别说明记忆与技能的评估结果。` : ''}
 整理提交当前 fingerprint、所有唯一编号 checkedIds 和 decisions（无变化用空数组）。未完成用 deferReason。只有 applied 已生效。存在 proposed 时简短告知用户可到智能体设置的相应栏目确认建议。
 
-用户明确要求只读、不要记录/学习或暂停时，不做持久化操作。其他范围限制按原意遵守，例如“无需交付文件”只限制交付，不等于禁止总结当前智能体的技能。学习不得变成新的外部操作，不得为了凑数量制造记忆或技能，也不要在最终回答里重复复盘日志。`;
+只读、不要记录或暂停学习时不持久化。无需交付文件仅限制交付。学习不得触发外部操作、凑数或重复汇报日志。`;
 }
 
 export function shouldSupplementAgentReview(
@@ -115,7 +114,7 @@ export async function* withAgentLearningReview(options: {
       threadId,
       content: [{ type: 'thinking', text: '正在检查本次任务的长期记忆和可复用技能。' }],
     };
-    const reviewPrompt = `Disco 任务收尾检查（taskId=${options.taskId}）。用户任务已作答，本次仅补做尚未完成的学习评估，最多一次。\n先检查用户是否禁止记录或要求只读；如果明确禁止，立即结束且不写入。否则依据刚才的对话评估人设、记忆和技能。长期角色发生明确变化时 inspect 后提交 profileDecisions，等待用户确认。若已得到可重复使用、包含具体经验且已实际验证的方法，应主动保存或更新当前智能体技能。不得重复用户任务、执行新的外部操作或进行额外实验。${status.organizationDue ? `当前已达到记忆整理条件，先用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview} inspect 遍历全部页，比较同一对象、适用条件、有效期和用户纠正。按主动学习规则整理同义项，分开常用规则和按需资料，完成时带 fingerprint、全部 checkedIds 和 decisions。` : '没有可复用信息时不创建记忆。保存前必须检查完整快照。'}完成后调用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview} 的 complete 记录两个判断。不能完成整理时提供 deferReason，不得声称已完成。无需再给用户一份最终回答。`;
+    const reviewPrompt = `Disco 任务收尾检查（taskId=${options.taskId}）。用户任务已作答，本次仅补做尚未完成的学习评估，最多一次。\n先检查用户是否禁止记录或要求只读；如果明确禁止，立即结束且不写入。否则依据刚才的对话评估人设、记忆和技能。对照 profiles 逐条检查旧记忆和本轮信息的归属。角色、长期分工、行为边界用 profileDecisions，旧记忆中符合的用 fromMemories，混合内容在 remaining 保留偏好、事实和条件。等待确认，不重复保存。若已得到可重复使用、包含具体经验且已实际验证的方法，应主动保存或更新当前智能体技能。不得重复用户任务、执行新的外部操作或进行额外实验。${status.organizationDue ? `当前已达到记忆整理条件，先用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview} inspect 遍历全部页，比较同一对象、适用条件、有效期和用户纠正。按主动学习规则整理同义项，分开常用规则和按需资料，完成时带 fingerprint、全部 checkedIds 和 decisions。` : '没有可复用信息时不创建记忆。保存前必须检查完整快照。'}完成后调用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview} 的 complete 记录两个判断。不能完成整理时提供 deferReason，不得声称已完成。无需再给用户一份最终回答。`;
     for await (const event of options.run(reviewPrompt, controller)) {
       // Maintenance text is not a second answer. Managed tool calls remain visible and audited.
       if (event.type === 'partial' && !options.wasReviewSteered?.()) continue;

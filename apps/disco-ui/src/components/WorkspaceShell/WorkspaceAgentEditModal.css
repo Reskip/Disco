@@ -270,9 +270,19 @@
   font-size: 12px;
 }
 
-.disco-agent-document-editor > .ant-input {
-  height: 100% !important;
-  min-height: 0 !important;
+.disco-document-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.disco-document-draft > div {
+  flex-shrink: 0;
+}
+.disco-document-draft > .ant-input {
+  flex: 1 0 112px;
+  min-height: 112px;
   resize: none;
   font-size: 14px;
   line-height: 1.75;
@@ -320,6 +330,11 @@
   overflow: auto;
   padding: 12px 6px 12px 0;
   border-top: 1px solid var(--ant-color-border-secondary);
+}
+.disco-profile-transfer {
+  border-top: 1px solid var(--ant-color-border-secondary);
+  margin: 12px 0;
+  padding-top: 10px;
 }
 .disco-document-summary {
   margin-bottom: 14px;

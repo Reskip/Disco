@@ -34,6 +34,7 @@ export interface AgentMemoryView {
   evidence: { at: string; session?: string; source: string; task?: string; quote?: string }[];
   proposal?: MemoryChange;
   pendingWith?: string;
+  pendingProfile?: string;
   undo?: MemoryChange;
 }
 
@@ -51,7 +52,15 @@ export interface MemoryDecision {
   sensitive?: boolean;
 }
 
+export interface ProfileSource {
+  id: string;
+  /** Omit only when the whole rule belongs to the profile. */
+  remaining?: string;
+  topic?: string;
+}
+
 export interface ProfileProposal {
+  transfers?: (ProfileSource & { name: string })[];
   id: string;
   content: string;
   reason: string;

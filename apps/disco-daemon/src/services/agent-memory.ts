@@ -26,13 +26,14 @@ export type Change = {
 export interface Journal {
   profiles?: Record<
     string,
-    { locked: boolean; proposal?: import('@disco/core/types').ProfileProposal }
+    { locked: boolean; proposal?: import('@disco/core/types').ProfileProposal; moves?: Change[] }
   >;
   pending: Change[];
   history: Change[];
   deleted: string[];
   dismissed: string[];
   writing?: Change[];
+  profileWrite?: { id: string; before: string; after: string };
 }
 
 export function key(text: string) {
@@ -299,6 +300,50 @@ export function manual(
   return change('手动修改', [{ id: item.id, before: item.content, after }]);
 }
 
+// A role can be embedded in an older memory alongside a preference. Hold the
+// two changes together until the owner decides, keeping the original in history.
+export function planProfileMoves(
+  items: Item[],
+  from: import('@disco/core/types').ProfileSource[],
+  reason: string
+) {
+  const changes: Change[] = [];
+  const transfers = from.map(({ id, remaining, topic }) => {
+    const item = items.find((x) => x.id === id);
+    const m = item?.memory;
+    if (
+      !item ||
+      !m ||
+      !item.enabled ||
+      m.locked ||
+      m.expired ||
+      m.expiresAt ||
+      m.use !== 'active' ||
+      m.source !== 'user-explicit' ||
+      m.proposal ||
+      m.pendingWith ||
+      m.pendingProfile
+    )
+      throw new BadRequest('仅能从可编辑、用户明确且长期有效的常用记忆提取核心设定。');
+    const body = remaining?.trim();
+    if (remaining !== undefined && (!body || body === m.body))
+      throw new BadRequest('请提供拆分后的独立记忆，整条转入时省略剩余正文。');
+    const name = body && topic ? topic.trim() : item.name;
+    const after = formatRecord({
+      item,
+      topic: name,
+      body: body ?? m.body,
+      scope: m.scope,
+      use: body ? 'active' : 'archived',
+      source: m.source,
+      operation: 'profile',
+    });
+    changes.push(change(reason, [{ id, before: item.content, after }]));
+    return { id, name: item.name, remaining: body, topic: name };
+  });
+  return { changes, transfers };
+}
+
 export function planDecisions(
   items: Item[],
   decisions: MemoryDecision[],
@@ -308,7 +353,7 @@ export function planDecisions(
     scope: x.agent_id,
     historical: x.memory.use === 'archived' || x.memory.expired,
     locked: x.memory.locked || !x.enabled,
-    pending: Boolean(x.memory.proposal || x.memory.pendingWith),
+    pending: Boolean(x.memory.proposal || x.memory.pendingWith || x.memory.pendingProfile),
   }));
   function take(id: string) {
     const item = consume(id, items[0]?.agent_id);
@@ -485,6 +530,8 @@ export function planWrite(
     quote,
     confidence: input.confidence,
   };
+  if (automated && selected?.memory.pendingProfile)
+    throw new BadRequest('该记忆已有核心设定建议，请先处理建议。');
   if (!selected) {
     if (automated && source === 'user-explicit' && !directStatement(prompt, quote))
       throw new BadRequest('请完整引用本轮用户表达偏好的原句，缺少上下文时暂不保存。');

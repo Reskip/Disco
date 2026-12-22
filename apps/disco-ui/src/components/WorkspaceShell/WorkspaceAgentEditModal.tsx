@@ -95,6 +95,7 @@ function skillConfirmationName(entry: AgentCapabilityEntry | null): string {
 }
 
 function AgentDocumentManager({
+  focusProfile,
   kind,
   entries,
   loading,
@@ -103,6 +104,7 @@ function AgentDocumentManager({
   onPatch,
   onDelete,
 }: {
+  focusProfile?: { id: string };
   kind: AgentCapabilityKind;
   entries: AgentCapabilityEntry[];
   loading: boolean;
@@ -116,16 +118,30 @@ function AgentDocumentManager({
   onDelete: (entry: AgentCapabilityEntry) => Promise<void>;
 }) {
   const filtered = useMemo(() => entries.filter((entry) => entry.kind === kind), [entries, kind]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = filtered.find((entry) => entry.id === selectedId) ?? filtered[0] ?? null;
+  const [selectedId, setSelectedId] = useState<string | null>(focusProfile?.id ?? null);
+  const selected =
+    filtered.find((entry) => entry.id === selectedId) ??
+    filtered.find((entry) => entry.profile?.proposal) ??
+    filtered[0] ??
+    null;
   const { body, prefix } = documentParts(selected);
   const readingBody = selected?.kind === 'skill' ? body.replace(skillHeading, '') : body;
   const profile = selected?.profile;
   const [draft, setDraft] = useState(body);
   const [revision, setRevision] = useState(profile?.revision);
   const proposal = profile?.proposal;
+  const summaryLabel = profile?.field === 'identity' ? '智能体名称' : '职责摘要';
   const [editing, setEditing] = useState(false);
   const [mobileListOpen, setMobileListOpen] = useState(true);
+
+  const focusSuggestion = useEffectEvent((id: string) => {
+    if (editing || !filtered.some((entry) => entry.id === id)) return;
+    setSelectedId(id);
+    setMobileListOpen(false);
+  });
+  useEffect(() => {
+    if (focusProfile) focusSuggestion(focusProfile.id);
+  }, [focusProfile]);
 
   useEffect(() => {
     if (selected && selected.id !== selectedId) setSelectedId(selected.id);
@@ -148,7 +164,7 @@ function AgentDocumentManager({
       <aside className="disco-agent-document-list" aria-label={`${kind} 文件列表`}>
         <div className="disco-agent-document-list-head">
           <Typography.Text type="secondary">
-            {kind === 'profile' ? '人设' : '智能体技能'}
+            {kind === 'profile' ? '角色、分工与做事原则' : '智能体技能'}
           </Typography.Text>
           <Button
             type="text"
@@ -239,17 +255,35 @@ function AgentDocumentManager({
               </div>
             </header>
             {editing ? (
-              <Input.TextArea
-                autoFocus
-                aria-label={`${entryLabel(selected)}内容`}
-                placeholder={profile ? hints[profile.field] : '填写适用场景、操作步骤和验证方法'}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                spellCheck={false}
-              />
+              <div className="disco-document-draft">
+                {profile?.summary && (
+                  <div>
+                    <Typography.Text type="secondary">
+                      {summaryLabel} · 在基础资料中修改
+                    </Typography.Text>
+                    <p className="disco-document-summary">{profile.summary}</p>
+                    <Typography.Text type="secondary">
+                      {profile.field === 'identity' ? '角色定位' : '职责补充与边界'}
+                    </Typography.Text>
+                  </div>
+                )}
+                <Input.TextArea
+                  autoFocus
+                  aria-label={`${entryLabel(selected)}内容`}
+                  placeholder={profile ? hints[profile.field] : '填写适用场景、操作步骤和验证方法'}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  spellCheck={false}
+                />
+              </div>
             ) : (
               <article key={selected.id} className="disco-document-reader">
-                {profile?.summary && <p className="disco-document-summary">{profile.summary}</p>}
+                {profile?.summary && (
+                  <>
+                    <Typography.Text type="secondary">{summaryLabel}</Typography.Text>
+                    <p className="disco-document-summary">{profile.summary}</p>
+                  </>
+                )}
                 {!profile && selected.description && selected.description !== body && (
                   <p className="disco-skill-summary">{selected.description}</p>
                 )}
@@ -269,16 +303,30 @@ function AgentDocumentManager({
                           })
                         }
                       >
-                        {profile.locked ? '已锁定 · 允许更新建议' : '锁定人设'}
+                        {profile.locked ? '已锁定 · 允许更新建议' : '锁定设定'}
                       </Button>
                     )}
                   </div>
                 )}
                 {proposal && (
                   <div className="memory-proposal">
-                    <Typography.Text strong>人设更新建议</Typography.Text>
+                    <Typography.Text strong>核心设定更新建议</Typography.Text>
                     <p>{proposal.reason}</p>
                     <MarkdownRenderer content={proposal.content} showControls={false} />
+                    {proposal.transfers?.map((move) => (
+                      <div key={move.id} className="disco-profile-transfer">
+                        <Typography.Text strong>
+                          {move.remaining
+                            ? '长期记忆保留 · ' + move.topic
+                            : '归入核心设定 · ' + move.name}
+                        </Typography.Text>
+                        {move.remaining ? (
+                          <MarkdownRenderer content={move.remaining} showControls={false} />
+                        ) : (
+                          <p>采纳后，旧记忆转入历史记录。</p>
+                        )}
+                      </div>
+                    ))}
                     <Button
                       type="text"
                       disabled={busyId !== null}
@@ -385,6 +433,7 @@ export function WorkspaceAgentEditModal({
   const [form] = Form.useForm<BasicFormValues>();
   const { showError, showSuccess } = useThemedMessage();
   const [activeTab, setActiveTab] = useState('basic');
+  const [focusProfile, setFocusProfile] = useState<{ id: string }>();
   const [entries, setEntries] = useState<AgentCapabilityEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -445,6 +494,7 @@ export function WorkspaceAgentEditModal({
     setEntries([]);
     setBasicEditing(false);
     setActiveTab('basic');
+    setFocusProfile(undefined);
     setEmojiPickerOpen(false);
     setDeleteConfirmation('');
     setLegacyOpen(false);
@@ -507,11 +557,13 @@ export function WorkspaceAgentEditModal({
         if (previousVersion !== listVersion.current) return false;
         setEntries((previous) => previous.map((item) => (item.id === entry.id ? updated : item)));
         if (
-          entry.kind === 'memory' &&
-          (patch.action ||
-            entry.memory?.pendingWith ||
-            entry.memory?.proposal ||
-            entry.memory?.successor)
+          (entry.kind === 'profile' && entry.profile?.proposal?.transfers?.length) ||
+          (entry.kind === 'memory' &&
+            (patch.action ||
+              entry.memory?.pendingProfile ||
+              entry.memory?.pendingWith ||
+              entry.memory?.proposal ||
+              entry.memory?.successor))
         )
           await loadEntries();
         if (!options?.silent)
@@ -550,6 +602,7 @@ export function WorkspaceAgentEditModal({
           },
         });
         setEntries((previous) => previous.filter((item) => item.id !== entry.id));
+        if (entry.memory?.pendingProfile) await loadEntries();
         showSuccess('已删除');
       } catch (error) {
         showError(`删除失败：${error instanceof Error ? error.message : String(error)}`);
@@ -557,7 +610,7 @@ export function WorkspaceAgentEditModal({
         setBusyId(null);
       }
     },
-    [agent, client, showError, showSuccess]
+    [agent, client, loadEntries, showError, showSuccess]
   );
 
   const uninstallAgentSkill = useCallback(async () => {
@@ -592,11 +645,18 @@ export function WorkspaceAgentEditModal({
     }
   }, [agent, client, pendingSkillUninstall, showError, showSuccess, skillUninstallConfirmation]);
 
+  const profileTab = entries.some((entry) => entry.profile?.proposal)
+    ? '核心设定 · 待确认'
+    : '核心设定';
   const legacy = entries.find((e) => e.profile?.field === 'user_preferences' && e.profile.body);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const documentPanel = (kind: AgentCapabilityKind) =>
     kind === 'memory' ? (
       <MemoryPanel
+        openProfile={(id) => {
+          setFocusProfile({ id });
+          setActiveTab('profile');
+        }}
         legacy={
           legacy ? (
             <Button type="text" disabled={busyId !== null} onClick={() => setLegacyOpen(true)}>
@@ -614,6 +674,7 @@ export function WorkspaceAgentEditModal({
       />
     ) : (
       <AgentDocumentManager
+        focusProfile={kind === 'profile' ? focusProfile : undefined}
         kind={kind}
         entries={entries.filter((e) => e.relative_path !== '.disco/USER.md')}
         loading={loading}
@@ -677,7 +738,7 @@ export function WorkspaceAgentEditModal({
             value={activeTab}
             options={[
               { value: 'basic', label: '基础资料' },
-              { value: 'profile', label: '人设' },
+              { value: 'profile', label: profileTab },
               { value: 'memory', label: '长期记忆' },
               { value: 'skill', label: '技能' },
               { value: 'danger', label: '删除智能体' },
@@ -817,7 +878,7 @@ export function WorkspaceAgentEditModal({
                 </div>
               ),
             },
-            { key: 'profile', label: '人设', children: documentPanel('profile') },
+            { key: 'profile', label: profileTab, children: documentPanel('profile') },
             { key: 'memory', label: '长期记忆', children: documentPanel('memory') },
             { key: 'skill', label: '技能', children: documentPanel('skill') },
             {

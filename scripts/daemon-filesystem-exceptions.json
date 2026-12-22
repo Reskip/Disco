@@ -1225,7 +1225,7 @@
         "id": "DAEMON-FS-CAP-268",
         "symbol": "readFileSync",
         "local": "readFileSync",
-        "operation": "call:readFileSync@updateProfileDocument#1"
+        "operation": "call:readFileSync@readProfile#1"
       }
     ]
   },

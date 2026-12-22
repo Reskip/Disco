@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { MemoryDecision } from './types/agent-capability.js';
+import type { MemoryDecision, ProfileSource } from './types/agent-capability.js';
 
 export const AGENT_LEARNING_PATH = '.disco/learning.json';
 const MEMORY_REVIEW_INTERVAL_MS = 30 * 86400_000;
@@ -17,7 +17,13 @@ export interface AgentLearningReviewInput {
   cursor?: number;
   fingerprint?: string;
   decisions?: MemoryDecision[];
-  profileDecisions?: { id: string; revision: string; content: string; reason: string }[];
+  profileDecisions?: {
+    id: string;
+    revision: string;
+    content: string;
+    reason: string;
+    fromMemories?: ProfileSource[];
+  }[];
   /** An empty plan still requires the inspected snapshot. */
   checkedIds?: string[];
   memoryDecision?: string;
@@ -74,6 +80,7 @@ interface LearningState {
   pendingUpdates: number;
   observedFingerprint?: string;
   organizedFingerprint?: string;
+  roleReview?: boolean;
   organizedAt?: string;
   /** Read-only compatibility for existing summaries until the first per-entry review. */
   summary?: {
@@ -161,7 +168,8 @@ function statusFor(state: LearningState, memories: AgentMemoryDocument[]): Agent
   const last = Date.parse(state.organizedAt ?? '');
   const organizationDue =
     memories.length > 0 &&
-    (!state.organizedFingerprint ||
+    (!state.roleReview ||
+      !state.organizedFingerprint ||
       state.organizedFingerprint !== fingerprint ||
       !Number.isFinite(last) ||
       Date.now() - last >= MEMORY_REVIEW_INTERVAL_MS);
@@ -210,6 +218,7 @@ export function completeAgentLearningReview(options: {
   }
   const completedAt = options.now ?? new Date().toISOString();
   if (options.organized) {
+    state.roleReview = true;
     state.organizedFingerprint = status.fingerprint;
     state.organizedAt = completedAt;
     if (!status.summary) delete state.summary;

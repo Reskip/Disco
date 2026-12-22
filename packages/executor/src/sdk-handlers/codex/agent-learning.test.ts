@@ -120,6 +120,7 @@ describe('bounded end-of-task learning', () => {
       ) => {
         signal.throwIfAborted();
         account({ input_tokens: 30000 });
+        account({ input_tokens: 3500 });
         throw new Error('invalid plan');
       }
     );
@@ -129,7 +130,7 @@ describe('bounded end-of-task learning', () => {
     expect(result.at(-1)).toMatchObject({
       type: 'complete',
       threadId: 'thread-1',
-      usage: { input_tokens: 30010 },
+      usage: { input_tokens: 33510 },
     });
     expect(isolate).toHaveBeenCalledOnce();
     expect(calls).toHaveLength(1);

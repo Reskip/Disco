@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { editorialInput, readReview, reviewedPlan } from './memory-consolidation.js';
+import {
+  consolidateSnapshot,
+  editorialInput,
+  readReview,
+  reviewedPlan,
+} from './memory-consolidation.js';
 
 const meta = {
   organizationDue: true,
@@ -7,7 +12,7 @@ const meta = {
   pendingUpdates: 1,
   fingerprint: 'old',
   reviews: [],
-  budget: { used: 12060, limit: 2400, entryLimit: 600 },
+  budget: { used: 60, limit: 2400, entryLimit: 600 },
   total: 2,
 };
 const item = {
@@ -28,7 +33,8 @@ const pages = [
     memories: [chunk('结束'), chunk('原有规则')],
   },
 ];
-const get = () => readReview(async ({ cursor }) => pages[cursor ? 1 : 0]!, 'task', 'old');
+const get = () =>
+  readReview(async ({ cursor }) => structuredClone(pages[cursor ? 1 : 0]!), 'task', 'old');
 const decision = {
   action: 'revise',
   sources: [2],
@@ -67,5 +73,36 @@ describe('one-pass reading of imported memories', () => {
       expect(() => reviewedPlan(snap, JSON.stringify({ groups }))).toThrow();
     await expect(readReview(async () => pages[0]!, 'task', 'new')).rejects.toThrow();
     await expect(readReview(async () => pages[0]!, 'task', 'old')).rejects.toThrow();
+  });
+  it('checks the actual formatted cost of keep, including fixed preferences, before writing', async () => {
+    const snap = await get();
+    const keep = { ...retire, action: 'keep', sources: [2] };
+    const output = JSON.stringify({ groups: [retire, keep] });
+    const min = '（用户明确）\n### 材料\n\n原有规则'.length;
+    snap.budget.limit = min;
+    snap.budget.used = 0;
+    expect(reviewedPlan(snap, output).decisions).toHaveLength(1);
+    snap.budget.limit--;
+    expect(() => reviewedPlan(snap, output)).toThrow(/budget/);
+    snap.budget.limit = 80;
+    snap.budget.used = 160;
+    expect(() => reviewedPlan(snap, output)).toThrow(/budget/);
+  });
+  it('proofreads large revisions without repeating the archive and rejects a second oversized result', async () => {
+    const snap = await get();
+    snap.entries[0]!.body = '历史资料'.repeat(3000);
+    snap.budget.used = 12060;
+    const big = JSON.stringify({ groups: [{ ...retire, action: 'keep' }, decision] });
+    const edited = JSON.stringify({ groups: [retire, decision] });
+    const edit = vi.fn(async (text: string) => (text.includes('初稿占') ? edited : big));
+    const result = await consolidateSnapshot(snap, edit);
+    expect(result.decisions).toHaveLength(2);
+    expect(edit).toHaveBeenCalledTimes(2);
+    expect(edit.mock.calls[1]![0]).toContain('原有规则');
+    expect(edit.mock.calls[1]![0]).not.toContain('历史资料'.repeat(200));
+    await expect(consolidateSnapshot(snap, async () => big)).rejects.toThrow(/budget/);
+    const small = vi.fn(async () => edited);
+    await consolidateSnapshot(await get(), small);
+    expect(small).toHaveBeenCalledOnce();
   });
 });

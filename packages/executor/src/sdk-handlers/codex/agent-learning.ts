@@ -129,11 +129,11 @@ export async function* withAgentLearningReview(options: {
     };
     if (isolated) {
       // Keep long legacy histories out of the interactive thread and bill this
-      // single maintenance turn to the same task, even when its plan is rejected.
+      // bounded maintenance work to the same task, even when its plan is rejected.
       let spent: TokenUsage | undefined;
       try {
         await isolated(options.taskId, status.fingerprint, controller.signal, (stats) => {
-          spent = stats;
+          spent = combinedUsage(spent, stats);
         });
       } finally {
         if (spent)

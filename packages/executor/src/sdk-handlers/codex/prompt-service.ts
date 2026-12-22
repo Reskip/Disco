@@ -90,10 +90,9 @@ import {
 } from './app-server-thread.js';
 import { codexCapacityUserMessage, isCodexCapacityError } from './capacity-error.js';
 import {
+  consolidateSnapshot,
   consolidationSchema,
-  editorialInput,
   readReview,
-  reviewedPlan,
   sessionReview,
 } from './memory-consolidation.js';
 import {
@@ -1647,6 +1646,7 @@ export class CodexPromptService {
         const session = await this.sessionsRepo.findById(sessionId);
         if (!session?.agent_id || !session.mcp_token || !session.working_directory)
           throw new Error('Agent review requires an owned session');
+        const directory = session.working_directory;
         const review = sessionReview(await getDaemonUrl(), session.mcp_token, signal);
         const snapshot = await readReview(review, id, fingerprint);
         signal.throwIfAborted();
@@ -1656,38 +1656,43 @@ export class CodexPromptService {
           mcp_servers: {},
           features: { shell_tool: false, goals: false, apps: false, skills: false },
         });
-        const editor = new CodexAppServerThread({
-          ephemeral: true,
-          config: opts?.config ?? {},
-          threadOptions: {
-            workingDirectory: session.working_directory,
-            model: session.model_config?.model || undefined,
-            modelReasoningEffort: 'medium',
-            sandboxMode: 'read-only',
-            networkAccessEnabled: false,
-            approvalPolicy: 'never',
-          },
-          clientOptions: { env: this.buildAppServerEnvironment() },
-        });
-        const { events } = await editor.runStreamed(editorialInput(snapshot), {
-          outputSchema: consolidationSchema,
-          signal,
-        });
-        let output = '',
-          completed = false;
-        for await (const event of events) {
-          if (event.type === 'item.completed' && event.item.type === 'agent_message')
-            output = event.item.text;
-          if (event.type === 'turn.completed') {
-            const stats = extractCodexTokenUsage(event.usage);
-            if (stats) account(stats);
-            completed = true;
+        const input = await consolidateSnapshot(snapshot, async (text) => {
+          signal.throwIfAborted();
+          const editor = new CodexAppServerThread({
+            ephemeral: true,
+            config: opts?.config ?? {},
+            threadOptions: {
+              workingDirectory: directory,
+              model: session.model_config?.model || undefined,
+              modelReasoningEffort: 'medium',
+              sandboxMode: 'read-only',
+              networkAccessEnabled: false,
+              approvalPolicy: 'never',
+            },
+            clientOptions: { env: this.buildAppServerEnvironment() },
+          });
+          const { events } = await editor.runStreamed(text, {
+            outputSchema: consolidationSchema,
+            signal,
+          });
+          let output = '',
+            completed = false;
+          for await (const event of events) {
+            if (event.type === 'item.completed' && event.item.type === 'agent_message')
+              output = event.item.text;
+            if (event.type === 'turn.completed') {
+              const stats = extractCodexTokenUsage(event.usage);
+              if (stats) account(stats);
+              completed = true;
+            }
           }
-        }
+          signal.throwIfAborted();
+          if (!completed || !output || this.stopRequested.has(sessionId))
+            throw new Error('No complete consolidation plan');
+          return output;
+        });
         signal.throwIfAborted();
-        if (!completed || !output || this.stopRequested.has(sessionId))
-          throw new Error('No complete consolidation plan');
-        const result = await review(reviewedPlan(snapshot, output));
+        const result = await review(input);
         if (!result.reviewed) throw new Error('Review not committed');
       },
       loadStatus: async () => {

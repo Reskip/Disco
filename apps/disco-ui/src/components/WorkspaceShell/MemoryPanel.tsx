@@ -2,33 +2,18 @@ import {
   ArrowLeftOutlined,
   DeleteOutlined,
   EditOutlined,
-  LockOutlined,
   ReloadOutlined,
   SearchOutlined,
-  UnlockOutlined,
+  UndoOutlined,
 } from '@ant-design/icons';
 import type {
   AgentCapabilityEntry,
   AgentCapabilityPatch,
   AgentMemoryView,
-  MemoryChange,
   MemoryUse,
 } from '@disco/core/types';
-import {
-  Button,
-  Empty,
-  Flex,
-  Input,
-  Modal,
-  Popconfirm,
-  Select,
-  Spin,
-  Switch,
-  Tooltip,
-  Typography,
-} from 'antd';
+import { Button, Empty, Flex, Input, Popconfirm, Select, Spin, Switch, Typography } from 'antd';
 import { useState } from 'react';
-import { getDiscoPortalContainer } from '../../utils/portalContainer';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 
 type Entry = AgentCapabilityEntry & { memory: AgentMemoryView };
@@ -38,13 +23,12 @@ type Patch = (
   options?: { silent?: boolean }
 ) => Promise<boolean>;
 const labels = {
-  active: '常用规则',
+  active: '常用记忆',
   reference: '按需资料',
   archived: '历史记录',
   disabled: '已停用',
-  proposal: '待确认',
 };
-const groups = ['proposal', 'active', 'reference', 'archived', 'disabled'] as const;
+const groups = ['active', 'reference', 'archived', 'disabled'] as const;
 const formatTime = (time?: string) =>
   time && Number.isFinite(Date.parse(time))
     ? new Date(time).toLocaleDateString('zh-CN', {
@@ -53,12 +37,7 @@ const formatTime = (time?: string) =>
         day: 'numeric',
       })
     : '';
-const groupOf = (entry: Entry) =>
-  !entry.enabled
-    ? 'disabled'
-    : entry.memory.proposal || entry.memory.pendingProfile
-      ? 'proposal'
-      : entry.memory.use;
+const groupOf = (entry: Entry) => (!entry.enabled ? 'disabled' : entry.memory.use);
 // Imported notes can carry source labels inside the prose as well as the
 // structured metadata. Preserve the editable text and any following caveats.
 function readingText(name: string, text: string) {
@@ -83,96 +62,9 @@ const preview = ({ name, memory: m }: Entry) =>
     .replace(/\s+/gu, ' ')
     .slice(0, 90);
 
-function ChangePreview({
-  change,
-  undo,
-  busy,
-  act,
-}: {
-  change: MemoryChange;
-  undo: boolean;
-  busy: boolean;
-  act: (action: 'accept' | 'dismiss' | 'undo') => Promise<boolean>;
-}) {
-  const [open, setOpen] = useState(false);
-  const apply = async (action: 'accept' | 'dismiss' | 'undo') => {
-    if (await act(action)) setOpen(false);
-  };
-  return (
-    <>
-      <Button
-        type={undo ? 'text' : 'default'}
-        size="small"
-        disabled={busy}
-        onClick={() => setOpen(true)}
-      >
-        {undo ? '查看上次修改' : '查看整理建议'}
-      </Button>
-      <Modal
-        getContainer={getDiscoPortalContainer}
-        open={open}
-        styles={{
-          body: {
-            maxHeight: '60dvh',
-            overflow: 'auto',
-            overflowWrap: 'anywhere',
-            paddingInlineEnd: 8,
-          },
-        }}
-        title={undo ? '上次修改' : '整理建议'}
-        onCancel={() => setOpen(false)}
-        footer={
-          <Flex justify="end" gap="small" wrap>
-            {!undo && (
-              <Button disabled={busy} onClick={() => void apply('dismiss')}>
-                保留现状
-              </Button>
-            )}
-            <Button
-              type="primary"
-              loading={busy}
-              onClick={() => void apply(undo ? 'undo' : 'accept')}
-            >
-              {undo ? '撤销这次修改' : '确认修改'}
-            </Button>
-          </Flex>
-        }
-      >
-        <Typography.Paragraph>{change.reason}</Typography.Paragraph>
-        {change.items.map((item, index) => (
-          <div key={item.id}>
-            <Typography.Title level={5}>
-              {item.name}
-              {item.name !== item.topic ? ' → ' + item.topic : ''}
-            </Typography.Title>
-            <Typography.Text type="secondary">
-              修改后 · {labels[item.use]}
-              {item.scope ? ' · ' + item.scope : ''}
-            </Typography.Text>
-            {index > 0 ? (
-              <Typography.Paragraph>
-                并入「{change.items[0]?.topic}」，旧条目保留在历史记录。
-              </Typography.Paragraph>
-            ) : (
-              <MarkdownRenderer
-                content={readingText(item.topic, item.after)}
-                showControls={false}
-              />
-            )}
-            {item.brief && (
-              <Typography.Paragraph>下次使用的摘要　{item.brief}</Typography.Paragraph>
-            )}
-          </div>
-        ))}
-      </Modal>
-    </>
-  );
-}
-
 function Reader({
   entry,
   all,
-  openProfile,
   busy,
   onPatch,
   onDelete,
@@ -183,7 +75,6 @@ function Reader({
 }: {
   entry: Entry;
   all: Entry[];
-  openProfile?: (id: string) => void;
   busy: boolean;
   onPatch: Patch;
   onDelete: (item: AgentCapabilityEntry) => Promise<void>;
@@ -202,7 +93,7 @@ function Reader({
       ? new Date(m.expiresAt).toLocaleDateString('sv-SE')
       : '';
   const [expires, setExpires] = useState(expiryDay);
-  const successor = all.find((x) => x.id === (m.successor ?? m.pendingWith));
+  const successor = all.find((x) => x.id === m.successor);
   const save = (patch: AgentCapabilityPatch) => onPatch(entry, { ...patch, revision: m.revision });
   const reset = () => {
     setBody(m.body);
@@ -224,15 +115,6 @@ function Reader({
       select(entry.id);
     }
   };
-  const info = !entry.enabled
-    ? '已停用，不参与后续任务。'
-    : m.expired
-      ? '已到期，不参与后续任务。'
-      : m.use === 'archived'
-        ? '仅保留历史，不参与后续任务。'
-        : m.use === 'reference'
-          ? '只在任务相关时查阅。'
-          : '新任务会参考这条规则。';
   return (
     <section className="memory-detail" aria-label="记忆详情">
       <div className="memory-toolbar">
@@ -261,18 +143,17 @@ function Reader({
               />
             </>
           )}
-          <Tooltip title={m.locked ? '解锁后允许智能体整理' : '锁定后只允许自己修改'}>
+          {m.undo && !editing && (
             <Button
               size="small"
               type="text"
-              icon={m.locked ? <LockOutlined /> : <UnlockOutlined />}
-              disabled={busy || editing}
-              aria-label={m.locked ? '解锁记忆' : '锁定记忆'}
-              onClick={() => void save({ locked: !m.locked })}
-            >
-              {m.locked ? '已锁定' : ''}
-            </Button>
-          </Tooltip>
+              icon={<UndoOutlined />}
+              aria-label="撤销上次修改"
+              title="撤销上次修改"
+              disabled={busy}
+              onClick={() => void save({ action: 'undo', changeId: m.undo?.id })}
+            />
+          )}
           {!editing && (
             <Button
               size="small"
@@ -347,9 +228,6 @@ function Reader({
                 />
               </label>
             </Flex>
-            <Typography.Text type="secondary">
-              手动修改标题、范围或正文后会自动锁定，防止智能体改写。
-            </Typography.Text>
           </div>
           <Flex gap="small" align="center">
             <Popconfirm
@@ -392,56 +270,19 @@ function Reader({
             {formatTime(entry.updated_at)} 更新
             {m.expiresAt ? ' · ' + formatTime(m.expiresAt) + ' 到期' : ''}
           </div>
-          {m.proposal && (
-            <Flex className="memory-proposal" align="center" wrap gap="small">
-              <span className="memory-reason">{m.proposal.reason}</span>
-              <ChangePreview
-                change={m.proposal}
-                busy={busy}
-                undo={false}
-                act={(action) => save({ action, changeId: m.proposal?.id })}
-              />
-            </Flex>
-          )}
           {m.scope && <div className="memory-scope">适用范围　{m.scope}</div>}
           {successor && (
             <Button type="link" onClick={() => select(successor.id)}>
-              {m.pendingWith ? '查看合并建议 · ' : '已并入 '}
+              已并入
               {successor.name}
             </Button>
           )}
-          {m.pendingProfile && (
-            <div className="memory-scope">
-              建议将其中的职责或原则归入核心设定。采纳前，这条记忆仍然有效。
-              {openProfile && (
-                <Button
-                  type="link"
-                  size="small"
-                  disabled={busy}
-                  onClick={() => m.pendingProfile && openProfile(m.pendingProfile)}
-                >
-                  查看核心设定建议
-                </Button>
-              )}
-            </div>
-          )}
           <article>
             <MarkdownRenderer
-              content={readingText(entry.name, m.brief || m.body) || '暂无整理后的正文。'}
+              content={readingText(entry.name, m.body) || '暂无整理后的正文。'}
               showControls={false}
             />
           </article>
-          <div className="memory-notes">
-            <div>{info}</div>
-            {m.undo && (
-              <ChangePreview
-                change={m.undo}
-                undo
-                busy={busy}
-                act={(action) => save({ action, changeId: m.undo?.id })}
-              />
-            )}
-          </div>
         </div>
       )}
     </section>
@@ -449,7 +290,6 @@ function Reader({
 }
 export function MemoryPanel({
   legacy,
-  openProfile,
   entries,
   loading,
   busyId,
@@ -458,7 +298,6 @@ export function MemoryPanel({
   onDelete,
 }: {
   legacy?: React.ReactNode;
-  openProfile?: (id: string) => void;
   entries: AgentCapabilityEntry[];
   loading: boolean;
   busyId: string | null;
@@ -478,7 +317,7 @@ export function MemoryPanel({
       (x) =>
         groupOf(x) === group &&
         (!term ||
-          [x.name, readingText(x.name, x.memory.brief || x.memory.body), x.memory.scope]
+          [x.name, readingText(x.name, x.memory.body), x.memory.scope]
             .join(' ')
             .toLowerCase()
             .includes(term))
@@ -541,16 +380,9 @@ export function MemoryPanel({
                   >
                     <span>
                       <strong>{x.name}</strong>
-                      <small>
-                        {x.memory.pendingProfile ? '归入核心设定 · ' : ''}
-                        {preview(x)}
-                      </small>
+                      <small>{preview(x)}</small>
                     </span>
-                    {x.memory.locked ? (
-                      <LockOutlined aria-label="已锁定" />
-                    ) : x.memory.expired ? (
-                      <em>到期</em>
-                    ) : null}
+                    {x.memory.expired ? <em>到期</em> : null}
                   </button>
                 ))}
               </section>
@@ -568,7 +400,6 @@ export function MemoryPanel({
           key={selected.id + selected.memory.revision}
           entry={selected}
           all={all}
-          openProfile={openProfile}
           onPatch={onPatch}
           onDelete={onDelete}
           busy={busy}

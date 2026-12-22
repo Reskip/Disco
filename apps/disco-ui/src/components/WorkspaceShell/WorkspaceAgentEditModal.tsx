@@ -95,7 +95,6 @@ function skillConfirmationName(entry: AgentCapabilityEntry | null): string {
 }
 
 function AgentDocumentManager({
-  focusProfile,
   kind,
   entries,
   loading,
@@ -104,7 +103,6 @@ function AgentDocumentManager({
   onPatch,
   onDelete,
 }: {
-  focusProfile?: { id: string };
   kind: AgentCapabilityKind;
   entries: AgentCapabilityEntry[];
   loading: boolean;
@@ -118,30 +116,16 @@ function AgentDocumentManager({
   onDelete: (entry: AgentCapabilityEntry) => Promise<void>;
 }) {
   const filtered = useMemo(() => entries.filter((entry) => entry.kind === kind), [entries, kind]);
-  const [selectedId, setSelectedId] = useState<string | null>(focusProfile?.id ?? null);
-  const selected =
-    filtered.find((entry) => entry.id === selectedId) ??
-    filtered.find((entry) => entry.profile?.proposal) ??
-    filtered[0] ??
-    null;
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = filtered.find((entry) => entry.id === selectedId) ?? filtered[0] ?? null;
   const { body, prefix } = documentParts(selected);
   const readingBody = selected?.kind === 'skill' ? body.replace(skillHeading, '') : body;
   const profile = selected?.profile;
   const [draft, setDraft] = useState(body);
   const [revision, setRevision] = useState(profile?.revision);
-  const proposal = profile?.proposal;
   const summaryLabel = profile?.field === 'identity' ? '智能体名称' : '职责摘要';
   const [editing, setEditing] = useState(false);
   const [mobileListOpen, setMobileListOpen] = useState(true);
-
-  const focusSuggestion = useEffectEvent((id: string) => {
-    if (editing || !filtered.some((entry) => entry.id === id)) return;
-    setSelectedId(id);
-    setMobileListOpen(false);
-  });
-  useEffect(() => {
-    if (focusProfile) focusSuggestion(focusProfile.id);
-  }, [focusProfile]);
 
   useEffect(() => {
     if (selected && selected.id !== selectedId) setSelectedId(selected.id);
@@ -192,13 +176,9 @@ function AgentDocumentManager({
               >
                 <span>
                   <strong>{entryLabel(entry)}</strong>
-                  {entry.profile?.proposal ? (
-                    <em>有更新建议</em>
-                  ) : (
-                    <small>
-                      {entry.description || (entry.profile && hints[entry.profile.field])}
-                    </small>
-                  )}
+                  <small>
+                    {entry.description || (entry.profile && hints[entry.profile.field])}
+                  </small>
                 </span>
                 {!entry.enabled && <em>停用</em>}
               </button>
@@ -224,10 +204,10 @@ function AgentDocumentManager({
                 <Typography.Title level={5}>{entryLabel(selected)}</Typography.Title>
               </div>
               <div className="disco-agent-document-enable">
-                <span>{selected.enabled ? '参与后续任务' : '当前已停用'}</span>
+                <span>{selected.enabled ? '启用' : '停用'}</span>
                 <Switch
                   size="small"
-                  aria-label="参与后续任务"
+                  aria-label={`启用${entryLabel(selected)}`}
                   checked={selected.enabled}
                   loading={busyId === selected.id}
                   disabled={editing || busyId !== null}
@@ -288,83 +268,15 @@ function AgentDocumentManager({
                   <p className="disco-skill-summary">{selected.description}</p>
                 )}
                 {readingBody && <MarkdownRenderer content={readingBody} showControls={false} />}
-                {profile && (
-                  <div className="disco-profile-note">
-                    <span>{hints[profile.field]}</span>
-                    {profile.field !== 'user_preferences' && (
-                      <Button
-                        type="link"
-                        size="small"
-                        disabled={busyId !== null}
-                        onClick={() =>
-                          void onPatch(selected, {
-                            revision: profile.revision,
-                            locked: !profile.locked,
-                          })
-                        }
-                      >
-                        {profile.locked ? '已锁定 · 允许更新建议' : '锁定设定'}
-                      </Button>
-                    )}
-                  </div>
-                )}
-                {proposal && (
-                  <div className="memory-proposal">
-                    <Typography.Text strong>核心设定更新建议</Typography.Text>
-                    <p>{proposal.reason}</p>
-                    <MarkdownRenderer content={proposal.content} showControls={false} />
-                    {proposal.transfers?.map((move) => (
-                      <div key={move.id} className="disco-profile-transfer">
-                        <Typography.Text strong>
-                          {move.remaining
-                            ? '长期记忆保留 · ' + move.topic
-                            : '归入核心设定 · ' + move.name}
-                        </Typography.Text>
-                        {move.remaining ? (
-                          <MarkdownRenderer content={move.remaining} showControls={false} />
-                        ) : (
-                          <p>采纳后，旧记忆转入历史记录。</p>
-                        )}
-                      </div>
-                    ))}
-                    <Button
-                      type="text"
-                      disabled={busyId !== null}
-                      onClick={() =>
-                        void onPatch(selected, {
-                          revision: profile?.revision,
-                          action: 'dismiss',
-                          changeId: proposal.id,
-                        })
-                      }
-                    >
-                      保留现状
-                    </Button>
-                    <Button
-                      type="primary"
-                      disabled={busyId !== null}
-                      onClick={() =>
-                        void onPatch(selected, {
-                          revision: profile?.revision,
-                          action: 'accept',
-                          changeId: proposal.id,
-                        })
-                      }
-                    >
-                      采纳建议
-                    </Button>
-                  </div>
+                {profile && !readingBody && !profile.summary && (
+                  <Typography.Text type="secondary">{hints[profile.field]}</Typography.Text>
                 )}
               </article>
             )}
             <footer className={editing ? 'is-editing' : 'is-placeholder'} aria-hidden={!editing}>
               {editing && (
                 <>
-                  <Typography.Text type="secondary">
-                    {profile && profile.field !== 'user_preferences'
-                      ? '手动保存后锁定此项，下一次任务生效。'
-                      : '修改从下一次任务开始生效。'}
-                  </Typography.Text>
+                  <Typography.Text type="secondary">修改从下一次任务开始生效。</Typography.Text>
                   <div>
                     {selected.removable && (
                       <Popconfirm
@@ -433,7 +345,6 @@ export function WorkspaceAgentEditModal({
   const [form] = Form.useForm<BasicFormValues>();
   const { showError, showSuccess } = useThemedMessage();
   const [activeTab, setActiveTab] = useState('basic');
-  const [focusProfile, setFocusProfile] = useState<{ id: string }>();
   const [entries, setEntries] = useState<AgentCapabilityEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -494,7 +405,6 @@ export function WorkspaceAgentEditModal({
     setEntries([]);
     setBasicEditing(false);
     setActiveTab('basic');
-    setFocusProfile(undefined);
     setEmojiPickerOpen(false);
     setDeleteConfirmation('');
     setLegacyOpen(false);
@@ -556,24 +466,8 @@ export function WorkspaceAgentEditModal({
         })) as AgentCapabilityEntry;
         if (previousVersion !== listVersion.current) return false;
         setEntries((previous) => previous.map((item) => (item.id === entry.id ? updated : item)));
-        if (
-          (entry.kind === 'profile' && entry.profile?.proposal?.transfers?.length) ||
-          (entry.kind === 'memory' &&
-            (patch.action ||
-              entry.memory?.pendingProfile ||
-              entry.memory?.pendingWith ||
-              entry.memory?.proposal ||
-              entry.memory?.successor))
-        )
-          await loadEntries();
-        if (!options?.silent)
-          showSuccess(
-            patch.action === 'dismiss'
-              ? '已保留现状'
-              : patch.action === 'undo'
-                ? '已撤销'
-                : '已保存'
-          );
+        if (entry.memory && (patch.action || entry.memory.successor)) await loadEntries();
+        if (!options?.silent) showSuccess(patch.action === 'undo' ? '已撤销' : '已保存');
         return true;
       } catch (error) {
         showError(`保存失败：${error instanceof Error ? error.message : String(error)}`);
@@ -602,7 +496,6 @@ export function WorkspaceAgentEditModal({
           },
         });
         setEntries((previous) => previous.filter((item) => item.id !== entry.id));
-        if (entry.memory?.pendingProfile) await loadEntries();
         showSuccess('已删除');
       } catch (error) {
         showError(`删除失败：${error instanceof Error ? error.message : String(error)}`);
@@ -610,7 +503,7 @@ export function WorkspaceAgentEditModal({
         setBusyId(null);
       }
     },
-    [agent, client, loadEntries, showError, showSuccess]
+    [agent, client, showError, showSuccess]
   );
 
   const uninstallAgentSkill = useCallback(async () => {
@@ -645,18 +538,13 @@ export function WorkspaceAgentEditModal({
     }
   }, [agent, client, pendingSkillUninstall, showError, showSuccess, skillUninstallConfirmation]);
 
-  const profileTab = entries.some((entry) => entry.profile?.proposal)
-    ? '核心设定 · 待确认'
-    : '核心设定';
+  const profileTab = '核心设定';
+  const compact = activeTab === 'danger' || activeTab === 'basic';
   const legacy = entries.find((e) => e.profile?.field === 'user_preferences' && e.profile.body);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const documentPanel = (kind: AgentCapabilityKind) =>
     kind === 'memory' ? (
       <MemoryPanel
-        openProfile={(id) => {
-          setFocusProfile({ id });
-          setActiveTab('profile');
-        }}
         legacy={
           legacy ? (
             <Button type="text" disabled={busyId !== null} onClick={() => setLegacyOpen(true)}>
@@ -674,7 +562,6 @@ export function WorkspaceAgentEditModal({
       />
     ) : (
       <AgentDocumentManager
-        focusProfile={kind === 'profile' ? focusProfile : undefined}
         kind={kind}
         entries={entries.filter((e) => e.relative_path !== '.disco/USER.md')}
         loading={loading}
@@ -717,15 +604,16 @@ export function WorkspaceAgentEditModal({
         getContainer={getDiscoPortalContainer}
         title={`编辑智能体 · ${title}`}
         open={open && Boolean(agent)}
-        centered
         width="min(920px, calc(var(--disco-effective-vw, 100vw) - 32px))"
         footer={null}
         onCancel={onClose}
         destroyOnHidden
-        className="disco-agent-edit-modal"
+        className={compact ? 'disco-agent-edit-modal is-compact' : 'disco-agent-edit-modal'}
         styles={{
           body: {
-            height: 'min(540px, calc(var(--disco-effective-vh, 100vh) - 112px))',
+            height: compact
+              ? 'auto'
+              : 'min(540px, calc(var(--disco-effective-vh, 100dvh) - 112px))',
             minHeight: 0,
             overflow: 'hidden',
           },
@@ -755,38 +643,27 @@ export function WorkspaceAgentEditModal({
               label: '基础资料',
               children: (
                 <div className="disco-agent-basic-panel">
-                  <div className="disco-agent-edit-section-heading">
-                    <div>
-                      <Typography.Title level={5}>基础资料</Typography.Title>
-                      <Typography.Text type="secondary">
-                        {basicEditing ? '编辑头像、名称和职责摘要。' : '头像、名称和职责摘要'}
-                      </Typography.Text>
-                    </div>
-                    <Button
-                      type="text"
-                      icon={<EditOutlined />}
-                      aria-label="编辑基础资料"
-                      aria-hidden={basicEditing}
-                      tabIndex={basicEditing ? -1 : 0}
-                      className={
-                        basicEditing ? 'disco-edit-trigger is-placeholder' : 'disco-edit-trigger'
-                      }
-                      onClick={() => setBasicEditing(true)}
-                    >
-                      编辑
-                    </Button>
-                  </div>
                   <Form<BasicFormValues> form={form} layout="vertical" requiredMark={false}>
                     {!basicEditing ? (
                       <Form.Item noStyle shouldUpdate>
                         {() => (
                           <div className="disco-basic-reader">
-                            <Avatar size={74} src={avatarUrl} className="disco-agent-avatar-circle">
+                            <Avatar size={60} src={avatarUrl} className="disco-agent-avatar-circle">
                               {!avatarUrl && emoji}
                             </Avatar>
                             <dl>
                               <dt>智能体名称</dt>
                               <dd>{form.getFieldValue('displayName') ?? agent?.display_name}</dd>
+                            </dl>
+                            <Button
+                              type="text"
+                              icon={<EditOutlined />}
+                              aria-label="编辑基础资料"
+                              onClick={() => setBasicEditing(true)}
+                            >
+                              编辑
+                            </Button>
+                            <dl className="disco-basic-summary">
                               <dt>职责摘要</dt>
                               <dd>{form.getFieldValue('description') || '尚未填写'}</dd>
                             </dl>
@@ -888,42 +765,47 @@ export function WorkspaceAgentEditModal({
                 <div className="disco-agent-danger-panel">
                   <div className="disco-agent-danger-content">
                     <Typography.Title level={4}>永久删除“{title}”</Typography.Title>
-                    <Typography.Paragraph type="secondary">
-                      删除后，这个智能体的全部对话、长期记忆、能力资料和工作区文件都会一并移除，且无法恢复。
+                    <Typography.Paragraph>
+                      全部对话、长期记忆、核心设定、专属技能和工作区文件将一并删除，无法恢复。
                     </Typography.Paragraph>
-                    <Typography.Text strong>请输入以下确认文本：</Typography.Text>
-                    <Typography.Text code copyable>
-                      {requiredDeleteConfirmation}
-                    </Typography.Text>
-                    <Input
-                      value={deleteConfirmation}
-                      status={
-                        deleteConfirmation && !deleteConfirmationMatches ? 'error' : undefined
-                      }
-                      placeholder={requiredDeleteConfirmation}
-                      autoComplete="off"
-                      disabled={deletingAgent}
-                      onChange={(event) => setDeleteConfirmation(event.target.value)}
-                    />
-                    <Popconfirm
-                      title="最终确认删除这个智能体？"
-                      description="此操作不可撤销。"
-                      okText="永久删除"
-                      cancelText="取消"
-                      okButtonProps={{ danger: true, loading: deletingAgent }}
-                      disabled={!deleteConfirmationMatches || deletingAgent}
-                      onConfirm={() => void deleteAgent()}
-                    >
-                      <Button
-                        danger
-                        type="primary"
-                        icon={<DeleteOutlined />}
-                        loading={deletingAgent}
+                    <div className="disco-delete-label">
+                      <label htmlFor="agent-delete-confirmation">请输入以下文字确认删除</label>
+                      <Typography.Text code copyable>
+                        {requiredDeleteConfirmation}
+                      </Typography.Text>
+                    </div>
+                    <div className="disco-delete-controls">
+                      <Input
+                        id="agent-delete-confirmation"
+                        value={deleteConfirmation}
+                        status={
+                          deleteConfirmation && !deleteConfirmationMatches ? 'error' : undefined
+                        }
+                        placeholder={requiredDeleteConfirmation}
+                        autoComplete="off"
+                        disabled={deletingAgent}
+                        onChange={(event) => setDeleteConfirmation(event.target.value)}
+                      />
+                      <Popconfirm
+                        title="最终确认删除这个智能体？"
+                        description="此操作不可撤销。"
+                        okText="永久删除"
+                        cancelText="取消"
+                        okButtonProps={{ danger: true, loading: deletingAgent }}
                         disabled={!deleteConfirmationMatches || deletingAgent}
+                        onConfirm={() => void deleteAgent()}
                       >
-                        删除智能体
-                      </Button>
-                    </Popconfirm>
+                        <Button
+                          danger
+                          type="primary"
+                          icon={<DeleteOutlined />}
+                          loading={deletingAgent}
+                          disabled={!deleteConfirmationMatches || deletingAgent}
+                        >
+                          删除智能体
+                        </Button>
+                      </Popconfirm>
+                    </div>
                   </div>
                 </div>
               ),

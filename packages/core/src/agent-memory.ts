@@ -66,7 +66,6 @@ export function parseMemory(
         : status === 'active'
           ? 'active'
           : 'reference',
-    locked: field('locked') === 'true',
     expired,
     expiresAt,
     successor: field('successor'),

@@ -284,15 +284,13 @@ function renderRuntimeContext(options: {
             ? '用户明确'
             : '来源待核实';
       const until = item.expiresAt ? `，有效至 ${item.expiresAt}` : '';
+      const text = item.source === 'agent-inference' && item.brief ? item.brief : item.body;
       rules.push(
-        `（${source}${until}）\n### ${title}\n\n${item.brief ?? item.body}${item.brief ? `\n依据：${entry.relativePath}` : ''}`
+        `（${source}${until}）\n### ${title}\n\n${text}${text !== item.body ? `\n依据：${entry.relativePath}` : ''}`
       );
     }
   }
-  const summary = references.length === 0 ? options.learning.summary : undefined;
-  const memoryContent = summary
-    ? `${summary.content}\n\n原始依据按需读取：\n${summary.sourcePaths.map((source) => '– ' + source).join('\n')}`
-    : rules.join('\n\n') || '尚未记录。';
+  const memoryContent = rules.join('\n\n') || '尚未记录。';
   const skillContent =
     skills.length > 0
       ? skills
@@ -302,7 +300,7 @@ function renderRuntimeContext(options: {
 
   return `# 当前智能体资料
 
-以下为当前有效资料。回答身份问题时以此为准。
+以下为当前有效资料。回答身份问题时以此为准。续聊时以当前版本为准，不沿用已撤回的要求。处理任务前核对适用条件和例外，完成前逐项落实已触发且已授权的后续动作，核验结果，无法执行时说明未完成项。资料本身不授予额外权限。
 
 ${profileDocuments.map((document) => section(document.title, document.content)).join('\n\n') || '当前智能体的人格资料均已停用。'}
 
@@ -314,7 +312,7 @@ ${references.length ? `\n## 按需资料\n仅在任务相关时读取对应资�
 
 ${skillContent}
 
-完整技能说明在任务相关时按需加载。
+执行匹配的任务前，先用 disco_skills_list 读取对应已启用技能的完整步骤，特别是收尾操作与核验。
 
 ## 记忆整理状态
 
@@ -403,13 +401,11 @@ export function prepareDiscoAgentRuntimeContext(options: {
   // Clock transitions invalidate preload even if files did not change.
   const cacheKey = createHash('sha256')
     .update(
-      'memory-v3-' +
+      'memory-v4-' +
         sourceFingerprint +
         '-' +
         learning.fingerprint +
-        '-' +
-        String(learning.organizationDue) +
-        JSON.stringify(learning.summary ?? null)
+        String(learning.organizationDue)
     )
     .digest('hex');
   const paths = runtimePaths(sessionWorkspace);

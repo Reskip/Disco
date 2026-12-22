@@ -1,6 +1,13 @@
 /* biome-ignore-all lint/plugin/noFirstPartyCss: modal split-pane layout and scoped Ant Design editor states require descendant selectors. */
 /* biome-ignore-all lint/complexity/noImportantStyles: editor sizing must override Ant Design textarea inline sizing. */
 
+@media (width > 760px) and ((width > 960px) or (height > 500px)) {
+  .disco-agent-edit-modal.ant-modal {
+    top: max(16px, (var(--disco-effective-vh, 100dvh) - 620px) / 2);
+    padding-bottom: 16px;
+  }
+}
+
 .disco-agent-edit-modal .ant-modal-body,
 .disco-agent-edit-modal .ant-tabs,
 .disco-agent-edit-modal .ant-tabs-body-holder,
@@ -28,76 +35,53 @@
   overflow: hidden;
 }
 
-.disco-agent-basic-panel {
-  box-sizing: border-box;
-  height: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: 8px 8px 24px;
-  scrollbar-gutter: stable;
+.disco-agent-edit-modal.is-compact
+  :is(
+    .ant-tabs,
+    .ant-tabs-body-holder,
+    .ant-tabs-body,
+    .ant-tabs-content-holder,
+    .ant-tabs-content,
+    .ant-tabs-tabpane
+  ) {
+  height: auto;
 }
-
-.disco-agent-basic-panel form {
-  width: min(620px, 100%);
-  margin-inline: auto;
-}
-
-.disco-agent-edit-section-heading {
-  display: flex;
-  width: min(620px, 100%);
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin: 0 auto 14px;
-}
-
-.disco-agent-edit-section-heading > div {
-  display: grid;
-  gap: 2px;
-}
-
-.disco-agent-edit-section-heading h5 {
-  margin: 0;
-}
-
+.disco-agent-basic-panel,
 .disco-agent-danger-panel {
   box-sizing: border-box;
-  min-width: 0;
-  height: 100%;
-  overflow-x: hidden;
+  padding: 8px 2px 6px;
+  max-height: calc(var(--disco-effective-vh, 100dvh) - 192px);
   overflow-y: auto;
-  padding: 24px 12px;
-}
-
-.disco-agent-danger-content {
-  box-sizing: border-box;
-  display: grid;
-  width: min(600px, 100%);
-  min-width: 0;
-  margin-inline: auto;
-  gap: 14px;
-  padding: 24px;
-  border: 1px solid
-    color-mix(in srgb, var(--ant-color-error) 36%, var(--ant-color-border-secondary));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--ant-color-error-bg) 62%, var(--ant-color-bg-container));
-}
-
-.disco-agent-danger-content h4,
-.disco-agent-danger-content p {
-  margin: 0;
-}
-
-.disco-agent-danger-content > .ant-typography code {
-  display: inline-block;
-  width: fit-content;
-  max-width: 100%;
   overflow-wrap: anywhere;
 }
-
-.disco-agent-danger-content > .ant-popconfirm-open,
-.disco-agent-danger-content > .ant-btn {
-  justify-self: start;
+.disco-agent-danger-content h4.ant-typography {
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+.disco-agent-danger-content .ant-typography + .ant-typography {
+  color: var(--ant-color-text-secondary);
+  margin-bottom: 22px;
+}
+.disco-delete-label,
+.disco-delete-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.disco-delete-label {
+  padding-block: 18px 10px;
+  border-top: 1px solid var(--ant-color-border-secondary);
+}
+.disco-delete-label code {
+  overflow-wrap: anywhere;
+}
+.disco-delete-controls .ant-input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.disco-delete-controls .ant-btn {
+  margin-inline-start: auto;
 }
 
 .disco-agent-edit-avatar-row {
@@ -294,7 +278,18 @@
   overflow-wrap: anywhere;
 }
 .disco-basic-reader {
-  padding: 12px 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 20px 16px;
+  align-items: center;
+}
+.disco-basic-reader dl {
+  margin: 0;
+}
+.disco-basic-reader .disco-basic-summary {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--ant-color-border-secondary);
+  padding-top: 18px;
 }
 .disco-basic-reader .ant-avatar {
   font-size: 34px;
@@ -315,7 +310,7 @@
 }
 .disco-basic-reader dt {
   font-size: 13px;
-  margin: 20px 0 4px;
+  margin: 0 0 4px;
   color: var(--ant-color-text-secondary);
 }
 .disco-basic-reader dd,
@@ -325,6 +320,12 @@
   line-height: 1.8;
   white-space: pre-wrap;
 }
+.disco-basic-reader dl:not(.disco-basic-summary) dd {
+  font-weight: 600;
+  font-size: 18px;
+  line-height: 1.45;
+}
+
 .disco-document-reader {
   min-height: 0;
   overflow: auto;
@@ -339,18 +340,10 @@
 .disco-document-summary {
   margin-bottom: 14px;
 }
-.disco-profile-note,
 .disco-skill-summary {
   font-size: 13px;
   line-height: 1.7;
   color: var(--ant-color-text-secondary);
-}
-.disco-profile-note {
-  display: flex;
-  flex-wrap: wrap;
-  margin-top: 20px;
-  gap: 8px;
-  justify-content: space-between;
 }
 .disco-agent-document-editor:has(.disco-document-reader) > footer {
   display: none;
@@ -407,7 +400,6 @@
     min-width: 0;
   }
 
-  .disco-agent-edit-section-heading,
   .disco-agent-edit-avatar-row,
   .disco-agent-basic-actions,
   .disco-agent-document-editor > header,
@@ -416,7 +408,6 @@
   }
 
   .disco-agent-edit-avatar-row,
-  .disco-agent-edit-section-heading,
   .disco-agent-basic-actions,
   .disco-agent-document-editor > header,
   .disco-agent-document-editor > footer {
@@ -456,8 +447,7 @@
   font-size: 12px;
 }
 .memory-group,
-.memory-byline,
-.memory-notes {
+.memory-byline {
   color: var(--ant-color-text-secondary);
   font-size: 12px;
   line-height: 1.8;
@@ -506,10 +496,6 @@
   border-inline-start: 2px solid var(--ant-color-primary);
   color: var(--ant-color-text-secondary);
 }
-.memory-notes {
-  border-top: 1px solid var(--ant-color-border-secondary);
-  padding-top: 12px;
-}
 .memory-form label {
   display: grid;
   gap: 6px;
@@ -518,16 +504,6 @@
 .memory-form > div > label {
   flex: 1;
   min-width: 144px;
-}
-.memory-proposal {
-  margin-top: 10px;
-  padding: 10px 12px;
-  background: var(--ant-color-fill-quaternary);
-  border-radius: 8px;
-}
-.memory-proposal > .memory-reason {
-  flex: 1;
-  min-width: 130px;
 }
 @media (max-width: 760px), (max-width: 960px) and (max-height: 500px) {
   .memory-panel.is-mobile-list .memory-detail {

@@ -61,7 +61,6 @@ import type {
 import { evidenceBatch, evidenceHash } from '../knowledge/evidence-plan.js';
 import {
   type Change,
-  checkEntries,
   decorate,
   type Journal,
   key,
@@ -157,11 +156,20 @@ function journalPath(root: string) {
 
 function readJournal(root: string): Journal {
   const file = journalPath(root);
-  if (!existsSync(file)) return { history: [], pending: [], deleted: [], dismissed: [] };
-  const log = JSON.parse(readFileSync(file, 'utf8')) as Journal;
-  if (![log.deleted, log.dismissed, log.pending, log.history].every(Array.isArray))
+  if (!existsSync(file)) return { history: [], deleted: [], dismissed: [] };
+  const { history, deleted, dismissed, writing, profileWrites, profileWrite } = JSON.parse(
+    readFileSync(file, 'utf8')
+  ) as Journal & { profileWrite?: Change['edits'][number] };
+  if (![deleted, dismissed, history].every(Array.isArray))
     throw new BadRequest('记忆变更记录损坏，已保留原文件。');
-  return log;
+  // Recover interrupted commits only. Never replay stale suggestions from an older version.
+  return {
+    history,
+    deleted,
+    dismissed,
+    writing,
+    profileWrites: profileWrites ?? (profileWrite ? [profileWrite] : undefined),
+  };
 }
 function persist(root: string, log: Journal) {
   writeManagedWorkspaceFile(journalPath(root), JSON.stringify(log));
@@ -180,16 +188,25 @@ function finishWrites(agent: Agent, log: Journal, discovered: DiscoveredCapabili
   );
   // Publish the role first. A restart can replay this step or the remaining
   // memory edits without ever retiring a rule before its destination exists.
-  if (log.profileWrite) {
-    const edit = log.profileWrite;
-    const target = discovered.find((x) => x.id === edit.id && x.kind === 'profile');
-    if (!target || (target.content !== edit.before && target.content !== edit.after))
-      throw new BadRequest('核心设定已变化，未覆盖后来的编辑。');
-    updateProfileDocument(agent.workspace_path, target.relative_path, edit.after);
-    delete log.profileWrite;
+  if (log.profileWrites?.length) {
+    const profile = readProfile(agent.workspace_path);
+    for (const edit of log.profileWrites) {
+      const target = discovered.find((x) => x.id === edit.id && x.kind === 'profile');
+      const field =
+        target && PROFILE_DOCUMENTS[target.relative_path as keyof typeof PROFILE_DOCUMENTS];
+      if (
+        !field ||
+        ![edit.before, edit.after].includes(profile.documents[field]) ||
+        ![edit.before, edit.after].includes(target.content)
+      )
+        throw new BadRequest('核心设定已变化，未覆盖后来的编辑。');
+      profile.documents[field] = edit.after;
+    }
+    saveProfile(agent.workspace_path, profile);
+    delete log.profileWrites;
   }
   for (const write of writes) writeManagedWorkspaceFile(write.target, write.body);
-  refreshMemories(agent.workspace_path);
+  if (writes.length) refreshMemories(agent.workspace_path);
   delete log.writing;
   persist(agent.workspace_path, log);
 }
@@ -197,27 +214,20 @@ function commit(
   agent: Agent,
   log: Journal,
   edits: Change[],
-  proposals: Change[] = [],
-  remember = true
+  profileWrites: Change['edits'] = [],
+  remember: Change[] = edits
 ) {
   const entries = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path);
-  const touched = new Set(edits.flatMap((x) => x.edits.map((y) => y.id)));
-  log.pending = log.pending.filter((x) => !x.edits.some((y) => touched.has(y.id)));
-  for (const proposed of proposals) {
-    if (log.dismissed.includes(proposed.id) || log.pending.some((x) => x.id === proposed.id))
-      continue;
-    checkEntries(proposed, memoryItems(entries));
-    log.pending.push(proposed);
+  const touched = new Set<string>();
+  for (const edit of [...profileWrites, ...edits.flatMap((x) => x.edits)]) {
+    if (touched.has(edit.id) || !entries.some((x) => x.id === edit.id && x.content === edit.before))
+      throw new BadRequest('同一项只能整理一次，资料有变动时请重新核对。');
+    touched.add(edit.id);
   }
-  if (edits.length) {
-    for (const batch of edits)
-      for (const edit of batch.edits) {
-        if (!entries.some((x) => x.id === edit.id && x.content === edit.before))
-          throw new BadRequest('记忆版本已变化，请刷新。');
-      }
-    if (remember) log.history.push(...edits);
-    log.writing = edits;
-  }
+  log.history = log.history.filter((c) => !c.edits.some((x) => touched.has(x.id)));
+  log.history.push(...remember);
+  if (profileWrites.length) log.profileWrites = profileWrites;
+  log.writing = edits;
   persist(agent.workspace_path, log);
   finishWrites(agent, log, entries);
 }
@@ -228,7 +238,6 @@ export function currentAgentEntries(agent: Agent, log = readJournal(agent.worksp
     if (entry.kind !== 'profile') continue;
     const field = PROFILE_DOCUMENTS[entry.relative_path as keyof typeof PROFILE_DOCUMENTS];
     if (!field) continue;
-    const saved = log.profiles?.[entry.id];
     const summary =
       field === 'identity'
         ? agent.display_name
@@ -242,24 +251,7 @@ export function currentAgentEntries(agent: Agent, log = readJournal(agent.worksp
       body,
       summary,
       revision,
-      locked: !!saved?.locked,
-      proposal:
-        entry.enabled && !saved?.locked && saved?.proposal?.revision === revision
-          ? saved.proposal
-          : undefined,
     };
-    if (entry.profile.proposal && saved?.moves?.length) {
-      const items = memoryItems(entries);
-      try {
-        for (const edit of saved.moves) checkEntries(edit, items);
-        for (const move of saved.moves) {
-          const item = items.find((x) => x.id === move.edits[0]?.id);
-          if (item) item.memory.pendingProfile = entry.id;
-        }
-      } catch {
-        entry.profile.proposal = undefined;
-      }
-    }
     entry.description = (body || summary || '')
       .replace(/^[-*#>\s]+/gmu, '')
       .replace(/\s+/gu, ' ')
@@ -286,12 +278,7 @@ function upsertAgentMemory(
     if (plan.edit) {
       if (automated && log.dismissed.includes(plan.edit.id))
         throw new BadRequest('已保留用户拒绝修改的原记忆。');
-      commit(
-        agent,
-        log,
-        plan.requiresReview ? [] : [plan.edit],
-        plan.requiresReview ? [plan.edit] : []
-      );
+      commit(agent, log, [plan.edit]);
     }
     return getMemory(agent, plan.item.id);
   }
@@ -604,6 +591,10 @@ function updateProfileDocument(workspacePath: string, relativePath: string, cont
     documentKey,
     profileBody(documentKey, content)
   );
+  saveProfile(workspacePath, profile);
+}
+
+function saveProfile(workspacePath: string, profile: DiscoAgentProfile) {
   profile.updated_at = new Date().toISOString();
   writeAgentProfile(workspacePath, profile);
   for (const [generatedPath, generatedContent] of Object.entries(
@@ -634,30 +625,8 @@ function patchProfile(agent: Agent, id: string, data: AgentCapabilityPatch) {
   if (!entry || !current) throw new NotFound('人设已移除');
   if (data.revision !== undefined && data.revision !== current.revision)
     throw new BadRequest('人设已更新，请刷新再编辑。');
-  log.profiles ??= {};
-  const state = log.profiles[id] ?? { locked: false };
-  if (data.action) {
-    const suggestion = current.proposal;
-    if (
-      !suggestion ||
-      data.changeId !== suggestion.id ||
-      !['accept', 'dismiss'].includes(data.action)
-    )
-      throw new BadRequest('人设建议已变化，请刷新。');
-    if (data.action === 'accept') {
-      validateProfileEdit(suggestion.content);
-      if (state.moves?.length) {
-        const items = memoryItems(all);
-        for (const move of state.moves) checkEntries(move, items);
-        const base = readProfile(root);
-        log.profileWrite = {
-          id,
-          before: entry.content,
-          after: profileDocument(base, current.field, suggestion.content),
-        };
-      } else updateProfileDocument(root, entry.relative_path, suggestion.content);
-    } else log.dismissed.push(suggestion.id);
-  } else if (data.content !== undefined) {
+  if (data.action) throw new BadRequest('请刷新后修改核心设定。');
+  if (data.content !== undefined) {
     validateProfileEdit(data.content);
     const prefix = current.summary + '\n\n';
     const content =
@@ -667,70 +636,74 @@ function patchProfile(agent: Agent, id: string, data: AgentCapabilityPatch) {
     if (!data.revision && current.summary === content && !current.body)
       return publicCapability(entry);
     updateProfileDocument(root, entry.relative_path, content);
-    state.locked = true;
-  } else if (typeof data.locked === 'boolean') {
-    state.locked = data.locked;
   } else if (typeof data.enabled === 'boolean') {
     const settings = readAgentCapabilitySettings(root);
     settings.enabled[capabilityKey('profile', entry.relative_path)] = data.enabled;
     writeAgentCapabilitySettings(root, settings);
   } else throw new BadRequest('请选择人设操作。');
-  const moves = log.profileWrite ? state.moves : undefined;
-  delete state.proposal;
-  delete state.moves;
-  log.profiles[id] = state;
-  if (moves?.length) commit(agent, log, moves);
-  else persist(root, log);
   const updated = currentAgentEntries(agent, log).find((x) => x.id === id);
   if (!updated) throw new NotFound('找不到已修改的人设');
   return publicCapability(updated);
 }
 
-export function stageProfiles(
+function profileFingerprint(entries: DiscoveredCapability[]) {
+  return evidenceHash(entries.flatMap((x) => (x.profile ? [x.profile.revision] : [])).sort());
+}
+function activeMemories(entries: DiscoveredCapability[]) {
+  return memoryItems(entries).filter((x) => x.enabled && memoryAvailable(x.memory));
+}
+
+export function applyLearning(
+  agent: Agent,
   entries: DiscoveredCapability[],
-  log: Journal,
-  input: Pick<AgentLearningReviewInput, 'profileDecisions' | 'decisions'>
+  input: Pick<AgentLearningReviewInput, 'profileDecisions' | 'decisions'>,
+  task: { id: string; session: string; prompt: string }
 ) {
+  const log = readJournal(agent.workspace_path);
+  const active = activeMemories(entries);
+  const plan = planDecisions(active, input.decisions ?? [], task);
+  const automatic = plan.applied.filter((c) => !log.dismissed.includes(c.id));
   const eligible = entries.filter(
     (x) => x.enabled && x.profile && x.profile.field !== 'user_preferences'
   );
-  const use = evidenceBatch(eligible, (x) => ({
-    scope: x.profile?.revision,
-    locked: x.profile?.locked,
-    pending: !!x.profile?.proposal,
-  }));
+  const use = evidenceBatch(eligible, (x) => ({ scope: x.profile?.revision }));
   const taken = new Set(input.decisions?.flatMap((d) => [d.id, ...(d.absorb ?? [])]));
-  let added = 0;
+  const writes: Change['edits'] = [];
+  const moves: Change[] = [];
+  const profile = input.profileDecisions?.length ? readProfile(agent.workspace_path) : undefined;
   for (const edit of input.profileDecisions ?? []) {
     const entry = use(edit.id, edit.revision);
-    if (!entry?.profile || !edit.reason?.trim() || !edit.content?.trim())
-      throw new BadRequest('人设已变化、受保护或建议不完整，请重新检查。');
+    if (!profile || !entry?.profile || !edit.reason?.trim() || !edit.content?.trim())
+      throw new BadRequest('核心设定已变化、已停用或修订不完整，请重新检查。');
     validateProfileEdit(edit.content);
     const content = profileBody(entry.profile.field, edit.content);
-    if (!content || content === entry.profile.body) continue;
+    if (
+      !content ||
+      content === entry.profile.body ||
+      (entry.profile.body && content.startsWith(entry.profile.body + '\n\n'))
+    ) {
+      plan.skipped++;
+      continue;
+    }
     const from = edit.fromMemories ?? [];
     for (const source of from) {
       if (taken.has(source.id)) throw new BadRequest('同一条记忆只能选择一个整理去向。');
       taken.add(source.id);
     }
-    const { changes, transfers } = planProfileMoves(memoryItems(entries), from, edit.reason);
-    const id = evidenceHash([entry.id, edit.revision, key(content), ...changes.map((x) => x.id)]);
-    if (log.dismissed.includes(id)) continue;
-    log.profiles ??= {};
-    log.profiles[entry.id] = {
-      locked: false,
-      proposal: {
-        id,
-        content,
-        reason: edit.reason.trim(),
-        revision: edit.revision,
-        transfers: transfers.length ? transfers : undefined,
-      },
-      moves: changes.length ? changes : undefined,
-    };
-    added++;
+    moves.push(...planProfileMoves(active, from, edit.reason));
+    writes.push({
+      id: entry.id,
+      before: entry.content,
+      after: profileDocument(profile, entry.profile.field, content),
+    });
   }
-  return added;
+  // Transfers depend on their new profile, so don't offer a partial memory-only undo.
+  if (automatic.length || writes.length)
+    commit(agent, log, [...automatic, ...moves], writes, automatic);
+  return {
+    applied: automatic.length + writes.length,
+    skipped: plan.skipped + plan.applied.length - automatic.length,
+  };
 }
 
 function readerView(
@@ -755,7 +728,7 @@ export class AgentCapabilitiesService {
 
   private readonly inspections = new Map<
     string,
-    { fingerprint: string; cursor: number; at: number }
+    { fingerprint: string; profiles: string; cursor: number; at: number }
   >();
 
   private async taskFor(agent: Agent, sessionId: string, taskId: string) {
@@ -779,11 +752,12 @@ export class AgentCapabilitiesService {
     return task;
   }
 
-  private checked(taskId: string, expected: string | undefined, current: string) {
+  private checked(taskId: string, expected: string | undefined, current: string, profiles: string) {
     const checkpoint = this.inspections.get(taskId);
     if (
       !checkpoint ||
       checkpoint.cursor !== -1 ||
+      profiles !== checkpoint.profiles ||
       current !== expected ||
       current !== checkpoint.fingerprint
     )
@@ -801,7 +775,8 @@ export class AgentCapabilitiesService {
     const task = await this.taskFor(agent, sessionId, input.taskId);
     const workspace = agent.workspace_path;
     const entries = currentAgentEntries(agent);
-    const active = memoryItems(entries).filter((x) => x.enabled && memoryAvailable(x.memory));
+    const profiles = profileFingerprint(entries);
+    const active = activeMemories(entries);
     const memories = active.map((x) => ({ relativePath: x.relative_path, content: x.content }));
     const status = getAgentLearningStatus(workspace, memories);
     if (input.phase === 'inspect') {
@@ -812,6 +787,7 @@ export class AgentCapabilitiesService {
         (!Number.isSafeInteger(cursor) ||
           cursor < 0 ||
           cursor !== last?.cursor ||
+          profiles !== last.profiles ||
           status.fingerprint !== last.fingerprint ||
           input.fingerprint !== status.fingerprint)
       )
@@ -837,8 +813,6 @@ export class AgentCapabilitiesService {
           scope: m.scope,
           updatedAt: entry.updated_at,
           use: m.use,
-          locked: m.locked,
-          pending: Boolean(m.proposal || m.pendingWith || m.pendingProfile),
           source: m.source,
           expiresAt: m.expiresAt,
           evidence: m.evidence.map((x) => x.task ?? x.session ?? x.at).filter(Boolean),
@@ -853,13 +827,13 @@ export class AgentCapabilitiesService {
       for (const [id, seen] of this.inspections)
         if (seen.at < Date.now() - 86400_000) this.inspections.delete(id);
       this.inspections.set(input.taskId, {
+        profiles,
         cursor: nextCursor ?? -1,
         fingerprint: status.fingerprint,
         at: Date.now(),
       });
       return {
         ...status,
-        summary: undefined,
         reviews: [],
         memories: page,
         inventory,
@@ -874,8 +848,6 @@ export class AgentCapabilitiesService {
                         body: profile.body,
                         summary: profile.summary,
                         revision: profile.revision,
-                        locked: profile.locked,
-                        pending: Boolean(profile.proposal),
                       },
                     ]
                   : []
@@ -888,14 +860,14 @@ export class AgentCapabilitiesService {
     if (input.phase !== 'complete' || !input.memoryDecision?.trim() || !input.skillDecision?.trim())
       throw new BadRequest('请说明记忆和技能的处理结果。');
     let applied = 0;
-    let proposed = 0;
+    let skipped = 0;
     const organized = input.decisions !== undefined;
     if (input.profileDecisions?.length && !organized)
-      throw new BadRequest('提交人设建议前请完整检查。');
+      throw new BadRequest('修订核心设定前请完整检查。');
     if ('consolidation' in input)
       throw new BadRequest('请按条目提交整理决定，不能用整份摘要覆盖。');
     if (organized) {
-      this.checked(task.task_id, input.fingerprint, status.fingerprint);
+      this.checked(task.task_id, input.fingerprint, status.fingerprint, profiles);
       if (
         input.deferReason ||
         !Array.isArray(input.decisions) ||
@@ -903,19 +875,11 @@ export class AgentCapabilitiesService {
           JSON.stringify([...(input.checkedIds ?? [])].sort())
       )
         throw new BadRequest('请完整核对每一项记忆，未完成时单独提交 deferReason。');
-      const plan = planDecisions(active, input.decisions, {
+      ({ applied, skipped } = applyLearning(agent, entries, input, {
         id: task.task_id,
         session: sessionId,
         prompt: task.full_prompt ?? '',
-      });
-      const log = readJournal(workspace);
-      const additions = stageProfiles(entries, log, input);
-      const before = log.pending.length;
-      const automatic = plan.applied.filter((c) => !log.dismissed.includes(c.id));
-      if (automatic.length || plan.pending.length || additions)
-        commit(agent, log, automatic, plan.pending);
-      applied = automatic.length;
-      proposed = additions + Math.max(0, log.pending.length - before);
+      }));
     } else if (status.organizationDue && !input.deferReason?.trim()) {
       throw new BadRequest('请先检查本次记忆快照并逐项整理，未完成时说明 deferReason。');
     }
@@ -927,7 +891,7 @@ export class AgentCapabilitiesService {
       organized,
     });
     this.inspections.delete(task.task_id);
-    return { ...result, reviewed: true, applied, proposed };
+    return { ...result, reviewed: true, applied, skipped };
   }
   async find(params?: AuthenticatedParams): Promise<AgentCapabilityEntry[]> {
     const agent = await authorizedAgent(this.db, params);
@@ -973,7 +937,8 @@ export class AgentCapabilitiesService {
           task.task_id,
           data.fingerprint,
           getAgentLearningStatus(agent.workspace_path, readDiscoAgentMemories(agent.workspace_path))
-            .fingerprint
+            .fingerprint,
+          profileFingerprint(currentAgentEntries(agent))
         );
       }
       return readerView(upsertAgentMemory(agent, data, managed, task?.full_prompt ?? ''), params);
@@ -1007,6 +972,7 @@ export class AgentCapabilitiesService {
     const entry = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path).find(
       (candidate) => candidate.id === id
     );
+    if ('locked' in data) throw new BadRequest('请刷新后使用启用或停用。');
     if (entry?.kind === 'profile') return readerView(patchProfile(agent, id, data), params);
     if (entry?.memory) {
       const root = agent.workspace_path;
@@ -1021,12 +987,10 @@ export class AgentCapabilitiesService {
         const settings = readAgentCapabilitySettings(root);
         settings.enabled[capabilityKey('memory', entry.relative_path)] = data.enabled;
         writeAgentCapabilitySettings(root, settings);
-        log.pending = log.pending.filter((c) => !c.edits.some((x) => x.id === id));
-        persist(root, log);
         refreshMemories(root);
       } else {
         const edit = manual(selected, data, log, items);
-        commit(agent, log, edit ? [edit] : [], [], data.action !== 'undo');
+        if (edit) commit(agent, log, [edit], [], data.action === 'undo' ? [] : [edit]);
       }
       return readerView(getMemory(agent, id), params);
     }
@@ -1094,15 +1058,8 @@ export class AgentCapabilitiesService {
       if (params?.query?.revision && params.query.revision !== entry.memory.revision)
         throw new BadRequest('记忆已更新，请刷新后再删除。');
       const log = readJournal(agent.workspace_path);
-      for (const state of Object.values(log.profiles ?? {})) {
-        if (!state.moves?.some((move) => move.edits.some((edit) => edit.id === id))) continue;
-        delete state.proposal;
-        delete state.moves;
-      }
       log.deleted.push(memoryHash(key(entry.name)), memoryHash(entry.memory.body));
-      for (const group of ['pending', 'history'] as const) {
-        log[group] = log[group].filter((c) => !c.edits.some((edit) => edit.id === id));
-      }
+      log.history = log.history.filter((c) => !c.edits.some((edit) => edit.id === id));
       persist(agent.workspace_path, log);
     }
     rmSync(entry.absolutePath);

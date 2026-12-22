@@ -74,7 +74,7 @@ describe('Disco agent runtime preload', () => {
     expect(snapshot.content).toContain('家庭设备检查');
     expect(snapshot.content).not.toContain('先检查连通性，再修改配置');
     expect(snapshot.content).toContain('以下为当前有效资料');
-    expect(snapshot.content).toContain('完整技能说明在任务相关时按需加载');
+    expect(snapshot.content).toContain('先用 disco_skills_list 读取对应已启用技能的完整步骤');
     expect(snapshot.content).toContain('## 身份\n\n- 名称：家庭管家');
     expect(snapshot.content).not.toContain('## 身份\n\n# 身份');
     expect(snapshot.content).not.toContain('## 当前职责摘要');

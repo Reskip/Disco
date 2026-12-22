@@ -42,15 +42,13 @@ export type AgentLearningReviewResult = AgentLearningStatus & {
   nextCursor?: number;
   total?: number;
   applied?: number;
-  proposed?: number;
+  skipped?: number;
   profiles?: {
     id: string;
     field: string;
     revision: string;
     summary?: string;
     body: string;
-    locked: boolean;
-    pending: boolean;
   }[];
   inventory?: {
     id: string;
@@ -58,8 +56,6 @@ export type AgentLearningReviewResult = AgentLearningStatus & {
     scope: string;
     updatedAt: string;
     use: string;
-    locked: boolean;
-    pending: boolean;
     source: string;
     expiresAt?: string;
     evidence: string[];
@@ -80,17 +76,8 @@ interface LearningState {
   pendingUpdates: number;
   observedFingerprint?: string;
   organizedFingerprint?: string;
-  roleReview?: boolean;
+  automaticReview?: boolean;
   organizedAt?: string;
-  /** Read-only compatibility for existing summaries until the first per-entry review. */
-  summary?: {
-    fingerprint: string;
-    content: string;
-    sourcePaths: string[];
-    updatedAt: string;
-    sessionId: string;
-    taskId: string;
-  };
   reviews: LearningReview[];
 }
 
@@ -99,7 +86,6 @@ export interface AgentLearningStatus {
   pendingUpdates: number;
   memoryCharacters: number;
   organizationDue: boolean;
-  summary?: NonNullable<LearningState['summary']>;
   reviews: LearningReview[];
 }
 
@@ -116,6 +102,7 @@ function readState(workspace: string): LearningState {
   ) {
     throw new Error('Invalid agent learning state');
   }
+  if ('summary' in value) delete value.summary;
   return value;
 }
 
@@ -164,11 +151,10 @@ function statusFor(state: LearningState, memories: AgentMemoryDocument[]): Agent
   const pendingUpdates = state.observedFingerprint
     ? state.pendingUpdates + (state.observedFingerprint === fingerprint ? 0 : 1)
     : Math.max(state.pendingUpdates, memories.length);
-  const summary = state.summary?.fingerprint === fingerprint ? state.summary : undefined;
   const last = Date.parse(state.organizedAt ?? '');
   const organizationDue =
     memories.length > 0 &&
-    (!state.roleReview ||
+    (!state.automaticReview ||
       !state.organizedFingerprint ||
       state.organizedFingerprint !== fingerprint ||
       !Number.isFinite(last) ||
@@ -178,7 +164,6 @@ function statusFor(state: LearningState, memories: AgentMemoryDocument[]): Agent
     fingerprint,
     pendingUpdates,
     memoryCharacters,
-    summary,
     reviews: state.reviews,
   };
 }
@@ -188,7 +173,6 @@ export function recordAgentMemoryChange(workspace: string, memories: AgentMemory
   const state = readState(workspace);
   const status = statusFor(state, memories);
   if (state.observedFingerprint === status.fingerprint) return;
-  if (!status.summary) delete state.summary;
   writeState(workspace, {
     ...state,
     observedFingerprint: status.fingerprint,
@@ -218,10 +202,9 @@ export function completeAgentLearningReview(options: {
   }
   const completedAt = options.now ?? new Date().toISOString();
   if (options.organized) {
-    state.roleReview = true;
+    state.automaticReview = true;
     state.organizedFingerprint = status.fingerprint;
     state.organizedAt = completedAt;
-    if (!status.summary) delete state.summary;
   }
   state.pendingUpdates = options.organized ? 0 : status.pendingUpdates;
   state.observedFingerprint = status.fingerprint;

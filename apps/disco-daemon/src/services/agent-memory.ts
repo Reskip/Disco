@@ -5,7 +5,6 @@ import type {
   AgentCapabilityPatch,
   AgentMemoryUpsertInput,
   AgentMemoryView,
-  MemoryChange,
   MemoryDecision,
   MemoryUse,
 } from '@disco/core/types';
@@ -24,16 +23,11 @@ export type Change = {
   edits: { id: string; before: string; after: string }[];
 };
 export interface Journal {
-  profiles?: Record<
-    string,
-    { locked: boolean; proposal?: import('@disco/core/types').ProfileProposal; moves?: Change[] }
-  >;
-  pending: Change[];
   history: Change[];
   deleted: string[];
   dismissed: string[];
   writing?: Change[];
-  profileWrite?: { id: string; before: string; after: string };
+  profileWrites?: Change['edits'];
 }
 
 export function key(text: string) {
@@ -73,7 +67,6 @@ export function formatRecord(options: {
   source: AgentMemoryView['source'];
   confidence?: number;
   expiresAt?: string | null;
-  locked?: boolean;
   brief?: string;
   successor?: string;
   session?: string | null;
@@ -129,7 +122,6 @@ export function formatRecord(options: {
     created_at: memoryField(current, 'created_at') ?? now,
     updated_at: now,
     ...(expiresAt ? { expires_at: expiresAt } : {}),
-    locked: Boolean(options.locked),
     ...(options.successor ? { successor: options.successor } : {}),
     ...(options.brief
       ? { brief: JSON.stringify(options.brief.trim()), brief_for: memoryHash(body) }
@@ -152,22 +144,8 @@ export function change(reason: string, edits: Change['edits']): Change {
   if (!reason?.trim() || !edits.length) throw new BadRequest('请说明本次整理的依据');
   const id = evidenceHash(
     orderedEvidence(edits).map((x) => {
-      const { topic, body, use, scope, brief, successor, expiresAt, locked } = parseMemory(
-        x.after,
-        ''
-      );
-      return [
-        x.id,
-        memoryHash(x.before),
-        topic,
-        body,
-        use,
-        scope,
-        brief,
-        successor,
-        expiresAt,
-        locked,
-      ];
+      const { topic, body, use, scope, brief, successor, expiresAt } = parseMemory(x.after, '');
+      return [x.id, memoryHash(x.before), topic, body, use, scope, brief, successor, expiresAt];
     })
   );
   return { id, reason: reason.trim(), at: new Date().toISOString(), edits };
@@ -182,55 +160,25 @@ export function checkEntries(change: Change, entries: Item[], undo = false) {
       !item ||
       item.content !== (undo ? edit.after : edit.before) ||
       !item.enabled ||
-      item.memory.locked ||
       item.memory.expired
     )
-      throw new BadRequest('相关记忆已经改变、锁定、停用或到期，请刷新后重新核对。');
+      throw new BadRequest('相关记忆已经改变、停用或到期，请刷新后重新核对。');
   }
-}
-function publicChange(change: Change): MemoryChange {
-  return {
-    id: change.id,
-    reason: change.reason,
-    at: change.at,
-    items: change.edits.map((edit) => {
-      const before = parseMemory(edit.before, '');
-      const after = parseMemory(edit.after, '');
-      return {
-        id: edit.id,
-        name: before.topic,
-        after: after.body,
-        brief: after.brief,
-        use: after.use,
-        topic: after.topic,
-        scope: after.scope,
-      };
-    }),
-  };
 }
 export function decorate(entries: AgentCapabilityEntry[], log: Journal) {
   const items = memoryItems(entries);
-  for (const [group, changes] of [
-    ['proposal', log.pending],
-    ['undo', [...log.history].reverse()],
-  ] as const) {
-    for (const c of changes) {
-      const item = items.find((x) => x.id === c.edits[0]?.id);
-      if (!item || item.memory[group]) continue;
-      try {
-        checkEntries(c, items, group === 'undo');
-      } catch {
-        continue;
-      }
-      item.memory[group] = publicChange(c);
-      if (group === 'proposal')
-        for (const edit of c.edits.slice(1)) {
-          const original = items.find((x) => x.id === edit.id);
-          if (original) original.memory.pendingWith = item.id;
-        }
+  for (const c of [...log.history].reverse()) {
+    const item = items.find((x) => x.id === c.edits[0]?.id);
+    if (!item || item.memory.undo) continue;
+    try {
+      checkEntries(c, items, true);
+    } catch {
+      continue;
     }
+    item.memory.undo = { id: c.id, at: c.at };
   }
 }
+
 export function manual(
   item: Item,
   patch: AgentCapabilityPatch,
@@ -240,18 +188,9 @@ export function manual(
   if (patch.revision && patch.revision !== item.memory.revision)
     throw new BadRequest('记忆已更新，请刷新后再编辑。');
   if (patch.action) {
-    const undo = patch.action === 'undo';
-    const list = undo ? log.history : log.pending;
-    const selected = list.find((c) => c.id === patch.changeId && c.edits[0]?.id === item.id);
-    if (!selected || !['accept', 'dismiss', 'undo'].includes(patch.action))
-      throw new BadRequest('此项整理已失效，请刷新。');
-    checkEntries(selected, items, undo);
-    if (!undo) log.pending = log.pending.filter((c) => c !== selected);
-    if (patch.action === 'dismiss') {
-      log.dismissed.push(selected.id);
-      return;
-    }
-    if (!undo) return selected;
+    const selected = log.history.find((c) => c.id === patch.changeId && c.edits[0]?.id === item.id);
+    if (!selected || patch.action !== 'undo') throw new BadRequest('此项整理已失效，请刷新。');
+    checkEntries(selected, items, true);
     log.history = log.history.filter((c) => c !== selected);
     log.dismissed.push(selected.id);
     return change(
@@ -262,8 +201,6 @@ export function manual(
   const m = item.memory;
   if (patch.use !== undefined && !['active', 'reference', 'archived'].includes(patch.use))
     throw new BadRequest('未知记忆用途');
-  if (patch.locked !== undefined && typeof patch.locked !== 'boolean')
-    throw new BadRequest('无效的锁定状态');
   if (m.successor && patch.use && patch.use !== 'archived')
     throw new BadRequest('这条记忆已合并，请在主条目中撤销合并。');
   const expiresAt = patch.expiresAt === undefined ? m.expiresAt : patch.expiresAt;
@@ -291,7 +228,6 @@ export function manual(
     confidence: edited ? 1 : undefined,
     scope: patch.scope ?? m.scope,
     use: patch.use ?? m.use,
-    locked: patch.locked ?? (edited || m.locked),
     brief: edited ? undefined : m.brief,
     successor: m.successor,
     expiresAt,
@@ -300,29 +236,23 @@ export function manual(
   return change('手动修改', [{ id: item.id, before: item.content, after }]);
 }
 
-// A role can be embedded in an older memory alongside a preference. Hold the
-// two changes together until the owner decides, keeping the original in history.
+// Shift only the role. Any remaining user conditions stay active in the same record.
 export function planProfileMoves(
   items: Item[],
   from: import('@disco/core/types').ProfileSource[],
   reason: string
 ) {
-  const changes: Change[] = [];
-  const transfers = from.map(({ id, remaining, topic }) => {
+  return from.map(({ id, remaining, topic }) => {
     const item = items.find((x) => x.id === id);
     const m = item?.memory;
     if (
       !item ||
       !m ||
       !item.enabled ||
-      m.locked ||
       m.expired ||
       m.expiresAt ||
       m.use !== 'active' ||
-      m.source !== 'user-explicit' ||
-      m.proposal ||
-      m.pendingWith ||
-      m.pendingProfile
+      m.source !== 'user-explicit'
     )
       throw new BadRequest('仅能从可编辑、用户明确且长期有效的常用记忆提取核心设定。');
     const body = remaining?.trim();
@@ -338,10 +268,8 @@ export function planProfileMoves(
       source: m.source,
       operation: 'profile',
     });
-    changes.push(change(reason, [{ id, before: item.content, after }]));
-    return { id, name: item.name, remaining: body, topic: name };
+    return change(reason, [{ id, before: item.content, after }]);
   });
-  return { changes, transfers };
 }
 
 export function planDecisions(
@@ -351,17 +279,14 @@ export function planDecisions(
 ) {
   const consume = evidenceBatch(items, (x) => ({
     scope: x.agent_id,
-    historical: x.memory.use === 'archived' || x.memory.expired,
-    locked: x.memory.locked || !x.enabled,
-    pending: Boolean(x.memory.proposal || x.memory.pendingWith || x.memory.pendingProfile),
+    historical: x.memory.use === 'archived' || x.memory.expired || !x.enabled,
   }));
   function take(id: string) {
     const item = consume(id, items[0]?.agent_id);
-    if (!item)
-      throw new BadRequest('只能整理本次核对过、未锁定且没有待确认更改的有效记忆，不可重复选择。');
+    if (!item) throw new BadRequest('只能整理本次核对过的有效记忆，不可重复选择。');
     return item;
   }
-  const pending: Change[] = [];
+  let skipped = 0;
   const applied: Change[] = [];
   for (const d of decisions) {
     const primary = take(d.id);
@@ -404,16 +329,6 @@ export function planDecisions(
       (!d.brief || d.brief === m.brief)
     )
       continue;
-    const exact =
-      d.action === 'merge' &&
-      other.every(
-        (x) =>
-          x.memory.body === m.body &&
-          x.memory.source === m.source &&
-          x.memory.scope === m.scope &&
-          x.memory.brief === m.brief &&
-          (Boolean(m.scope) || key(x.name) === key(primary.name))
-      );
     const same = scope === m.scope && topic === primary.name;
     const explicit = Boolean(
       quote &&
@@ -434,16 +349,21 @@ export function planDecisions(
       body === m.body &&
       target !== subject &&
       (target === primary.name || target === primary.name + '规则' || target === m.body);
-    const shorten =
-      d.action === 'revise' &&
-      m.source === 'agent-inference' &&
-      !quote &&
-      body === m.body &&
-      Boolean(d.brief && directStatement(m.body, d.brief));
-    const safe =
-      !d.sensitive &&
-      same &&
-      (shorten || (!d.brief && ((exact && body === m.body) || clearWithdrawal)));
+    // Never turn a withdrawal into a positive rule or shorten away a condition.
+    const cancellation = target !== subject;
+    const unsafe =
+      d.sensitive ||
+      (quote && !directStatement(task.prompt, quote)) ||
+      (withdrawal ? !clearWithdrawal : cancellation) ||
+      (d.brief && !directStatement(body, d.brief)) ||
+      (d.action === 'archive' && m.source === 'user-explicit') ||
+      (other.some((x) => x.memory.source !== m.source) &&
+        other.some((x) => x.memory.body !== m.body)) ||
+      (body !== m.body && body.startsWith(m.body + '\n\n'));
+    if (unsafe) {
+      skipped++;
+      continue;
+    }
     const base = { task: task.id, session: task.session, operation: d.action, quote };
     const after = formatRecord({
       ...base,
@@ -479,9 +399,9 @@ export function planDecisions(
         }),
       })),
     ];
-    (safe ? applied : pending).push(change(d.reason, edits));
+    applied.push(change(d.reason, edits));
   }
-  return { pending, applied };
+  return { applied, skipped };
 }
 
 export function planWrite(
@@ -530,13 +450,10 @@ export function planWrite(
     quote,
     confidence: input.confidence,
   };
-  if (automated && selected?.memory.pendingProfile)
-    throw new BadRequest('该记忆已有核心设定建议，请先处理建议。');
   if (!selected) {
     if (automated && source === 'user-explicit' && !directStatement(prompt, quote))
       throw new BadRequest('请完整引用本轮用户表达偏好的原句，缺少上下文时暂不保存。');
-    if (automated && input.sensitive)
-      throw new BadRequest('涉及权限或有歧义的新记忆未保存，请先让用户确认。');
+    if (automated && input.sensitive) throw new BadRequest('涉及权限或有歧义的新记忆未保存。');
     if (
       log.deleted.includes(memoryHash(key(topic))) ||
       log.deleted.includes(memoryHash(incoming)) ||
@@ -563,16 +480,16 @@ export function planWrite(
     };
   }
   const m = selected.memory;
-  if (!selected.enabled || m.use === 'archived' || m.locked || m.proposal || m.pendingWith) {
+  if (!selected.enabled || m.use === 'archived' || m.expired) {
     if (!automated && !selected.enabled) return { item: selected };
-    throw new BadRequest('该记忆已停用、归档、锁定或有待确认更改，原文已保留。');
+    throw new BadRequest('该记忆已停用、归档或到期，原文已保留。');
   }
   if (
     m.scope !== (scope ?? m.scope) ||
     (input.use && input.use !== m.use) ||
     (input.expires_at && date(input.expires_at) !== m.expiresAt)
   )
-    throw new BadRequest('范围、用途或有效期发生变化，请通过整理建议核对。');
+    throw new BadRequest('范围、用途或有效期发生变化，请通过整理流程核对。');
   const replace = input.operation === 'replace';
   if (m.body === incoming || (!replace && m.body.split(/\n\s*\n/u).includes(incoming)))
     return { item: selected };
@@ -587,7 +504,7 @@ export function planWrite(
     throw new BadRequest('智能体推断不能覆盖用户明确要求。');
   if (!replace) throw new BadRequest('更新已有记忆时请提交完整修订内容，不能直接追加段落。');
   if (automated) {
-    const { applied, pending } = planDecisions(
+    const { applied } = planDecisions(
       items,
       [
         {
@@ -601,11 +518,8 @@ export function planWrite(
       ],
       { id: input.taskId!, session: input.source_session_id!, prompt }
     );
-    return {
-      item: selected,
-      edit: applied[0] ?? pending[0],
-      requiresReview: Boolean(pending.length),
-    };
+    if (!applied.length) throw new BadRequest('未能核实完整修订内容，已保留原记忆。');
+    return { item: selected, edit: applied[0] };
   }
   const body = incoming;
   const after = formatRecord({
@@ -621,5 +535,5 @@ export function planWrite(
   const edit = change(input.reason ?? '更新记忆', [
     { id: selected.id, before: selected.content, after },
   ]);
-  return { item: selected, edit, requiresReview: false };
+  return { item: selected, edit };
 }

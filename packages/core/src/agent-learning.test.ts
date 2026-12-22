@@ -82,7 +82,7 @@ describe('agent learning lifecycle', () => {
     expect(readDiscoAgentMemories(root)).toHaveLength(1);
     expect(review(root).organizationDue).toBe(false);
   });
-  it('loads a current summary with provenance and falls back to original records after an edit or disable', () => {
+  it('loads current rules even when a legacy summary claims the same fingerprint', () => {
     const root = fixture();
     update(root, 1);
     const seedLegacy = () => {
@@ -104,10 +104,8 @@ describe('agent learning lifecycle', () => {
     };
     seedLegacy();
     const options = { agentWorkspace: root, sessionWorkspace: path.join(root, 'sessions', 'one') };
-    expect(prepareDiscoAgentRuntimeContext(options).content).toContain('最新已验证的偏好');
-    expect(prepareDiscoAgentRuntimeContext(options).content).toContain(
-      '.disco/memory/preferences.md'
-    );
+    expect(prepareDiscoAgentRuntimeContext(options).content).not.toContain('最新已验证的偏好');
+    expect(prepareDiscoAgentRuntimeContext(options).content).toContain('有效信息 1');
     update(root, 2);
     const changed = prepareDiscoAgentRuntimeContext(options).content;
     expect(changed).toContain('有效信息 2');

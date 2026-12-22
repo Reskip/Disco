@@ -7,17 +7,7 @@ export type MemoryUse = 'active' | 'reference' | 'archived';
 
 export interface MemoryChange {
   id: string;
-  reason: string;
   at: string;
-  items: {
-    id: string;
-    topic: string;
-    scope: string;
-    name: string;
-    after: string;
-    brief?: string;
-    use: MemoryUse;
-  }[];
 }
 
 export interface AgentMemoryView {
@@ -26,15 +16,11 @@ export interface AgentMemoryView {
   scope: string;
   use: MemoryUse;
   source: 'user-explicit' | 'agent-inference' | 'unknown';
-  locked: boolean;
   expired: boolean;
   expiresAt?: string;
   successor?: string;
   revision: string;
   evidence: { at: string; session?: string; source: string; task?: string; quote?: string }[];
-  proposal?: MemoryChange;
-  pendingWith?: string;
-  pendingProfile?: string;
   undo?: MemoryChange;
 }
 
@@ -59,21 +45,11 @@ export interface ProfileSource {
   topic?: string;
 }
 
-export interface ProfileProposal {
-  transfers?: (ProfileSource & { name: string })[];
-  id: string;
-  content: string;
-  reason: string;
-  revision: string;
-}
-
 export interface AgentProfileView {
   field: 'identity' | 'responsibilities' | 'soul' | 'user_preferences';
   body: string;
   summary?: string;
   revision: string;
-  locked: boolean;
-  proposal?: ProfileProposal;
 }
 
 export interface AgentCapabilityEntry {
@@ -96,10 +72,9 @@ export interface AgentCapabilityEntry {
 export interface AgentCapabilityPatch {
   enabled?: boolean;
   content?: string;
-  action?: 'uninstall' | 'accept' | 'dismiss' | 'undo';
+  action?: 'uninstall' | 'undo';
   revision?: string;
   changeId?: string;
-  locked?: boolean;
   use?: MemoryUse;
   scope?: string;
   topic?: string;

@@ -31,7 +31,20 @@ export function memoryField(content: string, field: string): string | undefined 
 export function memoryProvenance(content: string): Record<string, unknown>[] {
   try {
     const rows: unknown = JSON.parse(memoryField(content, 'provenance') ?? '[]');
-    if (Array.isArray(rows)) return rows.filter((x) => x && typeof x === 'object');
+    if (Array.isArray(rows)) {
+      // Merging old documents carries technical references only, never origin
+      // classifications, scores, quoted conversation text or embedded notes.
+      return rows
+        .filter((x) => x && typeof x === 'object' && !Array.isArray(x))
+        .map(({ session_id, task_id, operation, recorded_at, content_hash, from }) => ({
+          session_id,
+          task_id,
+          operation,
+          recorded_at,
+          content_hash,
+          from,
+        }));
+    }
   } catch {
     /* Older files need not have structured provenance. */
   }
@@ -42,14 +55,13 @@ export function parseMemory(
   text: string,
   relativePath: string,
   now = Date.now()
-): AgentMemoryView & { topic: string; brief?: string } {
+): AgentMemoryView & { topic: string; retired: boolean } {
   const normalized = text.replace(/^\uFEFF/u, '');
   const stripped = normalized.slice(header(normalized)?.[0].length ?? 0).trim();
   const heading = stripped.match(/^#[ \t]+(.+)$/mu)?.[1]?.trim();
   const field = (name: string) => memoryField(normalized, name);
   const topic = field('topic') || heading || path.basename(relativePath, '.md');
   const body = stripped.replace(/^#[ \t]+[^\r\n]+(?:\r?\n|$)/u, '').trim();
-  const source = field('source');
   const status = field('status') ?? 'active';
   const expiresAt = field('expires_at');
   const expired = Boolean(expiresAt && !(Date.parse(expiresAt) > now));
@@ -59,30 +71,15 @@ export function parseMemory(
     body,
     scope: field('scope') ?? '',
     revision: memoryHash(normalized),
-    source: source === 'user-explicit' || source === 'agent-inference' ? source : 'unknown',
-    use:
-      expired || !['active', 'reference'].includes(status)
-        ? 'archived'
-        : status === 'active'
-          ? 'active'
-          : 'reference',
-    expired,
+    retired: expired || status !== 'active',
     expiresAt,
-    successor: field('successor'),
     brief: brief && field('brief_for') === memoryHash(body) ? brief : undefined,
-    evidence: memoryProvenance(text).map((row) => ({
-      quote: typeof row.quote === 'string' ? row.quote : undefined,
-      at: String(row.recorded_at ?? ''),
-      source: String(row.source ?? 'unknown'),
-      session: typeof row.session_id === 'string' ? row.session_id : undefined,
-      task: typeof row.task_id === 'string' ? row.task_id : undefined,
-    })),
   };
 }
 
-export function memoryAvailable(record: AgentMemoryView) {
+export function memoryAvailable(record: AgentMemoryView & { retired?: boolean }) {
   return (
-    record.use === 'active' &&
+    !record.retired &&
     Boolean(record.body.replace(/^#+[ \t]+.*$/gmu, '').trim()) &&
     record.body !== '尚未记录。'
   );
@@ -94,15 +91,9 @@ export function preferenceBlock(preferences: string) {
 
 export function memoryBlock(
   topic: string,
-  item: Pick<AgentMemoryView, 'source' | 'expiresAt' | 'scope' | 'body'>
+  item: Pick<AgentMemoryView, 'expiresAt' | 'scope' | 'body'>
 ) {
-  const source =
-    item.source === 'agent-inference'
-      ? '智能体推断，不构成授权'
-      : item.source === 'user-explicit'
-        ? '用户明确'
-        : '来源待核实';
-  const until = item.expiresAt ? `，有效至${item.expiresAt}` : '';
+  const until = item.expiresAt ? ` · 有效至${item.expiresAt}` : '';
   const scope = item.scope ? ` · ${item.scope}` : '';
-  return `（${source}${until}）\n### ${topic}${scope}\n\n${item.body}`;
+  return `### ${topic}${scope}${until}\n\n${item.body}`;
 }

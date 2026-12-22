@@ -3,8 +3,6 @@ import type { AgentID } from './id';
 
 export type AgentCapabilityKind = 'profile' | 'memory' | 'skill';
 
-export type MemoryUse = 'active' | 'reference' | 'archived';
-
 export interface MemoryChange {
   id: string;
   at: string;
@@ -14,13 +12,8 @@ export interface AgentMemoryView {
   brief?: string;
   body: string;
   scope: string;
-  use: MemoryUse;
-  source: 'user-explicit' | 'agent-inference' | 'unknown';
-  expired: boolean;
   expiresAt?: string;
-  successor?: string;
   revision: string;
-  evidence: { at: string; session?: string; source: string; task?: string; quote?: string }[];
   undo?: MemoryChange;
 }
 
@@ -28,7 +21,7 @@ export interface MemoryDecision {
   /** Stable capability id, never a path supplied by the model. */
   id: string;
   brief?: string;
-  action: 'revise' | 'merge' | 'archive' | 'withdraw';
+  action: 'revise' | 'merge' | 'remove' | 'withdraw' | 'disable';
   absorb?: string[];
   content?: string;
   topic?: string;
@@ -46,7 +39,7 @@ export interface ProfileSource {
 }
 
 export interface AgentProfileView {
-  field: 'identity' | 'responsibilities' | 'soul' | 'user_preferences';
+  field: 'identity' | 'responsibilities' | 'soul';
   body: string;
   summary?: string;
   revision: string;
@@ -75,7 +68,6 @@ export interface AgentCapabilityPatch {
   action?: 'uninstall' | 'undo';
   revision?: string;
   changeId?: string;
-  use?: MemoryUse;
   scope?: string;
   topic?: string;
   expiresAt?: string | null;
@@ -90,14 +82,11 @@ export interface AgentMemoryUpsertInput {
   target_id?: string;
   fingerprint?: string;
   scope?: string;
-  use?: 'active' | 'reference';
   expires_at?: string;
   quote?: string;
   taskId?: string;
   reason?: string;
   sensitive?: boolean;
-  source?: 'user-explicit' | 'agent-inference';
-  confidence?: number;
   source_session_id?: string | null;
   /** Reject replacing a topic changed since it was inspected. */
   expected_updated_at?: string;

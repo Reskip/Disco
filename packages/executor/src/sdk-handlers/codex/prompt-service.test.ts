@@ -318,7 +318,7 @@ describe('Codex generated output discovery', () => {
     expect(agentText).toContain('默认目标是当前智能体');
     expect(agentText).toContain('使用 Disco 托管记忆方法');
     expect(agentText).toContain('不要通过 Shell 直接修改长期记忆文件');
-    expect(agentText).toContain('用户明确表达的稳定偏好');
+    expect(agentText).toContain('整理出的记忆同等使用，不区分来源或置信度');
     expect(agentText).toContain('携带 expectedUpdatedAt 更新');
     expect(agentText).toContain('所有唯一编号 checkedIds 和 decisions');
     expect(agentText).toContain('按对象、适用任务、时间和证据比较语义');

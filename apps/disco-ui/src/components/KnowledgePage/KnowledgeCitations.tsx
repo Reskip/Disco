@@ -264,7 +264,13 @@ export function Quotation({
         overflowWrap: 'anywhere',
       }}
     >
-      <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', lineHeight: 1.85 }}>
+      <Typography.Paragraph
+        style={{
+          whiteSpace: 'pre-wrap',
+          fontSize: 'var(--disco-reading-size)',
+          lineHeight: 'var(--disco-reading-line)',
+        }}
+      >
         {number && <Typography.Text type="secondary">[{number}] </Typography.Text>}
         {text ? excerptText(text) : '正在核对原文…'}
       </Typography.Paragraph>

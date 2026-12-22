@@ -3,7 +3,7 @@ import type { ThemeConfig } from 'antd';
 import { theme } from 'antd';
 import type React from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { discoColors } from './discoColors';
+import { discoColors, discoFontFamily } from './discoColors';
 
 const { darkAlgorithm, defaultAlgorithm } = theme;
 
@@ -143,8 +143,7 @@ export function discoTheme(
       controlHeight: 34,
       fontSize: 14,
       lineHeight: 1.5,
-      fontFamily:
-        "'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, Arial, sans-serif",
+      fontFamily: discoFontFamily,
     },
     components: {
       Button: {

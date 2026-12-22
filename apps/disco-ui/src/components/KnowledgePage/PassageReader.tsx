@@ -224,8 +224,8 @@ export function PassageContent({
                     style={{
                       marginBlock: 22,
                       overflowWrap: 'anywhere',
-                      lineHeight: 1.75,
-                      fontSize: inline ? 15 : 16,
+                      lineHeight: 'var(--disco-reading-line)',
+                      fontSize: 'var(--disco-reading-size)',
                       marginInlineStart: mine ? 'auto' : 0,
                       maxWidth: mine ? '91%' : '100%',
                       width: mine ? 'fit-content' : undefined,

@@ -862,7 +862,7 @@ const MessageBlockInner: React.FC<MessageBlockProps> = ({
       >
         <div
           style={{
-            fontSize: 11,
+            fontSize: token.fontSizeSM,
             fontWeight: 600,
             color: token.colorWarning,
             marginBottom: 4,

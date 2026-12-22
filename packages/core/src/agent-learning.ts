@@ -51,7 +51,7 @@ export type AgentLearningReviewResult = AgentLearningStatus & {
   reviewed?: boolean;
   nextCursor?: number;
   total?: number;
-  recall?: { topic: string; source: string; scope?: string; expiresAt?: string; content: string };
+  recall?: { topic: string; scope?: string; expiresAt?: string; content: string };
   topics?: { id: string; topic: string; scope: string }[];
   applied?: number;
   skipped?: number;
@@ -67,10 +67,7 @@ export type AgentLearningReviewResult = AgentLearningStatus & {
     topic: string;
     scope: string;
     updatedAt: string;
-    use: string;
-    source: string;
     expiresAt?: string;
-    evidence: string[];
   }[];
 };
 

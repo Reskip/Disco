@@ -255,6 +255,7 @@ describe('WorkspaceSettingsModal', () => {
         <LocaleProvider>
           <WorkspaceSettingsModal
             open
+            initialTab="security"
             currentUser={ADMIN}
             users={[ADMIN]}
             onClose={onClose}
@@ -265,20 +266,21 @@ describe('WorkspaceSettingsModal', () => {
       </AntApp>
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: /账号与安全/ }));
-    fireEvent.click(screen.getByRole('button', { name: '编辑登录密码' }));
+    fireEvent.click(await screen.findByLabelText('编辑登录密码'));
     fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'new-password-123' } });
     fireEvent.change(screen.getByLabelText('确认新密码'), {
       target: { value: 'new-password-123' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '更新密码' }));
-    fireEvent.click(await screen.findByRole('button', { name: '确认更新' }));
+    fireEvent.click(screen.getByText('更新密码'));
+    expect(onUpdateUser).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText('确认更新'));
 
-    await waitFor(() =>
-      expect(onUpdateUser).toHaveBeenCalledWith('admin-1', { password: 'new-password-123' })
-    );
+    await waitFor(() => expect(onLogout).toHaveBeenCalledTimes(1));
+    expect(onUpdateUser).toHaveBeenCalledExactlyOnceWith('admin-1', {
+      password: 'new-password-123',
+    });
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onLogout).toHaveBeenCalledTimes(1);
+    expect(onUpdateUser).toHaveBeenCalledBefore(onLogout);
   });
 
   it('展示两种来源的技能，并允许超级管理员启停可用技能', async () => {

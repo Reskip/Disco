@@ -1123,8 +1123,8 @@
         "id": "DAEMON-FS-CAP-218",
         "symbol": "rmSync",
         "local": "rmSync",
-        "operation": "call:rmSync@remove#1",
-        "rationale": "Deletes only a previously discovered removable self-generated skill directory after owner authorization."
+        "operation": "call:rmSync@finishWrites#1",
+        "rationale": "Unlinks one owned memory file resolved from discovery after verifying the journal ID and old content. Never accepts a model path or recursively deletes."
       },
       {
         "id": "DAEMON-FS-CAP-252",
@@ -1193,7 +1193,7 @@
         "id": "DAEMON-FS-CAP-262",
         "symbol": "lstatSync",
         "local": "lstatSync",
-        "operation": "call:lstatSync@authorizedAgent#1",
+        "operation": "call:lstatSync@checkAgentFiles#1",
         "rationale": "Rejects linked roots, manifests, and memory ledgers before scaffold or recovery."
       },
       {
@@ -1220,6 +1220,20 @@
         "symbol": "readFileSync",
         "local": "readFileSync",
         "operation": "call:readFileSync@ensureAgentProfileScaffoldForWorkspace#1"
+      },
+      {
+        "id": "DAEMON-FS-SERVICES-AGENT-CAPABILITIES-003",
+        "symbol": "lstatSync",
+        "local": "lstatSync",
+        "operation": "call:lstatSync@ensureAgentProfileScaffoldForWorkspace#1",
+        "rationale": "Rejects a non-file or link at the content-addressed migration destination in the owned memory directory."
+      },
+      {
+        "id": "DAEMON-FS-SERVICES-AGENT-CAPABILITIES-004",
+        "symbol": "readFileSync",
+        "local": "readFileSync",
+        "operation": "call:readFileSync@ensureAgentProfileScaffoldForWorkspace#2",
+        "rationale": "Verifies already imported preference content before retiring the old profile field on a retry."
       },
       {
         "id": "DAEMON-FS-CAP-268",

@@ -63,7 +63,7 @@ export const SystemMessage: React.FC<SystemMessageProps> = ({
                   aria-expanded={rawExpanded}
                   aria-controls={detailsId}
                   style={{
-                    fontSize: 11,
+                    fontSize: token.fontSizeSM,
                     color: token.colorTextQuaternary,
                     padding: '0 4px',
                     height: 'auto',
@@ -76,7 +76,7 @@ export const SystemMessage: React.FC<SystemMessageProps> = ({
                   <pre
                     id={detailsId}
                     style={{
-                      fontSize: 11,
+                      fontSize: token.fontSizeSM,
                       color: token.colorTextQuaternary,
                       fontFamily: 'monospace',
                       margin: `${token.sizeUnit / 2}px 0 0 0`,

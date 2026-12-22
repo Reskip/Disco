@@ -1146,7 +1146,7 @@ export const AutocompleteTextarea = React.forwardRef<
                 {isCommand && 'source' in item && (
                   <Text
                     style={{
-                      fontSize: token.fontSizeSM - 1,
+                      fontSize: token.fontSizeSM,
                       color: token.colorTextDescription,
                       flexShrink: 0,
                     }}

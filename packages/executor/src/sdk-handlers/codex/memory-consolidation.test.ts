@@ -43,8 +43,8 @@ const decision = {
   sections: [{ label: '', text: '周末除外。' }],
 };
 const retire = {
-  personalBasis: 'reference',
-  action: 'archive',
+  personalBasis: 'obsolete',
+  action: 'remove',
   sources: [1],
   reason: '资料',
   title: '',
@@ -66,7 +66,7 @@ describe('one-pass reading of imported memories', () => {
       fingerprint: 'old',
       decisions: [
         { id: 'current', content: '周末除外。' },
-        { id: 'original', action: 'archive' },
+        { id: 'original', action: 'remove' },
       ],
     });
   });
@@ -93,13 +93,26 @@ describe('one-pass reading of imported memories', () => {
     );
     expect(withCondition.decisions?.[1]?.content).toBe('**改约时**　优先上午。');
   });
-  it('keeps incomplete, repeated, cross-source plans out of the live library', async () => {
+  it('keeps incomplete, repeated or inconsistent plans out of the live library', async () => {
     const snap = await get();
+    expect(editorialInput(snap)).not.toMatch(/user-explicit|agent-inference/);
+    const merge = { ...decision, action: 'merge', sources: [1, 2] };
+    const merged = await consolidateSnapshot(snap, async () => JSON.stringify({ groups: [merge] }));
+    expect(merged.decisions?.[0]?.absorb).toEqual(['current']);
+    await expect(
+      consolidateSnapshot(
+        snap,
+        vi
+          .fn()
+          .mockResolvedValueOnce(JSON.stringify({ groups: [merge] }))
+          .mockResolvedValueOnce(JSON.stringify({ groups: [retire, decision] }))
+      )
+    ).rejects.toThrow(/删除决定/);
     for (const groups of [
       [retire],
       [retire, retire],
-      [retire, { ...retire, sources: [2] }],
-      [{ ...decision, action: 'merge', sources: [1, 2] }],
+      [retire, { ...retire, sources: [2], title: '不能删除' }],
+      [{ ...decision, action: 'merge', sources: [1, 1] }],
       [retire, { ...decision, sections: [] }],
       [retire, { ...decision, sections: [{ label: '', text: '  ' }] }],
       [
@@ -112,7 +125,7 @@ describe('one-pass reading of imported memories', () => {
           ],
         },
       ],
-      [retire, { ...decision, personalBasis: 'reference' }],
+      [retire, { ...decision, personalBasis: 'obsolete' }],
     ])
       await expect(
         consolidateSnapshot(snap, async () => JSON.stringify({ groups }))

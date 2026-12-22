@@ -53,7 +53,7 @@ export function buildBashDescriptionNode(
           {bashDesc}
         </Typography.Text>
       )}
-      <Typography.Text code ellipsis style={{ fontSize: token.fontSizeSM - 1 }}>
+      <Typography.Text code ellipsis style={{ fontSize: token.fontSizeSM }}>
         {truncatedCmd}
       </Typography.Text>
     </span>

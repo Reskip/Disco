@@ -10,9 +10,8 @@ import type {
   AgentCapabilityEntry,
   AgentCapabilityPatch,
   AgentMemoryView,
-  MemoryUse,
 } from '@disco/core/types';
-import { Button, Empty, Flex, Input, Popconfirm, Select, Spin, Switch, Typography } from 'antd';
+import { Button, Empty, Flex, Input, Popconfirm, Spin, Switch, Typography } from 'antd';
 import { useState } from 'react';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 
@@ -22,13 +21,8 @@ type Patch = (
   data: AgentCapabilityPatch,
   options?: { silent?: boolean }
 ) => Promise<boolean>;
-const labels = {
-  active: '常用记忆',
-  reference: '按需资料',
-  archived: '历史记录',
-  disabled: '已停用',
-};
-const groups = ['active', 'reference', 'archived', 'disabled'] as const;
+const labels = { active: '常用记忆', disabled: '已停用' };
+const groups = ['active', 'disabled'] as const;
 const formatTime = (time?: string) =>
   time && Number.isFinite(Date.parse(time))
     ? new Date(time).toLocaleDateString('zh-CN', {
@@ -37,7 +31,7 @@ const formatTime = (time?: string) =>
         day: 'numeric',
       })
     : '';
-const groupOf = (entry: Entry) => (!entry.enabled ? 'disabled' : entry.memory.use);
+const groupOf = (entry: Entry) => (entry.enabled ? 'active' : 'disabled');
 // Imported notes can carry source labels inside the prose as well as the
 // structured metadata. Preserve the editable text and any following caveats.
 function readingText(name: string, text: string) {
@@ -63,7 +57,6 @@ const preview = ({ name, memory: m }: Entry) =>
 
 function Reader({
   entry,
-  all,
   busy,
   onPatch,
   onDelete,
@@ -73,7 +66,6 @@ function Reader({
   setEditing,
 }: {
   entry: Entry;
-  all: Entry[];
   busy: boolean;
   onPatch: Patch;
   onDelete: (item: AgentCapabilityEntry) => Promise<void>;
@@ -86,19 +78,16 @@ function Reader({
   const [body, setBody] = useState(m.body);
   const [topic, setTopic] = useState(entry.name);
   const [scope, setScope] = useState(m.scope);
-  const [use, setUse] = useState<MemoryUse>(m.use);
   const expiryDay =
     m.expiresAt && Number.isFinite(Date.parse(m.expiresAt))
       ? new Date(m.expiresAt).toLocaleDateString('sv-SE')
       : '';
   const [expires, setExpires] = useState(expiryDay);
-  const successor = all.find((x) => x.id === m.successor);
   const save = (patch: AgentCapabilityPatch) => onPatch(entry, { ...patch, revision: m.revision });
   const reset = () => {
     setBody(m.body);
     setTopic(entry.name);
     setScope(m.scope);
-    setUse(m.use);
     setExpires(expiryDay);
     setEditing(false);
   };
@@ -109,7 +98,7 @@ function Reader({
         : expires
           ? new Date(expires + 'T23:59:59').toISOString()
           : null;
-    if (await save({ topic, scope, use, expiresAt, content: body })) {
+    if (await save({ topic, scope, expiresAt, content: body })) {
       setEditing(false);
       select(entry.id);
     }
@@ -126,22 +115,16 @@ function Reader({
           icon={<ArrowLeftOutlined />}
           onClick={back}
         />
-        <Typography.Text className="memory-kind" type="secondary">
-          {labels[m.use]}
-        </Typography.Text>
+        {!editing && <Typography.Title level={4}>{entry.name}</Typography.Title>}
         <Flex align="center" gap="small" style={{ marginInlineStart: 'auto' }}>
-          {m.use !== 'archived' && (
-            <>
-              <Typography.Text type="secondary">{entry.enabled ? '启用' : '停用'}</Typography.Text>
-              <Switch
-                size="small"
-                aria-label="启用记忆"
-                checked={entry.enabled}
-                disabled={busy || editing}
-                onChange={(enabled) => void save({ enabled })}
-              />
-            </>
-          )}
+          <Typography.Text type="secondary">{entry.enabled ? '启用' : '停用'}</Typography.Text>
+          <Switch
+            size="small"
+            aria-label="启用记忆"
+            checked={entry.enabled}
+            disabled={busy || editing}
+            onChange={(enabled) => void save({ enabled })}
+          />
           {m.undo && !editing && (
             <Button
               size="small"
@@ -200,20 +183,6 @@ function Reader({
               />
             </label>
             <Flex gap="small" wrap>
-              <label htmlFor="memory-use">
-                用途
-                <Select
-                  id="memory-use"
-                  aria-label="记忆用途"
-                  value={use}
-                  disabled={Boolean(m.successor)}
-                  onChange={setUse}
-                  options={(['active', 'reference', 'archived'] as const).map((value) => ({
-                    value,
-                    label: labels[value],
-                  }))}
-                />
-              </label>
               <label htmlFor="memory-expiry">
                 有效至（可选）
                 <Input
@@ -262,18 +231,11 @@ function Reader({
         </>
       ) : (
         <div className="memory-scroll">
-          <Typography.Title level={4}>{entry.name}</Typography.Title>
           <div className="memory-byline">
             {formatTime(entry.updated_at)} 更新
             {m.expiresAt ? ' · ' + formatTime(m.expiresAt) + ' 到期' : ''}
           </div>
           {m.scope && <div className="memory-scope">适用范围　{m.scope}</div>}
-          {successor && (
-            <Button type="link" onClick={() => select(successor.id)}>
-              已并入
-              {successor.name}
-            </Button>
-          )}
           <article>
             <MarkdownRenderer
               content={readingText(entry.name, m.body) || '暂无整理后的正文。'}
@@ -286,7 +248,6 @@ function Reader({
   );
 }
 export function MemoryPanel({
-  legacy,
   entries,
   loading,
   busyId,
@@ -294,7 +255,6 @@ export function MemoryPanel({
   onPatch,
   onDelete,
 }: {
-  legacy?: React.ReactNode;
   entries: AgentCapabilityEntry[];
   loading: boolean;
   busyId: string | null;
@@ -354,15 +314,12 @@ export function MemoryPanel({
             onClick={onRefresh}
           />
         </div>
-        {legacy}
         {loading && <Spin />}
         {rows.map(
           ({ group, items }) =>
             items.length > 0 && (
               <section key={group}>
-                <div className="memory-group">
-                  {labels[group]} · {items.length}
-                </div>
+                <div className="memory-group">{labels[group]}</div>
                 {items.map((x) => (
                   <button
                     key={x.id}
@@ -379,7 +336,6 @@ export function MemoryPanel({
                       <strong>{x.name}</strong>
                       <small>{preview(x)}</small>
                     </span>
-                    {x.memory.expired ? <em>到期</em> : null}
                   </button>
                 ))}
               </section>
@@ -396,7 +352,6 @@ export function MemoryPanel({
         <Reader
           key={selected.id + selected.memory.revision}
           entry={selected}
-          all={all}
           onPatch={onPatch}
           onDelete={onDelete}
           busy={busy}

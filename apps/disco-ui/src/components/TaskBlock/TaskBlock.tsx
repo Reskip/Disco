@@ -796,7 +796,7 @@ export const TaskBlock = React.memo<TaskBlockProps>(
             )}
             {task.model && task.model !== sessionModel && <ModelPill model={task.model} />}
             {task.report && (
-              <Tag icon={<FileTextOutlined />} color="green" style={{ fontSize: 11 }}>
+              <Tag icon={<FileTextOutlined />} color="green" style={{ fontSize: token.fontSizeSM }}>
                 报告
               </Tag>
             )}

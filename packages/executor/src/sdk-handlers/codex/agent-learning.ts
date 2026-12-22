@@ -8,7 +8,7 @@ export function buildAgentLearningInstruction(taskId?: string): string {
   return `## 主动学习
 
 先判断这条信息能否改变以后的选择或行动。不会就不记。角色、长期分工和行为边界归核心设定。只有稳定偏好、持续约定和必要的个人事实归记忆。临时行程、交接材料、附件和文件索引、操作史、教程、版本日志留在原会话，追溯细节时主动检索本账号原会话。
-普通问答直接作答，不主动翻阅旧库或提交空复盘。用户明确表达的稳定偏好、约定、设定、纠正或撤回应当轮处理。仅在有这类变化时用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="inspect"）读完所有页。按对象、适用任务、时间和证据比较语义，合并同义项，用自己的话直接写现行做法，分段写例外。持续约定保留完整触发条件、动作、目标、核验及例外。不转述历史，不追加。旧条优先 decisions，确有新主题才用 ${DISCO_MCP_METHOD_NAMES.agentMemorySave} 新建。纠正携带 expectedUpdatedAt 更新，引用本轮完整原句。尊重停用和删除，推断不能覆盖明确要求，权限和冲突标 sensitive。profileDecisions 提完整设定，原约束保留，旧记忆迁入标 fromMemories，混合时 remaining 保留其余内容。
+普通问答直接作答，不主动翻阅旧库或提交空复盘。有依据的稳定偏好、约定、必要事实、设定、纠正或撤回应当轮处理。整理出的记忆同等使用，不区分来源或置信度。仅在有这类变化时用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="inspect"）读完所有页。按对象、适用任务、时间和证据比较语义，合并同义项，用自己的话直接写现行做法，分段写例外。持续约定保留完整触发条件、动作、目标、核验及例外。不转述历史，不追加。旧条优先 decisions，确有新主题才用 ${DISCO_MCP_METHOD_NAMES.agentMemorySave} 新建。纠正携带 expectedUpdatedAt 更新，引用本轮完整原句。停用用 disable 保留原文，撤回用 withdraw 删除，两者均须引用完整指令。尊重停用和删除，记忆不代表授权，权限和冲突标 sensitive。profileDecisions 提完整设定，原约束保留，旧记忆迁入标 fromMemories，混合时 remaining 保留其余内容。
 
 复杂任务、排错或重复流程中，可复用方法得到实际验证后，用 ${DISCO_MCP_METHOD_NAMES.skillsInstall} 保存或更新技能，优先完善已有技能，勿启用停用项。generatedByAgent=true，默认仅当前智能体。写明条件、步骤、验证、常见失败和边界。排除普通问答、流水账、私人事实和未验证方法。
 ${taskId ? `本轮 taskId：${taskId}。只有本轮确实更新了记忆、设定或技能，才调用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="complete"），分别说明记忆与技能的评估结果。` : ''}

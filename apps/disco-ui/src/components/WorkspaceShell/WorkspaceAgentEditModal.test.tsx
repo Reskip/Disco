@@ -47,11 +47,7 @@ describe('WorkspaceAgentEditModal', () => {
       memory: {
         scope: '工作日',
         body: '# 通知\n来源：内部摘录。仅在工作日。\n完成后汇报',
-        source: 'user-explicit' as const,
-        use: 'active' as const,
-        expired: false,
         revision: 'rev',
-        evidence: [{ source: 'user-explicit', at: agent.updated_at, quote: '完成后告诉我。' }],
       },
     };
     const patch = vi.fn().mockResolvedValue(true);
@@ -66,7 +62,8 @@ describe('WorkspaceAgentEditModal', () => {
                 ...entry,
                 id: 'r',
                 name: '手册',
-                memory: { ...entry.memory, use: 'reference', body: '另一段文字' },
+                enabled: false,
+                memory: { ...entry.memory, body: '另一段文字' },
               },
             ]}
             loading={false}
@@ -78,13 +75,23 @@ describe('WorkspaceAgentEditModal', () => {
         </AntApp>
       </ConfigProvider>
     );
-    expect(screen.getByText(/按需资料 · 1/)).toBeVisible();
+    expect(screen.getByText('已停用')).toBeVisible();
+    expect(screen.getByText('常用记忆')).toBeVisible();
+    expect(screen.queryByText(/按需资料|历史记录|早期用户偏好/)).toBeNull();
+    fireEvent.click(screen.getByText('手册'));
+    expect(screen.getByRole('switch', { name: '启用记忆' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('switch', { name: '启用记忆' }));
+    expect(patch).toHaveBeenCalledWith(expect.objectContaining({ id: 'r' }), {
+      enabled: true,
+      revision: 'rev',
+    });
     fireEvent.change(screen.getByLabelText('搜索记忆'), { target: { value: '汇报' } });
     expect(screen.queryByText('手册')).toBeNull();
     expect(screen.queryByText(/provenance/)).toBeNull();
     expect(screen.queryByText(/来源记录|完成后告诉我|内部摘录|展开完整内容/)).toBeNull();
     expect(screen.getByText(/仅在工作日/)).toBeVisible();
     fireEvent.click(screen.getByLabelText('编辑通知'));
+    expect(screen.queryByLabelText('记忆用途')).toBeNull();
     expect(screen.getByLabelText('记忆正文')).toHaveValue(entry.memory.body);
     fireEvent.change(screen.getByLabelText('记忆正文'), { target: { value: '汇报一次' } });
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/u }));
@@ -264,7 +271,6 @@ describe('WorkspaceAgentEditModal', () => {
         name: '校对',
         memory: {
           body: '校对标点，默认全角。',
-          use: 'active',
           scope: '',
           undo: { id: 'recent', at: agent.updated_at },
           revision: 'v1',
@@ -291,9 +297,11 @@ describe('WorkspaceAgentEditModal', () => {
     expect(await screen.findByLabelText('编辑身份')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: /长期职责/u }));
     expect(await screen.findByText('负责文字校对', { selector: 'p' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: '长期职责', level: 4 })).toBeVisible();
+    expect(screen.getByRole('heading', { name: '职责摘要', level: 5 })).toBeVisible();
     expect(screen.queryByRole('textbox')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: '长期记忆' }));
-    expect(await screen.findByText('常用记忆 · 1')).toBeVisible();
+    expect(await screen.findByText('常用记忆')).toBeVisible();
     expect(screen.getByLabelText('撤销上次修改')).toBeVisible();
     expect(screen.queryByText(/新任务会参考|参与后续任务|待确认|锁定/)).toBeNull();
     expect(patch).not.toHaveBeenCalled();

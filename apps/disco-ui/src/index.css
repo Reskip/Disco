@@ -1,10 +1,20 @@
 /* biome-ignore-all lint/plugin/noFirstPartyCss: global resets, accessibility motion, keyframes, and third-party semantic integrations require selectors */
-/* Import Inter font from Bunny Fonts CDN (privacy-friendly, GDPR compliant) */
-/* Weights: 400 (regular), 500 (medium), 600 (semibold) */
-/* Total size: ~75KB for Latin subset, cached across sites */
-@import url("https://fonts.bunny.net/css?family=inter:400,500,600&display=swap");
+/* The reading scale is also used by portalled dialogs outside .disco-workspace-app. */
+:root {
+  --disco-reading-size: 15px;
+  --disco-reading-line: 24px;
+}
 
-/* Global styles for Disco UI */
+@media (max-width: 840px), (max-width: 960px) and (max-height: 500px) {
+  :root {
+    --disco-reading-size: 16px;
+    --disco-reading-line: 25px;
+  }
+}
+
+:where(button, input, textarea, select) {
+  font-family: inherit;
+}
 
 /* Tapping a control must not magnify the app. Keep native scrolling and
    component touch gestures, but prevent double-tap zoom on controls. */
@@ -68,7 +78,7 @@
 
 .disco-filing-notice {
   color: var(--ant-color-text-quaternary);
-  font-size: 11px;
+  font-size: var(--ant-font-size-sm, 12px);
   line-height: 1.5;
   text-align: center;
 }

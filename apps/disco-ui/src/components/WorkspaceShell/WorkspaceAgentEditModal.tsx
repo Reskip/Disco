@@ -57,14 +57,12 @@ const PROFILE_LABELS: Record<string, string> = {
   '.disco/IDENTITY.md': '身份',
   '.disco/RESPONSIBILITIES.md': '长期职责',
   '.disco/SOUL.md': '性格与原则',
-  '.disco/USER.md': '用户偏好',
 };
 
 const hints: Record<string, string> = {
   identity: '说明智能体扮演的角色和定位。',
   responsibilities: '补充长期分工和职责边界。名称与职责摘要可在基础资料里修改。',
   soul: '说明智能体应怎样沟通、判断和做事。',
-  user_preferences: '早期记录的用户偏好，仍会随长期记忆一起使用。',
 };
 
 function documentParts(entry: AgentCapabilityEntry | null) {
@@ -177,7 +175,9 @@ function AgentDocumentManager({
                 <span>
                   <strong>{entryLabel(entry)}</strong>
                   <small>
-                    {entry.description || (entry.profile && hints[entry.profile.field])}
+                    {entry.profile?.summary ||
+                      entry.description ||
+                      (entry.profile && hints[entry.profile.field])}
                   </small>
                 </span>
                 {!entry.enabled && <em>停用</em>}
@@ -201,7 +201,7 @@ function AgentDocumentManager({
                 返回列表
               </Button>
               <div className="disco-agent-document-title">
-                <Typography.Title level={5}>{entryLabel(selected)}</Typography.Title>
+                <Typography.Title level={4}>{entryLabel(selected)}</Typography.Title>
               </div>
               <div className="disco-agent-document-enable">
                 <span>{selected.enabled ? '启用' : '停用'}</span>
@@ -260,7 +260,7 @@ function AgentDocumentManager({
               <article key={selected.id} className="disco-document-reader">
                 {profile?.summary && (
                   <>
-                    <Typography.Text type="secondary">{summaryLabel}</Typography.Text>
+                    <h5>{summaryLabel}</h5>
                     <p className="disco-document-summary">{profile.summary}</p>
                   </>
                 )}
@@ -433,7 +433,6 @@ export function WorkspaceAgentEditModal({
     setActiveTab('basic');
     setEmojiPickerOpen(false);
     setDeleteConfirmation('');
-    setLegacyOpen(false);
     setPendingSkillUninstall(null);
     setSkillUninstallConfirmation('');
   }, [agentId, open]);
@@ -492,7 +491,7 @@ export function WorkspaceAgentEditModal({
         })) as AgentCapabilityEntry;
         if (previousVersion !== listVersion.current) return false;
         setEntries((previous) => previous.map((item) => (item.id === entry.id ? updated : item)));
-        if (entry.memory && (patch.action || entry.memory.successor)) await loadEntries();
+        if (entry.memory && patch.action) await loadEntries();
         if (!options?.silent) showSuccess(patch.action === 'undo' ? '已撤销' : '已保存');
         return true;
       } catch (error) {
@@ -565,18 +564,9 @@ export function WorkspaceAgentEditModal({
   }, [agent, client, pendingSkillUninstall, showError, showSuccess, skillUninstallConfirmation]);
 
   const profileTab = '核心设定';
-  const legacy = entries.find((e) => e.profile?.field === 'user_preferences' && e.profile.body);
-  const [legacyOpen, setLegacyOpen] = useState(false);
   const documentPanel = (kind: AgentCapabilityKind) =>
     kind === 'memory' ? (
       <MemoryPanel
-        legacy={
-          legacy ? (
-            <Button type="text" disabled={busyId !== null} onClick={() => setLegacyOpen(true)}>
-              查看早期用户偏好
-            </Button>
-          ) : undefined
-        }
         key={agent?.agent_id}
         entries={entries}
         loading={loading}
@@ -588,7 +578,7 @@ export function WorkspaceAgentEditModal({
     ) : (
       <AgentDocumentManager
         kind={kind}
-        entries={entries.filter((e) => e.relative_path !== '.disco/USER.md')}
+        entries={entries}
         loading={loading}
         busyId={busyId}
         onRefresh={() => void loadEntries()}
@@ -845,28 +835,6 @@ export function WorkspaceAgentEditModal({
           ]}
         />
       </Modal>
-      {legacy && (
-        <Modal
-          title="早期用户偏好"
-          open={open && legacyOpen}
-          onCancel={() => setLegacyOpen(false)}
-          footer={null}
-          width={760}
-          destroyOnHidden
-        >
-          <div style={{ height: 'min(420px,60dvh)' }}>
-            <AgentDocumentManager
-              kind="profile"
-              entries={[legacy]}
-              loading={loading}
-              busyId={busyId}
-              onRefresh={() => void loadEntries()}
-              onPatch={patchEntry}
-              onDelete={deleteEntry}
-            />
-          </div>
-        </Modal>
-      )}
       <Modal
         getContainer={getDiscoPortalContainer}
         title={`卸载技能 · ${pendingSkillUninstall?.name ?? ''}`}

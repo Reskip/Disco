@@ -158,7 +158,8 @@
   gap: 8px;
 }
 .home-tools strong {
-  font-size: 22px;
+  font-size: var(--ant-font-size-heading-4);
+  line-height: 1.4;
   letter-spacing: -0.02em;
   margin-right: 8px;
 }
@@ -189,11 +190,11 @@
   gap: 6px;
   align-items: center;
   justify-content: space-between;
-  font-size: 18px;
+  font-size: var(--ant-font-size-lg);
   min-height: 32px;
 }
 .home-shelf-title .ant-typography {
-  font-size: 16px;
+  font-size: inherit;
   flex: 1;
 }
 .home-shelf .ant-input-affix-wrapper,
@@ -446,7 +447,7 @@
 }
 @container (max-width: 860px) {
   .home-tools strong {
-    font-size: 18px;
+    font-size: var(--ant-font-size-lg);
     margin-right: 0;
   }
   .home-tools > div {
@@ -457,16 +458,6 @@
   }
 }
 @container (max-width: 520px) {
-  .home-tools strong {
-    font-size: 16px;
-    margin-right: 0;
-  }
-  .home-tools > div {
-    gap: 0;
-  }
-  .home-tools .ant-btn {
-    padding-inline: 8px;
-  }
   .home-tools > div:last-child {
     gap: 4px;
   }
@@ -774,7 +765,8 @@
   gap: 10px;
   border: 1px dashed;
   border-radius: 12px;
-  font-size: 15px;
+  font-size: var(--disco-reading-size);
+  line-height: var(--disco-reading-line);
 }
 .widget-studio-history {
   min-height: 50px;

@@ -3,7 +3,7 @@
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
-  font-size: 15px;
+  font-size: var(--ant-font-size);
   font-variant-numeric: tabular-nums;
   height: 40px;
   padding-inline: 12px;
@@ -40,9 +40,9 @@
   overflow: auto;
   overscroll-behavior: contain;
   color: var(--ant-color-text-base);
-  font-size: 15px;
+  font-size: var(--ant-font-size);
   font-variant-numeric: tabular-nums;
-  line-height: 1.55;
+  line-height: var(--ant-line-height);
 }
 
 .knowledge-batch-panel[data-mode="running"] {
@@ -111,8 +111,8 @@
 }
 
 .knowledge-batch-counts b {
-  font-size: 20px;
-  line-height: 1.2;
+  font-size: var(--ant-font-size-heading-4);
+  line-height: 1.4;
 }
 
 .knowledge-batch-counts > span:first-child b {
@@ -174,7 +174,6 @@
 
 @container (max-width: 600px) {
   .knowledge-wiki .kw-head .kw-actions .knowledge-batch-trigger {
-    font-size: 14px;
     height: 42px;
     padding-inline: 9px;
   }
@@ -190,7 +189,7 @@
   }
 
   .knowledge-batch-counts b {
-    font-size: 18px;
+    font-size: var(--ant-font-size-lg);
   }
 }
 

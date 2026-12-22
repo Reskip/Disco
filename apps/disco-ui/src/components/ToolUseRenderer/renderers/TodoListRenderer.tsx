@@ -248,7 +248,7 @@ export const TodoListRenderer: React.FC<TodoListRendererProps> = ({ toolUseId, i
         </span>
         <span
           style={{
-            fontSize: 11,
+            fontSize: token.fontSizeSM,
             color: token.colorTextTertiary,
           }}
         >

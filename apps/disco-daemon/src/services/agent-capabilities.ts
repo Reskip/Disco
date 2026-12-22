@@ -63,6 +63,7 @@ import { evidenceBatch, evidenceHash } from '../knowledge/evidence-plan.js';
 import {
   type Change,
   decorate,
+  formatRecord,
   type Journal,
   key,
   manual,
@@ -85,11 +86,11 @@ const PROFILE_DOCUMENTS = {
   '.disco/IDENTITY.md': 'identity',
   '.disco/RESPONSIBILITIES.md': 'responsibilities',
   '.disco/SOUL.md': 'soul',
-  '.disco/USER.md': 'user_preferences',
 } as const;
 
 interface DiscoveredCapability extends AgentCapabilityEntry {
   absolutePath: string;
+  memory?: NonNullable<AgentCapabilityEntry['memory']> & { retired?: boolean };
 }
 
 function writeManagedWorkspaceFile(target: string, content: string): void {
@@ -179,12 +180,20 @@ function persist(root: string, log: Journal) {
 // Files are always resolved through the owned workspace, never from a proposal or journal path.
 function finishWrites(agent: Agent, log: Journal, discovered: DiscoveredCapability[]) {
   if (!log.writing) return;
+  // An empty replacement is a deletion. Resolve IDs against this agent only.
+  // Replaying a deletion after a crash must also work if the old file is gone.
   const writes = log.writing.flatMap((batch) =>
-    batch.edits.map((edit) => {
+    batch.edits.flatMap((edit) => {
       const target = discovered.find((x) => x.kind === 'memory' && x.id === edit.id);
-      if (!target || (target.content !== edit.before && target.content !== edit.after))
+      if (!target && edit.after === '') return [];
+      if (
+        !target ||
+        typeof edit.after !== 'string' ||
+        (edit.disable && edit.after !== edit.before) ||
+        (target.content !== edit.before && target.content !== edit.after)
+      )
         throw new BadRequest('记忆已被其他操作改动，已停止恢复，原文尚在。');
-      return { target: target.absolutePath, body: edit.after };
+      return [{ target, body: edit.after, disable: edit.disable }];
     })
   );
   // Publish the role first. A restart can replay this step or the remaining
@@ -206,8 +215,26 @@ function finishWrites(agent: Agent, log: Journal, discovered: DiscoveredCapabili
     saveProfile(agent.workspace_path, profile);
     delete log.profileWrites;
   }
-  for (const write of writes) writeManagedWorkspaceFile(write.target, write.body);
-  if (writes.length) refreshMemories(agent.workspace_path);
+  for (const { target, body, disable } of writes) {
+    if (body && !disable) writeManagedWorkspaceFile(target.absolutePath, body);
+  }
+  const removed = new Set(
+    log.writing.flatMap((x) => x.edits.filter((e) => e.after === '').map((e) => e.id))
+  );
+  if (removed.size || writes.some((x) => x.disable)) {
+    const settings = readAgentCapabilitySettings(agent.workspace_path);
+    for (const { target, body, disable } of writes) {
+      const name = capabilityKey('memory', target.relative_path);
+      if (disable) settings.enabled[name] = false;
+      else if (!body) delete settings.enabled[name];
+    }
+    writeAgentCapabilitySettings(agent.workspace_path, settings);
+    for (const { target, body } of writes) {
+      if (!body) rmSync(target.absolutePath);
+    }
+    log.history = log.history.filter((c) => !c.edits.some((e) => removed.has(e.id)));
+  }
+  if (log.writing.length) refreshMemories(agent.workspace_path);
   delete log.writing;
   persist(agent.workspace_path, log);
 }
@@ -218,22 +245,29 @@ function commit(
   profileWrites: Change['edits'] = [],
   remember: Change[] = edits
 ) {
-  const entries = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path);
+  const entries = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path, false, true);
   const touched = new Set<string>();
   for (const edit of [...profileWrites, ...edits.flatMap((x) => x.edits)]) {
     if (touched.has(edit.id) || !entries.some((x) => x.id === edit.id && x.content === edit.before))
       throw new BadRequest('同一项只能整理一次，资料有变动时请重新核对。');
     touched.add(edit.id);
   }
+  for (const c of edits) for (const e of c.edits) if (e.disable) touched.delete(e.id);
   log.history = log.history.filter((c) => !c.edits.some((x) => touched.has(x.id)));
-  log.history.push(...remember);
+  // A merge or removal must not keep the discarded record in an undo copy.
+  log.history.push(
+    ...remember.filter((c) => c.edits.every((edit) => !edit.disable && edit.after !== ''))
+  );
   if (profileWrites.length) log.profileWrites = profileWrites;
   log.writing = edits;
   persist(agent.workspace_path, log);
   finishWrites(agent, log, entries);
 }
 export function currentAgentEntries(agent: Agent, log = readJournal(agent.workspace_path)) {
-  const entries = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path);
+  const files = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path, false, true);
+  // Reuse the already-read version when checking expiration on a paginated review.
+  purgeRetired(agent, false, files, log);
+  const entries = files.filter((x) => !x.memory?.retired);
   decorate(entries, log);
   for (const entry of entries) {
     if (entry.kind !== 'profile') continue;
@@ -253,10 +287,7 @@ export function currentAgentEntries(agent: Agent, log = readJournal(agent.worksp
       summary,
       revision,
     };
-    entry.description = (body || summary || '')
-      .replace(/^[-*#>\s]+/gmu, '')
-      .replace(/\s+/gu, ' ')
-      .slice(0, 100);
+    entry.description = (body || summary || '').replace(/^[-*#>\s]+/gmu, '').replace(/\s+/gu, ' ');
   }
   return entries;
 }
@@ -324,10 +355,29 @@ export interface AgentProfileScaffoldInput {
   responsibilities?: string | null;
 }
 
+function checkAgentFiles(root: string) {
+  for (const file of [
+    root,
+    path.join(root, '.disco'),
+    path.join(root, '.disco', 'memory'),
+    path.join(root, '.disco', 'MEMORY.md'),
+    path.join(root, '.disco', 'USER.md'),
+    ...Object.keys(PROFILE_DOCUMENTS).map((relative) => path.join(root, relative)),
+    settingsPath(root),
+    profilePath(root),
+    journalPath(root),
+    path.join(root, '.disco', 'learning.json'),
+  ]) {
+    if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())
+      throw new BadRequest('记忆目录及配置文件不能使用链接');
+  }
+}
+
 export function ensureAgentProfileScaffoldForWorkspace(
   input: AgentProfileScaffoldInput
 ): DiscoAgentProfile {
   const workspacePath = input.workspacePath;
+  checkAgentFiles(workspacePath);
   const discoDirectory = path.join(workspacePath, '.disco');
   const displayName = input.displayName.trim() || '智能体';
   const responsibilities = input.responsibilities?.trim() || '根据用户后续指示维护自己的长期职责。';
@@ -347,6 +397,30 @@ export function ensureAgentProfileScaffoldForWorkspace(
     profile = createDefaultDiscoAgentProfile(seed);
   }
   profile = reconcileDiscoAgentProfile(profile, { displayName, responsibilities });
+  const legacy = profileBody('user_preferences', profile.documents.user_preferences);
+  if (legacy) {
+    // Publish before clearing the old field. A restart can safely rerun this transfer.
+    const relative = '.disco/memory/preferences-' + memoryHash(legacy) + '.md';
+    const target = path.join(workspacePath, relative);
+    const settings = readAgentCapabilitySettings(workspacePath);
+    const oldKey = capabilityKey('profile', '.disco/USER.md');
+    const currentKey = capabilityKey('memory', relative);
+    const existing = lstatSync(target, { throwIfNoEntry: false });
+    if (existing) {
+      if (!existing.isFile() || parseMemory(readFileSync(target, 'utf8'), relative).body !== legacy)
+        throw new BadRequest('迁入用户偏好时发现另一份内容，未覆盖。');
+    } else {
+      settings.enabled[currentKey] = settings.enabled[oldKey] !== false;
+      writeAgentCapabilitySettings(workspacePath, settings);
+      writeManagedWorkspaceFile(
+        target,
+        formatRecord({ topic: '用户偏好', body: legacy, scope: '', operation: 'import' })
+      );
+    }
+    profile.documents.user_preferences =
+      createDefaultDiscoAgentProfile(seed).documents.user_preferences;
+    renderMemoryIndex(workspacePath);
+  }
   writeAgentProfile(workspacePath, profile);
   for (const [relativePath, content] of Object.entries(renderDiscoAgentProfileFiles(profile))) {
     const target = path.join(workspacePath, ...relativePath.split('/'));
@@ -395,14 +469,15 @@ function markdownMetadata(content: string, fallbackName: string) {
     '暂无说明。';
   return {
     name: scalar('name') || heading || fallbackName,
-    description: description.slice(0, 600),
+    description,
   };
 }
 
 export function discoverAgentCapabilityFiles(
   agentId: AgentID,
   workspacePath: string,
-  skillsOnly = false
+  skillsOnly = false,
+  includeRetired = false
 ): DiscoveredCapability[] {
   const root = path.resolve(workspacePath);
   for (const item of [
@@ -424,12 +499,7 @@ export function discoverAgentCapabilityFiles(
   }> = [];
 
   if (!skillsOnly)
-    for (const profileName of [
-      'IDENTITY.md',
-      'RESPONSIBILITIES.md',
-      'SOUL.md',
-      'USER.md',
-    ] as const) {
+    for (const profileName of ['IDENTITY.md', 'RESPONSIBILITIES.md', 'SOUL.md'] as const) {
       const profilePath = path.join(root, '.disco', profileName);
       if (existsSync(profilePath)) {
         candidates.push({ kind: 'profile', absolutePath: profilePath, removable: false });
@@ -461,6 +531,7 @@ export function discoverAgentCapabilityFiles(
       const metadata = markdownMetadata(content, path.basename(path.dirname(resolved)));
       const stats = statSync(resolved);
       const memory = kind === 'memory' ? parseMemory(content, relativePath) : undefined;
+      if (memory?.retired && !includeRetired) return null;
       return {
         id: capabilityId(agentId, kind, relativePath),
         agent_id: agentId,
@@ -502,27 +573,47 @@ async function authorizedAgent(
   // manage accounts, not another user's private agent mind, so there is no
   // elevated-role bypass here.
   const root = agent.workspace_path;
-  for (const file of [
-    root,
-    path.join(root, '.disco'),
-    path.join(root, '.disco', 'memory'),
-    settingsPath(root),
-    profilePath(root),
-    journalPath(root),
-    path.join(root, '.disco', 'learning.json'),
-  ]) {
-    if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())
-      throw new BadRequest('记忆目录及配置文件不能使用链接');
-  }
+  checkAgentFiles(root);
   const journal = readJournal(root);
   if (journal.writing)
-    finishWrites(agent, journal, discoverAgentCapabilityFiles(agent.agent_id, root));
+    finishWrites(agent, journal, discoverAgentCapabilityFiles(agent.agent_id, root, false, true));
   ensureAgentProfileScaffoldForWorkspace({
     workspacePath: agent.workspace_path,
     displayName: agent.display_name,
     responsibilities: agent.description,
   });
   return agent;
+}
+
+// The expiry clock is checked at prompt time too. Only the owner service mutates files.
+// Legacy material is removed only by an explicit owner-scoped cleanup.
+export function purgeExpiredMemories(agent: Agent, includeLegacy = false) {
+  checkAgentFiles(agent.workspace_path);
+  const files = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path, false, true);
+  return purgeRetired(agent, includeLegacy, files, readJournal(agent.workspace_path));
+}
+
+function purgeRetired(
+  agent: Agent,
+  includeLegacy: boolean,
+  files: DiscoveredCapability[],
+  log: Journal
+) {
+  const edits: Change['edits'] = [];
+  for (const { id, content, memory } of files) {
+    if (!memory?.retired) continue;
+    const status = memoryField(content, 'status') ?? 'active';
+    const expired =
+      status === 'active' && memory.expiresAt && Date.parse(memory.expiresAt) <= Date.now();
+    if (expired || (includeLegacy && (status === 'reference' || status === 'archived')))
+      edits.push({ id, before: content, after: '' });
+  }
+  if (!edits.length) return 0;
+  if (log.writing) throw new BadRequest('记忆正在写入。');
+  commit(agent, log, [
+    { id: evidenceHash(edits), at: new Date().toISOString(), reason: '清理失效记忆', edits },
+  ]);
+  return edits.length;
 }
 
 function publicCapability(entry: DiscoveredCapability): AgentCapabilityEntry {
@@ -664,9 +755,7 @@ export function applyLearning(
   const active = activeMemories(entries);
   const plan = planDecisions(active, input.decisions ?? [], task);
   const automatic = plan.applied.filter((c) => !log.dismissed.includes(c.id));
-  const eligible = entries.filter(
-    (x) => x.enabled && x.profile && x.profile.field !== 'user_preferences'
-  );
+  const eligible = entries.filter((x) => x.enabled && x.profile);
   const use = evidenceBatch(eligible, (x) => ({ scope: x.profile?.revision }));
   const taken = new Set(input.decisions?.flatMap((d) => [d.id, ...(d.absorb ?? [])]));
   const writes: Change['edits'] = [];
@@ -711,9 +800,9 @@ function readerView(
   entry: AgentCapabilityEntry,
   params?: AuthenticatedParams
 ): AgentCapabilityEntry {
-  if (!params?.provider || params.provider === 'mcp') return entry;
+  if (!params?.provider) return entry;
   if (entry.memory) {
-    return { ...entry, content: entry.memory.body, memory: { ...entry.memory, evidence: [] } };
+    return { ...entry, content: entry.memory.body };
   }
   if (entry.profile) {
     // Older pages still read content directly. Their read-only view must not
@@ -794,13 +883,7 @@ export class AgentCapabilitiesService {
         ((cursor || input.targetId || input.fingerprint) && input.fingerprint !== view.fingerprint)
       )
         throw new BadRequest('记忆发生变化，请重新读取目录。');
-      const available = entries.filter(
-        (x) =>
-          x.enabled &&
-          (x.memory
-            ? memoryAvailable(x.memory)
-            : x.profile?.field === 'user_preferences' && x.profile.body)
-      );
+      const available = active;
       if (!input.targetId) {
         return {
           ...view,
@@ -814,7 +897,7 @@ export class AgentCapabilitiesService {
       }
       const x = available.find((entry) => entry.id === input.targetId);
       if (!x) throw new NotFound('记忆不可用');
-      const text = x.memory?.body ?? x.profile?.body ?? '';
+      const text = x.memory.body;
       if (cursor >= text.length || /[\uDC00-\uDFFF]/u.test(text.charAt(cursor)))
         throw new BadRequest('无效的记忆位置。');
       let end = cursor + 1600;
@@ -823,7 +906,6 @@ export class AgentCapabilitiesService {
         ...view,
         recall: {
           topic: x.name,
-          source: x.memory?.source ?? 'user-explicit',
           scope: x.memory?.scope,
           expiresAt: x.memory?.expiresAt,
           content: text.slice(cursor, end),
@@ -864,13 +946,7 @@ export class AgentCapabilitiesService {
           topic: entry.name,
           scope: m.scope,
           updatedAt: entry.updated_at,
-          use: m.use,
-          source: m.source,
           expiresAt: m.expiresAt,
-          evidence: m.evidence
-            .slice(-3)
-            .map((x) => x.task ?? x.session ?? x.at)
-            .filter(Boolean),
         });
         page.push({ relativePath: entry.relative_path, content });
         remaining -= content.length;
@@ -895,7 +971,7 @@ export class AgentCapabilitiesService {
         profiles:
           cursor === 0
             ? entries.flatMap(({ enabled, id, profile }) =>
-                enabled && profile && profile.field !== 'user_preferences'
+                enabled && profile
                   ? [
                       {
                         id,
@@ -930,6 +1006,8 @@ export class AgentCapabilitiesService {
           JSON.stringify([...(input.checkedIds ?? [])].sort())
       )
         throw new BadRequest('请完整核对每一项记忆，未完成时单独提交 deferReason。');
+      if (!input.consolidationReview && input.decisions.some((x) => x.action === 'remove'))
+        throw new BadRequest('过时内容由完整复盘核对后删除，当轮撤回须核实原话。');
       ({ applied, skipped } = applyLearning(agent, entries, input, {
         id: task.task_id,
         session: sessionId,
@@ -992,6 +1070,7 @@ export class AgentCapabilitiesService {
     const actorUserId = params?.user?.user_id as UserID | undefined;
     if (!actorUserId) throw new NotAuthenticated('Authentication required');
     if ('kind' in data && data.kind === 'memory') {
+      if ('use' in data && data.use !== 'active') throw new BadRequest('资料请留在原会话。');
       const managed = params?.provider === 'mcp';
       const task = managed
         ? await this.taskFor(agent, data.source_session_id ?? '', data.taskId ?? '')
@@ -1039,6 +1118,7 @@ export class AgentCapabilitiesService {
     if ('locked' in data) throw new BadRequest('请刷新后使用启用或停用。');
     if (entry?.kind === 'profile') return readerView(patchProfile(agent, id, data), params);
     if (entry?.memory) {
+      if ('use' in data && data.use !== 'active') throw new BadRequest('请使用启用或停用。');
       const root = agent.workspace_path;
       const log = readJournal(root);
       const items = memoryItems(currentAgentEntries(agent, log));
@@ -1123,12 +1203,14 @@ export class AgentCapabilitiesService {
         throw new BadRequest('记忆已更新，请刷新后再删除。');
       const log = readJournal(agent.workspace_path);
       log.deleted.push(memoryHash(key(entry.name)), memoryHash(entry.memory.body));
-      log.history = log.history.filter((c) => !c.edits.some((edit) => edit.id === id));
-      persist(agent.workspace_path, log);
-    }
-    rmSync(entry.absolutePath);
-    if (entry.kind === 'memory') {
-      refreshMemories(agent.workspace_path);
+      commit(agent, log, [
+        {
+          id: evidenceHash([entry.id, entry.memory.revision]),
+          at: new Date().toISOString(),
+          reason: '手动删除',
+          edits: [{ id: entry.id, before: entry.content, after: '' }],
+        },
+      ]);
     }
     return readerView(publicCapability(entry), params);
   }

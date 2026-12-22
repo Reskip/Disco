@@ -812,7 +812,7 @@ export const AgentChain = React.memo<AgentChainProps>(
         description = null;
       } else if ((toolUse.name === 'Grep' || toolUse.name === 'Glob') && toolUse.input.pattern) {
         descriptionNode = (
-          <Typography.Text code style={{ fontSize: token.fontSizeSM - 1 }}>
+          <Typography.Text code style={{ fontSize: token.fontSizeSM }}>
             {String(toolUse.input.pattern)}
           </Typography.Text>
         );

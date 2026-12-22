@@ -1,4 +1,5 @@
 import type { User } from '@disco-live/client';
+import { theme } from 'antd';
 import { Tag } from '../Tag';
 import { UserAvatar } from './UserAvatar';
 
@@ -21,6 +22,7 @@ export const CreatedByTag: React.FC<CreatedByTagProps> = ({
   userById,
   prefix = 'Created by',
 }) => {
+  const { token } = theme.useToken();
   // Don't show tag if current user created it
   if (createdBy === currentUserId) {
     return null;
@@ -32,14 +34,14 @@ export const CreatedByTag: React.FC<CreatedByTagProps> = ({
   // If user not found or is anonymous, show minimal tag
   if (!user || createdBy === 'anonymous') {
     return (
-      <Tag color="default" style={{ fontSize: 11 }}>
+      <Tag color="default" style={{ fontSize: token.fontSizeSM }}>
         {createdBy === 'anonymous' ? 'Anonymous' : 'Unknown User'}
       </Tag>
     );
   }
 
   return (
-    <Tag color="blue" style={{ fontSize: 11 }}>
+    <Tag color="blue" style={{ fontSize: token.fontSizeSM }}>
       <UserAvatar user={user} showName={true} size="small" />
     </Tag>
   );

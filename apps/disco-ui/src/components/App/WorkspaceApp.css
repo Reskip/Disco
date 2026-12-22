@@ -242,8 +242,8 @@
   box-shadow: none !important;
   color: var(--ant-color-text);
   font-family: var(--ant-font-family);
-  font-size: 15px;
-  line-height: 24px;
+  font-size: var(--disco-reading-size);
+  line-height: var(--disco-reading-line);
   resize: none;
 }
 
@@ -607,8 +607,8 @@
 }
 
 .disco-message-markdown {
-  font-size: 15px;
-  line-height: 24px;
+  font-size: var(--disco-reading-size);
+  line-height: var(--disco-reading-line);
   min-width: 0;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -637,8 +637,8 @@
   border: 0;
   border-radius: 22px;
   background: var(--ant-color-fill-secondary);
-  font-size: 15px;
-  line-height: 24px;
+  font-size: var(--disco-reading-size);
+  line-height: var(--disco-reading-line);
 }
 
 .disco-message-row.is-user .disco-message-surface.has-attachments {
@@ -1558,7 +1558,7 @@
 
 .disco-tool-io-label {
   color: var(--ant-color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--ant-font-size-sm);
   font-weight: 600;
 }
 
@@ -1947,7 +1947,7 @@
   border-radius: 999px;
   background: var(--ant-color-fill-secondary);
   color: var(--ant-color-text-secondary);
-  font-size: 11px;
+  font-size: var(--ant-font-size-sm);
   text-align: center;
 }
 
@@ -2393,7 +2393,7 @@
   min-height: 24px;
   padding: 0 3px 7px;
   color: var(--ant-color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .disco-capability-overview-line b {
@@ -2551,15 +2551,15 @@
 
 .disco-skill-row-copy small {
   color: var(--ant-color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .disco-skill-row-copy .ant-tag,
 .disco-capability-detail-title .ant-tag {
   margin-inline-end: 0;
   padding-inline: 5px;
-  font-size: 10px;
-  line-height: 17px;
+  font-size: var(--ant-font-size-sm);
+  line-height: var(--ant-line-height);
 }
 
 .disco-capability-detail {
@@ -2611,7 +2611,7 @@
 .disco-capability-detail-path > span,
 .disco-capability-detail-path > small {
   color: var(--ant-color-text-tertiary);
-  font-size: 10px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .disco-capability-detail-path code {
@@ -2619,8 +2619,8 @@
   overflow-wrap: anywhere;
   word-break: break-word;
   color: var(--ant-color-text-secondary);
-  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
-  font-size: 10px;
+  font-family: var(--ant-font-family-code);
+  font-size: var(--ant-font-size-sm);
 }
 
 .disco-capability-detail-actions {
@@ -2651,7 +2651,7 @@
 
 .disco-capability-detail-toggle small {
   color: var(--ant-color-text-tertiary);
-  font-size: 10px;
+  font-size: var(--ant-font-size-sm);
 }
 
 @container (max-width: 760px) {
@@ -2814,8 +2814,8 @@
   }
 
   .disco-session-title-text {
-    font-size: 15px !important;
-    line-height: 20px;
+    font-size: var(--ant-font-size) !important;
+    line-height: var(--ant-line-height);
   }
 
   .disco-session-title-input {
@@ -2895,12 +2895,6 @@
 
   .disco-conversation-transcript {
     padding-inline: 2px;
-  }
-
-  .disco-message-markdown,
-  .disco-message-row.is-user .disco-message-surface {
-    font-size: 16px;
-    line-height: 25px;
   }
 
   .disco-workspace-settings-modal .ant-tabs-left {
@@ -3439,7 +3433,6 @@
 
   .disco-simple-composer .disco-textarea {
     min-height: 52px !important;
-    font-size: 16px;
   }
 
   .disco-simple-composer-toolbar {

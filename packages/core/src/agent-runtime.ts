@@ -90,6 +90,11 @@ export function readAgentCapabilitySettings(workspacePath: string): CapabilitySe
     ) as unknown;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('invalid settings');
     const enabled = (raw as { enabled?: unknown }).enabled;
+    if (
+      enabled !== undefined &&
+      (!enabled || typeof enabled !== 'object' || Array.isArray(enabled))
+    )
+      throw new Error('Invalid capability settings');
     return {
       version: 1,
       enabled:
@@ -101,7 +106,9 @@ export function readAgentCapabilitySettings(workspacePath: string): CapabilitySe
             )
           : {},
     };
-  } catch {
+  } catch (error) {
+    // A broken file must never silently reactivate disabled memories or skills.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return { version: 1, enabled: {} };
   }
 }
@@ -282,9 +289,7 @@ function renderRuntimeContext(options: {
   const memoryContent = renderMemoryContext(options.preferences, memories);
   const skillContent =
     skills.length > 0
-      ? skills
-          .map((entry) => `- **${entry.name}**：${entry.description.slice(0, 300)}`)
-          .join('\n\n')
+      ? skills.map((entry) => `- **${entry.name}**：${entry.description}`).join('\n\n')
       : '当前没有已启用技能。';
 
   return `# 当前智能体资料
@@ -390,7 +395,7 @@ export function prepareDiscoAgentRuntimeContext(options: {
   // Clock transitions invalidate preload even if files did not change.
   const cacheKey = createHash('sha256')
     .update(
-      'memory-v7-' +
+      'memory-v8-' +
         sourceFingerprint +
         '-' +
         learning.fingerprint +

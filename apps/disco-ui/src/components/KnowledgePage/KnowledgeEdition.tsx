@@ -300,7 +300,6 @@ export function EditionReader({
     const formula = row.calculation;
     const body = detail.markdown.slice(row.start, row.end);
     const bytes = !image && !row.interactive && vectorBytes(body, formula);
-    const lead = !i && !title && edition.kind === 'article';
     return (
       <div
         key={row.start}
@@ -322,7 +321,8 @@ export function EditionReader({
               paddingBottom: token.paddingXS,
               scrollMarginTop: token.marginLG,
               borderBottom: `1px solid ${token.colorBorderSecondary}`,
-              fontSize: row.supplement ? token.fontSizeHeading5 : token.fontSizeHeading4,
+              fontSize: token.fontSizeLG,
+              lineHeight: token.lineHeight,
             }}
           >
             {title}
@@ -330,8 +330,8 @@ export function EditionReader({
         )}
         <Typography.Paragraph
           style={{
-            fontSize: lead ? token.fontSizeHeading5 : token.fontSizeLG,
-            lineHeight: 1.95,
+            fontSize: 'var(--disco-reading-size)',
+            lineHeight: 'var(--disco-reading-line)',
             whiteSpace: 'pre-line',
             overflowWrap: 'anywhere',
             marginBottom: token.marginXS,
@@ -445,6 +445,8 @@ export function EditionReader({
       <Typography.Title
         level={2}
         style={{
+          fontSize: token.fontSizeHeading4,
+          lineHeight: 1.4,
           marginTop: token.marginMD,
           marginBottom: token.marginLG,
           borderBottom: `1px solid ${token.colorBorderSecondary}`,
@@ -535,7 +537,10 @@ export function EditionReader({
               <p
                 key={row.start}
                 data-kw-paragraph={index}
-                style={{ lineHeight: 1.93, fontSize: token.fontSizeLG }}
+                style={{
+                  lineHeight: 'var(--disco-reading-line)',
+                  fontSize: 'var(--disco-reading-size)',
+                }}
               >
                 {detail.markdown.slice(row.start, row.end)}
               </p>

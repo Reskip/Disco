@@ -308,6 +308,29 @@ function parsePublicationPayload(value: unknown): UploadPromptAttachment[] {
   });
 }
 
+// These Disco methods post the visible message in the daemon before returning.
+// An empty model reply is expected after a successful handoff to the user.
+function deliveredInteraction(tool: CompletedToolUse): boolean {
+  if (tool.status !== 'completed' || !tool.name.startsWith('disco.')) return false;
+  const name =
+    tool.name === 'disco.' + DISCO_MCP_METHOD_NAMES.execute
+      ? tool.input.tool_name
+      : tool.name.slice('disco.'.length);
+  const form = name === 'disco_widgets_request_env_vars';
+  if (!form && name !== 'disco_widget_confirm' && name !== DISCO_MCP_METHOD_NAMES.askQuestions)
+    return false;
+  return parsedOutputValues(tool.output).some((value) => {
+    if (!value || typeof value !== 'object' || !('status' in value)) return false;
+    if (name === 'disco_widget_confirm') return value.status === 'waiting_for_user';
+    return (
+      'widget_id' in value &&
+      typeof value.widget_id === 'string' &&
+      !!value.widget_id &&
+      value.status === (form ? 'requested' : 'waiting_for_user')
+    );
+  });
+}
+
 function isExplicitPublicationToolUse(toolUse: CompletedToolUse): boolean {
   const operation = toolUse.name.split('.').at(-1);
   return (
@@ -2290,6 +2313,7 @@ export class CodexPromptService {
       const ensureVisibleCompletion = () => {
         if (
           hasVisibleAssistantText ||
+          allToolUses.some(deliveredInteraction) ||
           currentMessage.some(
             (block) =>
               (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) ||
@@ -2300,7 +2324,7 @@ export class CodexPromptService {
         }
         currentMessage.push({
           type: 'text',
-          text: '本次运行没有返回可展示的文字或媒体结果。会话仍可继续；这通常表示当前 Codex 运行环境没有提供请求所需的工具。',
+          text: '这次没有收到回复，请再试一次。',
         });
         hasVisibleAssistantText = true;
       };

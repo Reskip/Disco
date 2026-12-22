@@ -3087,6 +3087,41 @@ describe('CodexPromptService - event_msg terminal handling (issue #1749)', () =>
     );
   });
 
+  it.each([
+    ['disco_widget_confirm', { status: 'waiting_for_user' }, true],
+    ['disco_ask_questions', { status: 'waiting_for_user', widget_id: 'questions' }, true],
+    ['disco_widgets_request_env_vars', { status: 'requested', widget_id: 'form' }, true],
+    ['disco_widget_confirm', { status: 'rejected' }, false],
+    ['disco_ask_questions', { status: 'waiting_for_user' }, false],
+    ['disco_widget_current', { status: 'waiting_for_user' }, false],
+  ] as const)('checks whether %s already posted a message (%j)', async (name, receipt, sent) => {
+    const { service } = await makeInitializedStreamingService();
+    const nested = name === 'disco_ask_questions';
+    mockStreamEvents = [
+      { type: 'turn.started' },
+      {
+        type: 'item.completed',
+        item: {
+          type: 'mcp_tool_call',
+          id: 'call',
+          server: 'disco',
+          status: 'completed',
+          tool: nested ? 'disco_execute_tool' : name,
+          arguments: nested ? { tool_name: name } : {},
+          result: { content: [{ type: 'text', text: JSON.stringify(receipt) }] },
+        },
+      },
+      nested
+        ? { type: 'event_msg', payload: { type: 'task_complete', last_agent_message: '' } }
+        : { type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } },
+    ];
+    const events = await drain(service);
+    const last = events.filter((e) => e.type === 'complete').at(-1);
+    const content = last?.content as Array<{ type: string }>;
+    expect(content.some((block) => block.type === 'tool_result')).toBe(true);
+    expect(content.some((block) => block.type === 'text')).toBe(!sent);
+  });
+
   it('surfaces a visible recovery message when a terminal event has no text or media', async () => {
     const service = makeStreamingService();
     const serviceWithPrivates = service as any;
@@ -3114,7 +3149,7 @@ describe('CodexPromptService - event_msg terminal handling (issue #1749)', () =>
     expect(content).toEqual([
       expect.objectContaining({
         type: 'text',
-        text: expect.stringContaining('没有返回可展示的文字或媒体结果'),
+        text: '这次没有收到回复，请再试一次。',
       }),
     ]);
   });

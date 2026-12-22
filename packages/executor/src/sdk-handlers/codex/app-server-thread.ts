@@ -59,6 +59,8 @@ export type CodexAppServerThreadEvent =
 
 export interface CodexAppServerThreadOptions {
   resumeThreadId?: string;
+  /** Do not save private one-off maintenance input to an interactive rollout. */
+  ephemeral?: boolean;
   threadOptions: ThreadOptions;
   config: ConfigObject;
   /** Named Codex permission profile. Mutually exclusive with legacy sandbox mode. */
@@ -343,6 +345,7 @@ export class CodexAppServerThread {
         )
       : this.options.config;
     const appServerParams: Record<string, unknown> = {
+      ...(this.options.ephemeral ? { ephemeral: true } : {}),
       model: threadOptions.model ?? null,
       cwd: threadOptions.workingDirectory ?? null,
       approvalPolicy: threadOptions.approvalPolicy ?? null,

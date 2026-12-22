@@ -90,6 +90,13 @@ import {
 } from './app-server-thread.js';
 import { codexCapacityUserMessage, isCodexCapacityError } from './capacity-error.js';
 import {
+  consolidationSchema,
+  editorialInput,
+  readReview,
+  reviewedPlan,
+  sessionReview,
+} from './memory-consolidation.js';
+import {
   buildDiscoCodexChildEnvironment,
   ensureDiscoCodexRuntimeHome,
   getCodexHomeCandidates,
@@ -1636,6 +1643,53 @@ export class CodexPromptService {
           controller,
           onActivity
         ),
+      consolidate: async (id, fingerprint, signal, account) => {
+        const session = await this.sessionsRepo.findById(sessionId);
+        if (!session?.agent_id || !session.mcp_token || !session.working_directory)
+          throw new Error('Agent review requires an owned session');
+        const review = sessionReview(await getDaemonUrl(), session.mcp_token, signal);
+        const snapshot = await readReview(review, id, fingerprint);
+        signal.throwIfAborted();
+        const opts = this.buildCodexOptions(this.apiKey, this.resolveBaseUrl(), {
+          project_doc_max_bytes: 0,
+          web_search: 'disabled',
+          mcp_servers: {},
+          features: { shell_tool: false, goals: false, apps: false, skills: false },
+        });
+        const editor = new CodexAppServerThread({
+          ephemeral: true,
+          config: opts?.config ?? {},
+          threadOptions: {
+            workingDirectory: session.working_directory,
+            model: session.model_config?.model || undefined,
+            modelReasoningEffort: 'medium',
+            sandboxMode: 'read-only',
+            networkAccessEnabled: false,
+            approvalPolicy: 'never',
+          },
+          clientOptions: { env: this.buildAppServerEnvironment() },
+        });
+        const { events } = await editor.runStreamed(editorialInput(snapshot), {
+          outputSchema: consolidationSchema,
+          signal,
+        });
+        let output = '',
+          completed = false;
+        for await (const event of events) {
+          if (event.type === 'item.completed' && event.item.type === 'agent_message')
+            output = event.item.text;
+          if (event.type === 'turn.completed') {
+            const stats = extractCodexTokenUsage(event.usage);
+            if (stats) account(stats);
+            completed = true;
+          }
+        }
+        signal.throwIfAborted();
+        if (!completed || !output || this.stopRequested.has(sessionId))
+          throw new Error('No complete consolidation plan');
+        const result = await review(reviewedPlan(snapshot, output));
+        if (!result.reviewed) throw new Error('Review not committed');
+      },
       loadStatus: async () => {
         const session = await this.sessionsRepo.findById(sessionId);
         if (!session?.agent_id || !this.agentsRepo) return null;

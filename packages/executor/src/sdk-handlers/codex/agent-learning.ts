@@ -1,5 +1,5 @@
 import { DISCO_MCP_METHOD_NAMES } from '@disco/core';
-import type { AgentLearningStatus } from '@disco/core/agent-runtime';
+import { type AgentLearningStatus, MEMORY_CONTEXT_LIMIT } from '@disco/core/agent-runtime';
 import type { TokenUsage } from '../../types/token-usage.js';
 import type { CodexStreamEvent } from './prompt-service.js';
 
@@ -66,6 +66,12 @@ export async function* withAgentLearningReview(options: {
   taskId?: string;
   run: (prompt: string, signal?: AbortController) => AsyncGenerator<CodexStreamEvent>;
   loadStatus: () => Promise<AgentLearningStatus | null>;
+  consolidate?: (
+    taskId: string,
+    fingerprint: string,
+    signal: AbortSignal,
+    account: (usage: TokenUsage) => void
+  ) => Promise<void>;
   stopped: () => boolean;
   onReviewStart?: () => void;
   onReviewEnd?: () => void;
@@ -104,16 +110,37 @@ export async function* withAgentLearningReview(options: {
       return;
     if (options.stopped() || options.abortController?.signal.aborted) return;
     options.abortController?.signal.addEventListener('abort', abort, { once: true });
+    const isolated =
+      status.organizationDue &&
+      status.memoryCharacters > MEMORY_CONTEXT_LIMIT &&
+      options.consolidate;
     options.onReviewStart?.();
-    timeout = setTimeout(() => {
-      // User steering turns this continuation back into user work.
-      if (!options.wasReviewSteered?.()) abort();
-    }, options.timeoutMs ?? 90_000);
+    timeout = setTimeout(
+      () => {
+        // User steering turns this continuation back into user work.
+        if (!options.wasReviewSteered?.()) abort();
+      },
+      options.timeoutMs ?? (isolated ? 180_000 : 90_000)
+    );
     yield {
       type: 'complete',
       threadId,
       content: [{ type: 'thinking', text: '正在检查本次任务的长期记忆和可复用技能。' }],
     };
+    if (isolated) {
+      // Keep long legacy histories out of the interactive thread and bill this
+      // single maintenance turn to the same task, even when its plan is rejected.
+      let spent: TokenUsage | undefined;
+      try {
+        await isolated(options.taskId, status.fingerprint, controller.signal, (stats) => {
+          spent = stats;
+        });
+      } finally {
+        if (spent)
+          yield { type: 'complete', threadId, content: [], usage: combinedUsage(usage, spent) };
+      }
+      return;
+    }
     const reviewPrompt = `Disco 任务收尾检查（taskId=${options.taskId}）。用户任务已作答，本次仅补做尚未完成的学习评估，最多一次。\n先检查用户是否禁止记录或要求只读；如果明确禁止，立即结束且不写入。否则依据刚才的对话评估人设、记忆和技能。对照 profiles 逐条检查旧记忆和本轮信息的归属。角色、长期分工、行为边界用 profileDecisions，旧记忆中符合的用 fromMemories，混合内容在 remaining 保留偏好、事实和条件。按主题整合后自动更新，不追加流水。持续约定留在常用记忆，不省略前提、操作、目标、核验与例外。若已得到可重复使用、包含具体经验且已实际验证的方法，应主动保存或更新当前智能体技能。不得重复用户任务、执行新的外部操作或进行额外实验。${status.organizationDue ? `当前已达到记忆整理条件，先用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="inspect"）遍历全部页，比较同一对象、适用条件、有效期和用户纠正。按主动学习规则整理同义项，保留现行做法、条件和例外，失效的推断可归档，历史材料和索引留在原会话，完成时带 fingerprint、全部 checkedIds 和 decisions。` : '没有可复用信息时不创建记忆。保存前必须检查完整快照。'}完成后调用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="complete"）记录两个判断。不能完成整理时提供 deferReason，不得声称已完成。无需再给用户一份最终回答。`;
     for await (const event of options.run(reviewPrompt, controller)) {
       // Maintenance text is not a second answer. Managed tool calls remain visible and audited.

@@ -107,6 +107,36 @@ describe('bounded end-of-task learning', () => {
     expect(calls[1]).toContain('已达到记忆整理条件');
   });
 
+  it('isolates an oversized backlog and bills the review even if nothing could be written', async () => {
+    const { calls, config } = fixture({
+      learningStatus: { ...status, organizationDue: true, memoryCharacters: 47000 },
+    });
+    const isolate = vi.fn(
+      async (
+        _task: string,
+        _fingerprint: string,
+        signal: AbortSignal,
+        account: (n: { input_tokens: number }) => void
+      ) => {
+        signal.throwIfAborted();
+        account({ input_tokens: 30000 });
+        throw new Error('invalid plan');
+      }
+    );
+    const result = await collect(
+      withAgentLearningReview({ ...config, prompt: '1+2', consolidate: isolate })
+    );
+    expect(result.at(-1)).toMatchObject({
+      type: 'complete',
+      threadId: 'thread-1',
+      usage: { input_tokens: 30010 },
+    });
+    expect(isolate).toHaveBeenCalledOnce();
+    expect(calls).toHaveLength(1);
+    await collect(withAgentLearningReview({ ...config, prompt: '只读', consolidate: isolate }));
+    expect(isolate).toHaveBeenCalledOnce();
+  });
+
   it('does not learn after a failed or stopped turn', async () => {
     const failed = fixture({ fail: true });
     await expect(collect(withAgentLearningReview(failed.config))).rejects.toThrow('main failure');

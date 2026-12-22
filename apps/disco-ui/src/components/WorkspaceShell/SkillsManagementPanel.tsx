@@ -96,9 +96,10 @@ export function SkillsManagementPanel({
   return (
     <div className="disco-settings-scroll-pane disco-capability-center">
       <header className="disco-capability-heading">
-        <div>
-          <Typography.Title level={4}>技能管理</Typography.Title>
-        </div>
+        <Typography.Title level={4}>技能管理</Typography.Title>
+        <Typography.Text type="secondary">
+          {enabledSkillCount} / {availableSkillCount} 项已启用
+        </Typography.Text>
       </header>
 
       {skillsError && (
@@ -148,12 +149,6 @@ export function SkillsManagementPanel({
             loading={skillsLoading}
             onClick={onRefreshShared}
           />
-        </div>
-        <div className="disco-capability-overview-line">
-          <span>
-            <b>{enabledSkillCount}</b> 项启用
-          </span>
-          <span>{availableSkillCount} 项可用</span>
         </div>
         <Spin spinning={skillsLoading}>
           <div

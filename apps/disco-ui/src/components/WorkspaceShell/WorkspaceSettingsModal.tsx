@@ -1220,6 +1220,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
           items={[
             {
               key: 'profile',
+              forceRender: true,
               label: (
                 <span>
                   <UserOutlined /> 个人资料
@@ -1229,6 +1230,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
             },
             {
               key: 'models',
+              forceRender: true,
               label: (
                 <span>
                   <RobotOutlined /> 模型与思考
@@ -1247,6 +1249,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
             },
             {
               key: 'security',
+              forceRender: true,
               label: (
                 <span>
                   <LockOutlined /> 账号与安全

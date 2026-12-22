@@ -306,6 +306,7 @@ export const ArchivedSessionsPanel: React.FC<ArchivedSessionsPanelProps> = ({
           onChange={(event) => setSearchInput(event.target.value)}
         />
         <fieldset className="disco-archives-date-range" aria-label="最近活动时间范围">
+          <span className="disco-archives-from">从</span>
           <Input
             type="datetime-local"
             aria-label="开始时间"

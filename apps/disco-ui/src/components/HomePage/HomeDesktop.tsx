@@ -30,6 +30,7 @@ import {
   Drawer,
   Dropdown,
   Input,
+  Layout,
   Modal,
   Segmented,
   Spin,
@@ -98,7 +99,15 @@ function rollbackCard(d: Workspace, id: string) {
     awaiting,
   };
 }
-export function HomeDesktopView({ page, children }: { page: HomePageProps; children: ReactNode }) {
+export function HomeDesktopView({
+  page,
+  children,
+  footer,
+}: {
+  page: HomePageProps;
+  children: ReactNode;
+  footer: ReactNode;
+}) {
   const {
     client,
     connected,
@@ -679,66 +688,72 @@ export function HomeDesktopView({ page, children }: { page: HomePageProps; child
           onChange={change}
         />
       )}
-      {editing ? header : children}
-      {editing && problem && (
-        <Alert
-          title={problem}
-          type="error"
-          action={
-            <Button
-              onClick={() => {
-                const reload = () => {
-                  clear();
-                  refresh(true);
-                };
-                if (dirty)
-                  modal.confirm({
-                    title: '放弃草稿并重新加载？',
-                    okText: '重新加载',
-                    cancelText: '保留草稿',
-                    onOk: reload,
-                  });
-                else reload();
+      {editing && <div className="home-tools-bar">{header}</div>}
+      <Layout.Content className="home-scroll">
+        <div className="disco-home-content">
+          {!editing && children}
+          {editing && problem && (
+            <Alert
+              title={problem}
+              type="error"
+              action={
+                <Button
+                  onClick={() => {
+                    const reload = () => {
+                      clear();
+                      refresh(true);
+                    };
+                    if (dirty)
+                      modal.confirm({
+                        title: '放弃草稿并重新加载？',
+                        okText: '重新加载',
+                        cancelText: '保留草稿',
+                        onOk: reload,
+                      });
+                    else reload();
+                  }}
+                >
+                  重新加载
+                </Button>
+              }
+            />
+          )}
+          {editing && !mobile && shelfHost && createPortal(shelf, shelfHost)}
+          {editing && mobile && (
+            <Drawer
+              open={drawer}
+              placement="left"
+              autoFocus={false}
+              size="min(90vw,360px)"
+              closable={false}
+              onClose={() => {
+                if (!busy) setDrawer(false);
               }}
+              styles={{ body: { padding: 0 } }}
             >
-              重新加载
+              {shelf}
+            </Drawer>
+          )}
+          <HomeTokenUsageCard
+            client={client}
+            connected={connected}
+            visibleTiles={d.tiles.map((tile) => tile.id)}
+            currentUserId={user}
+            renderWidgets={board}
+          />
+          {!editing && mobile && (
+            <Button
+              type="text"
+              icon={<AppstoreOutlined />}
+              onClick={() => onEditHome?.(true)}
+              style={{ alignSelf: 'center', marginTop: 22, color: token.colorTextSecondary }}
+            >
+              编辑主页
             </Button>
-          }
-        />
-      )}
-      {editing && !mobile && shelfHost && createPortal(shelf, shelfHost)}
-      {editing && mobile && (
-        <Drawer
-          open={drawer}
-          placement="left"
-          autoFocus={false}
-          size="min(90vw,360px)"
-          closable={false}
-          onClose={() => {
-            if (!busy) setDrawer(false);
-          }}
-          styles={{ body: { padding: 0 } }}
-        >
-          {shelf}
-        </Drawer>
-      )}
-      <HomeTokenUsageCard
-        client={client}
-        connected={connected}
-        visibleTiles={d.tiles.map((tile) => tile.id)}
-        currentUserId={user}
-        renderWidgets={board}
-      />
-      {!editing && mobile && (
-        <Button
-          type="text"
-          icon={<AppstoreOutlined />}
-          onClick={() => onEditHome?.(true)}
-          style={{ alignSelf: 'center', marginTop: 22, color: token.colorTextSecondary }}
-        >
-          编辑主页
-        </Button>
-      )}
+          )}
+          {footer}
+        </div>
+      </Layout.Content>
     </>
   );
 }

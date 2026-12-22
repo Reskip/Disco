@@ -118,12 +118,12 @@ function makeClient(schedules: Schedule[]) {
       off: vi.fn(),
     },
     agents: { find: vi.fn(async () => ({ data: [agent] })) },
+    'mcp-servers': { find: vi.fn(async () => ({ data: [] })) },
     'schedules/system/status': {
       find: vi.fn(async () => [
-        { id: 'archive', name: '知识库会话同步', interval: 30000, state: 'running' },
+        { id: 'archive', name: '同步聊天记录到本地资料库', interval: 30000, state: 'running' },
       ]),
     },
-    'mcp-servers': { find: vi.fn(async () => ({ data: [] })) },
   };
   const client = {
     service: (name: keyof typeof services) => services[name],
@@ -141,7 +141,7 @@ function renderPanel(client: DiscoClient, currentUser = user) {
 
 describe('SchedulesManagementPanel', () => {
   it.each([true, false])(
-    'locks the switch and shows history for owner widget schedules (removed=%s)',
+    'locks the widget switch and keeps history accessible (removed=%s)',
     async (removed) => {
       const target = {
         id: 'w-a',
@@ -185,14 +185,14 @@ describe('SchedulesManagementPanel', () => {
       expect(screen.getByText('判断依据')).toBeInTheDocument();
       expect(screen.getByText('输出示例')).toBeInTheDocument();
       expect(screen.getByText(/100 .*15 Token/)).toBeInTheDocument();
-      expect(screen.getByText('预计下次运行')).toBeInTheDocument();
+      const history = screen.getByRole('dialog');
+      expect(within(history).getByText('运动 · 同步 · 运行记录')).toBeInTheDocument();
+      expect(within(history).getByText('预计下次运行')).toBeInTheDocument();
       if (removed) {
-        expect(
-          within(screen.getByRole('dialog')).getByText('已移出主页，计划已暂停')
-        ).toBeInTheDocument();
-        expect(document.querySelector('time')).toBeNull();
+        expect(within(history).getByText('已移出主页，计划已暂停')).toBeInTheDocument();
+        expect(history.querySelector('time')).toBeNull();
       } else {
-        expect(document.querySelector('time')).toBeInTheDocument();
+        expect(history.querySelector('time')).toBeInTheDocument();
       }
     }
   );
@@ -218,7 +218,7 @@ describe('SchedulesManagementPanel', () => {
     renderPanel(client);
     fireEvent.click(await screen.findByRole('button', { name: '查看运行记录 个人汇总' }));
     expect(await screen.findByText('暂无运行记录')).toBeInTheDocument();
-    expect(document.querySelector('time')).toHaveAttribute(
+    expect(document.querySelector('.disco-schedule-times time:last-child')).toHaveAttribute(
       'datetime',
       new Date(fresh).toISOString()
     );
@@ -269,17 +269,17 @@ describe('SchedulesManagementPanel', () => {
 
 it('shows the real knowledge schedule with only an enable switch', async () => {
   const row = makeSchedule({
-    name: '知识百科整理',
+    name: '知识百科自动整理',
     agentic_tool_config: { agentic_tool: 'codex', background: 'knowledge' },
   });
   const { client, schedulePatch } = makeClient([row]);
   renderPanel(client);
-  fireEvent.click(await screen.findByRole('switch', { name: '停用 知识百科整理' }));
+  fireEvent.click(await screen.findByRole('switch', { name: '停用 知识百科自动整理' }));
   await waitFor(() =>
     expect(schedulePatch).toHaveBeenCalledWith(row.schedule_id, { enabled: false })
   );
-  expect(await screen.findByRole('switch', { name: '启用 知识百科整理' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: /知识百科整理/ })).toBeNull();
+  expect(await screen.findByRole('switch', { name: '启用 知识百科自动整理' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /知识百科自动整理/ })).toBeNull();
   expect(screen.queryByText(/系统任务/)).toBeNull();
 });
 
@@ -288,7 +288,7 @@ it('keeps owner schedules usable if the admin diagnostics fail', async () => {
   const find = services['schedules/system/status'].find;
   renderPanel(client, { ...user, role: 'superadmin' });
   fireEvent.click(await screen.findByText(/系统任务 · 1/));
-  expect(screen.getByText('知识库会话同步')).toBeTruthy();
+  expect(screen.getByText('同步聊天记录到本地资料库')).toBeTruthy();
   find.mockRejectedValueOnce(new Error('offline'));
   fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
   await screen.findByText(/暂时无法读取系统任务/);

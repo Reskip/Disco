@@ -151,9 +151,6 @@ export function useTileDrag(tiles: HomeTile[], onDrop: (tiles: HomeTile[], id: s
       if (!board || !panel) return;
       const r = board.getBoundingClientRect();
       const bounds = panel.getBoundingClientRect();
-      const limit =
-        board.ownerDocument.querySelector('.home-tools')?.getBoundingClientRect().bottom ??
-        bounds.top;
       // The entire workspace gutter is a drop target. A shelf drag only
       // starts projecting when it actually enters the workspace.
       if (x >= bounds.left && x <= bounds.right) overBoard = true;
@@ -162,7 +159,7 @@ export function useTileDrag(tiles: HomeTile[], onDrop: (tiles: HomeTile[], id: s
         (overBoard &&
           x >= bounds.left - 12 &&
           x <= bounds.right + 12 &&
-          y >= limit - 8 &&
+          y >= bounds.top &&
           y <= bounds.bottom + 8);
       if (resizing && original) {
         const columns = (12 * (w + x - x0 + gap)) / (contentWidth + gap);
@@ -183,7 +180,7 @@ export function useTileDrag(tiles: HomeTile[], onDrop: (tiles: HomeTile[], id: s
     function tick() {
       if (!panel || !active) return;
       const bounds = panel.getBoundingClientRect();
-      if (valid && (y > bounds.bottom - 56 || y < bounds.top + 104)) {
+      if (valid && (y > bounds.bottom - 56 || y < bounds.top + 56)) {
         const old = panel.scrollTop;
         panel.scrollTop += y > bounds.bottom - 56 ? 12 : -12;
         if (old !== panel.scrollTop) project();

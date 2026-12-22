@@ -1,6 +1,8 @@
 /* biome-ignore-all lint/plugin/noFirstPartyCss: archive management is a dense desktop settings surface. */
 
 .disco-archives-panel {
+  container-type: inline-size;
+  min-width: 0;
   display: flex;
   height: 100%;
   min-height: 0;
@@ -29,7 +31,7 @@
 
 .disco-archives-filters {
   display: grid;
-  grid-template-columns: minmax(210px, 1fr) minmax(320px, 1.3fr) 128px 122px;
+  grid-template-columns: minmax(0, 1fr) minmax(396px, 1.85fr) 106px 104px;
   gap: 8px;
   min-inline-size: 0;
   margin: 0;
@@ -51,7 +53,16 @@
 
 .disco-archives-date-range .ant-input {
   min-width: 0;
-  font-size: 12px;
+  padding-inline: 7px;
+  font-size: var(--ant-font-size-sm);
+}
+
+.dark .disco-archives-date-range .ant-input {
+  color-scheme: dark;
+}
+
+.disco-archives-from {
+  display: none;
 }
 
 .disco-archives-summary {
@@ -64,7 +75,7 @@
 }
 
 .disco-archives-list {
-  min-height: 180px;
+  min-height: 0;
   flex: 1;
   margin: 0;
   padding: 0;
@@ -206,16 +217,57 @@
   text-align: center;
 }
 
-@media (max-width: 1100px) {
+.disco-archives-filters > *,
+.disco-archives-date-range > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.disco-archives-filters > .ant-select {
+  width: 100%;
+}
+.disco-archives-summary,
+.disco-archives-preview-toolbar,
+.disco-archives-preview-actions {
+  flex-wrap: wrap;
+}
+@container (max-width: 758px) {
   .disco-archives-filters {
-    grid-template-columns: minmax(220px, 1fr) minmax(300px, 1.25fr);
+    grid-template-columns: minmax(0, 1fr) minmax(396px, 1.35fr);
   }
-
+}
+@container (max-width: 574px) {
+  .disco-archives-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .disco-archives-filters > :nth-child(-n + 2) {
+    grid-column: 1 / -1;
+  }
   .disco-archives-list-main {
     grid-template-columns: 32px minmax(0, 1fr);
+    padding-inline: 4px;
+    gap: 6px;
   }
-
   .disco-archives-list-meta {
-    display: none;
+    grid-column: 2;
+    justify-items: start;
+    text-align: left;
+  }
+}
+
+@container (max-width: 508px) {
+  .disco-archives-date-range {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 10px;
+  }
+  .disco-archives-from {
+    display: inline;
+  }
+}
+@container (max-width: 430px) {
+  .disco-archives-list-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .disco-archives-list-actions {
+    justify-self: end;
   }
 }

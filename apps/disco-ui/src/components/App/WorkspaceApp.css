@@ -2054,6 +2054,7 @@
 .disco-workspace-settings-modal .ant-tabs-content-holder,
 .disco-workspace-settings-modal .ant-tabs-content,
 .disco-workspace-settings-modal .ant-tabs-tabpane {
+  min-width: 0;
   min-height: 0;
 }
 
@@ -2075,6 +2076,152 @@
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
+}
+
+.disco-schedules {
+  container-type: inline-size;
+}
+.disco-schedule-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.disco-schedule-item,
+.disco-system-job {
+  display: grid;
+  min-width: 0;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 184px minmax(0, 202px);
+  gap: 10px;
+  padding: 14px 0;
+  border-top: 1px solid var(--ant-color-border-secondary);
+}
+.disco-system-job {
+  grid-template-columns: minmax(0, 1fr) 184px;
+}
+.disco-schedule-title,
+.disco-schedule-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.disco-schedule-copy {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.disco-schedule-copy > .ant-typography-secondary,
+.disco-schedule-times {
+  font-size: var(--ant-font-size-sm);
+  color: var(--ant-color-text-secondary);
+}
+.disco-schedule-item .disco-schedule-title > :first-child {
+  flex-shrink: 0;
+}
+.disco-widget-schedule-lock {
+  display: inline-flex;
+  width: max-content;
+  vertical-align: middle;
+  position: relative;
+  align-items: center;
+  border-radius: 100px;
+  cursor: not-allowed;
+}
+
+.disco-widget-schedule-lock .ant-switch-disabled {
+  opacity: 1;
+  pointer-events: none;
+}
+
+.disco-widget-schedule-lock .ant-switch-handle {
+  display: none;
+}
+
+.disco-widget-schedule-lock > svg {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  height: 100%;
+  width: auto;
+  color: var(--ant-color-text-light-solid);
+  pointer-events: none;
+}
+
+.disco-widget-schedule-lock > .ant-switch-checked + svg {
+  inset-inline: auto 0;
+}
+
+.disco-schedule-actions {
+  justify-content: flex-end;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.disco-schedule-actions .ant-btn:not(.ant-btn-icon-only) {
+  padding-inline: 6px;
+}
+.disco-schedule-times {
+  display: grid;
+  gap: 4px 10px;
+  grid-template-columns: auto minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+}
+.disco-schedule-times time {
+  color: var(--ant-color-text);
+}
+.disco-schedules summary {
+  padding: 8px 0;
+}
+@container (max-width: 644px) {
+  .disco-schedule-item {
+    grid-template-columns: minmax(0, 1fr) 174px;
+  }
+  .disco-schedule-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+@container (max-width: 440px) {
+  .disco-schedule-item,
+  .disco-system-job {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .disco-schedule-times {
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 4px 8px;
+  }
+}
+@container (max-width: 354px) {
+  .disco-schedule-times {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+@container (max-width: 560px) {
+  .disco-runtime-capability-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .disco-runtime-capability-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    text-align: left;
+  }
+  .disco-runtime-capabilities-toolbar {
+    grid-template-columns: minmax(0, 1fr) minmax(110px, 32%);
+  }
+}
+.disco-runtime-capabilities-summary {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-block: 4px;
+}
+.disco-runtime-capability-main,
+.disco-runtime-capability-main .ant-space-item {
+  min-width: 0;
+  max-width: 100%;
+}
+.disco-runtime-capability-meta {
+  font-size: var(--ant-font-size-sm);
 }
 
 .disco-settings-save-button.ant-btn,
@@ -2143,39 +2290,6 @@
   gap: 3px;
 }
 
-.disco-widget-schedule-lock {
-  display: inline-flex;
-  width: max-content;
-  vertical-align: middle;
-  position: relative;
-  align-items: center;
-  border-radius: 100px;
-  cursor: not-allowed;
-}
-
-.disco-widget-schedule-lock .ant-switch-disabled {
-  opacity: 1;
-  pointer-events: none;
-}
-
-.disco-widget-schedule-lock .ant-switch-handle {
-  display: none;
-}
-
-.disco-widget-schedule-lock > svg {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: 0;
-  height: 100%;
-  width: auto;
-  color: var(--ant-color-text-light-solid);
-  pointer-events: none;
-}
-
-.disco-widget-schedule-lock > .ant-switch-checked + svg {
-  inset-inline: auto 0;
-}
-
 .disco-settings-panel-heading {
   display: flex;
   align-items: flex-start;
@@ -2185,9 +2299,10 @@
 }
 
 .disco-runtime-capabilities-panel {
+  container-type: inline-size;
   box-sizing: border-box;
   display: flex;
-  width: min(100%, 760px);
+  width: 100%;
   height: 100%;
   min-height: 0;
   margin: 0 auto;
@@ -2211,11 +2326,13 @@
   gap: 12px;
 }
 
+.disco-runtime-capabilities-panel > .ant-spin-nested-loading,
 .disco-runtime-capabilities-loading {
   min-height: 0;
   flex: 1;
 }
 
+.disco-runtime-capabilities-panel > .ant-spin-nested-loading > .ant-spin-container,
 .disco-runtime-capabilities-loading > .ant-spin-container {
   height: 100%;
   min-height: 0;
@@ -2231,9 +2348,10 @@
 
 .disco-runtime-capability-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-  padding: 10px 2px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 30%);
+  overflow-wrap: anywhere;
+  gap: 16px;
+  padding: 14px 2px;
   border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
@@ -2249,7 +2367,7 @@
 
 .disco-runtime-capability-meta {
   display: grid;
-  min-width: 150px;
+  min-width: 0;
   align-content: center;
   color: var(--ant-color-text-secondary);
   font-size: 12px;
@@ -2287,34 +2405,6 @@
   margin-bottom: 0;
 }
 
-.disco-capability-workspace {
-  min-width: 0;
-}
-
-.disco-capability-toolbar {
-  display: grid;
-  grid-template-columns: auto minmax(180px, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  margin: 14px 0;
-}
-
-.disco-capability-toolbar .ant-segmented {
-  padding: 2px;
-  border: 1px solid var(--ant-color-border-secondary);
-  background: var(--ant-color-fill-quaternary);
-  box-shadow: none;
-}
-
-.disco-capability-toolbar .ant-segmented-item-selected {
-  box-shadow: none !important;
-}
-
-.disco-capability-toolbar .ant-input-affix-wrapper {
-  min-width: 0;
-  box-shadow: none;
-}
-
 .disco-capability-card-icon {
   display: grid;
   width: 34px;
@@ -2326,19 +2416,10 @@
   font-size: 16px;
 }
 
-@container (max-width: 760px) {
-  .disco-capability-toolbar {
-    grid-template-columns: 1fr auto;
-  }
-
-  .disco-capability-toolbar .ant-segmented {
-    grid-column: 1 / -1;
-  }
-}
-
 /* Compact, fixed-height capability manager. The list scrolls inside the
    settings page so switching between skills and memories never resizes the modal. */
 .disco-capability-center {
+  box-sizing: border-box;
   display: flex;
   height: 100%;
   max-height: 100%;
@@ -2351,7 +2432,7 @@
 .disco-capability-heading {
   display: flex;
   flex: 0 0 auto;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 1px 1px 11px;
@@ -2359,9 +2440,7 @@
 }
 
 .disco-capability-heading .ant-typography-secondary {
-  display: block;
-  margin-top: 3px;
-  font-size: 12px;
+  font-size: var(--ant-font-size-sm);
 }
 
 .disco-capability-toolbar .ant-segmented {
@@ -2383,6 +2462,7 @@
 }
 
 .disco-capability-workspace {
+  min-width: 0;
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
@@ -2397,13 +2477,12 @@
   margin: 11px 0 7px;
 }
 
-@media (min-width: 901px) {
-  .disco-capability-toolbar.is-personal {
-    grid-template-columns: auto minmax(130px, 1fr) 32px;
-  }
+.disco-capability-toolbar.is-personal {
+  grid-template-columns: auto minmax(0, 1fr) 32px;
 }
 .disco-skill-row-copy .ant-tag {
-  max-width: 60%;
+  max-width: 55%;
+  flex-shrink: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2416,22 +2495,6 @@
 
 .disco-capability-toolbar .ant-input-affix-wrapper {
   min-width: 0;
-}
-
-.disco-capability-overview-line {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 16px;
-  min-height: 24px;
-  padding: 0 3px 7px;
-  color: var(--ant-color-text-tertiary);
-  font-size: var(--ant-font-size-sm);
-}
-
-.disco-capability-overview-line b {
-  color: var(--ant-color-text);
-  font-size: 13px;
 }
 
 .disco-capability-workspace > .ant-spin-nested-loading,
@@ -2452,12 +2515,14 @@
 }
 
 .disco-skill-manager-shell {
+  box-sizing: border-box;
+  grid-template-rows: minmax(0, 1fr);
   display: grid;
   width: 100%;
   max-width: 100%;
   height: 100%;
   min-height: 0;
-  grid-template-columns: minmax(290px, 1.35fr) minmax(230px, 0.85fr);
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
   overflow: hidden;
   border: 1px solid var(--ant-color-border-secondary);
   border-radius: 10px;
@@ -2465,6 +2530,7 @@
 }
 
 .disco-skill-dense-list {
+  min-height: 0;
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
@@ -2473,9 +2539,6 @@
   padding: 5px;
   border-right: 1px solid var(--ant-color-border-secondary);
   scrollbar-gutter: stable;
-}
-
-.disco-skill-dense-list {
   margin: 0;
   list-style: none;
 }
@@ -2596,6 +2659,9 @@
 }
 
 .disco-capability-detail {
+  box-sizing: border-box;
+  min-height: 0;
+  overflow-wrap: anywhere;
   display: flex;
   min-width: 0;
   max-width: 100%;
@@ -2687,35 +2753,36 @@
   font-size: var(--ant-font-size-sm);
 }
 
-@container (max-width: 760px) {
-  .disco-capability-center {
-    overflow-y: auto;
+@container (min-width: 456px) and (max-width: 620px) {
+  .disco-capability-toolbar:not(.is-personal, .is-agent) {
+    grid-template-columns: auto auto 1fr auto;
   }
 
-  .disco-capability-heading {
-    align-items: stretch;
-    flex-direction: column;
+  .disco-capability-toolbar:not(.is-personal, .is-agent) > .ant-input-affix-wrapper {
+    grid-column: 1 / -2;
   }
+}
 
-  .disco-capability-toolbar {
-    grid-template-columns: 1fr auto;
-  }
-
+@container (max-width: 455px) {
   .disco-capability-toolbar > .ant-segmented {
     grid-column: 1 / -1;
   }
 
-  .disco-skill-manager-shell {
-    min-height: 430px;
-    grid-template-columns: 1fr;
-    overflow: hidden;
+  .disco-capability-toolbar,
+  .disco-capability-toolbar.is-personal {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .disco-skill-manager-shell.is-mobile-list .disco-skill-dense-list,
-  .disco-skill-manager-shell.is-mobile-detail .disco-capability-detail {
-    display: flex;
-    height: 100%;
-    flex-direction: column;
+  .disco-capability-toolbar .ant-segmented-group {
+    justify-content: space-between;
+  }
+}
+
+@container (max-width: 620px) {
+  .disco-skill-manager-shell {
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    overflow: hidden;
   }
 
   .disco-skill-manager-shell.is-mobile-list .disco-capability-detail,
@@ -2815,13 +2882,14 @@
     min-height: 0;
   }
 
+  .home-tools,
   .disco-home-content {
-    box-sizing: border-box;
-    width: 100% !important;
-    max-width: 100%;
     padding-right: max(16px, env(safe-area-inset-right)) !important;
-    padding-bottom: max(40px, env(safe-area-inset-bottom)) !important;
     padding-left: max(16px, env(safe-area-inset-left)) !important;
+  }
+
+  .disco-home-content {
+    padding-bottom: max(40px, env(safe-area-inset-bottom)) !important;
   }
 
   .disco-home-header {
@@ -2863,24 +2931,6 @@
 
   .disco-session-body [data-testid="conversation-scroll-container"] {
     scrollbar-gutter: auto !important;
-  }
-
-  .disco-capability-overview-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: start;
-    gap: 4px 12px;
-  }
-
-  .disco-capability-overview-line > span {
-    width: auto;
-    flex: 0 0 auto;
-  }
-
-  .disco-capability-overview-line > span:last-child {
-    width: 100%;
-    flex-basis: 100%;
-    line-height: 1.45;
   }
 
   .disco-workspace-mobile-menu.ant-btn {
@@ -2972,6 +3022,10 @@
     min-width: 0;
     min-height: 0;
     flex: 1 1 auto;
+  }
+
+  .disco-workspace-settings-modal .ant-tabs .ant-tabs-body .ant-tabs-content {
+    padding-inline-start: 0;
   }
 
   .disco-workspace-settings-modal .ant-tabs-content-holder,
@@ -3144,7 +3198,7 @@
     .disco-agent-document-enable .ant-switch,
     .disco-settings-field-row .ant-switch,
     .disco-token-pricing-toolbar .ant-switch,
-    .disco-schedule-table .ant-switch
+    .disco-schedule-list .ant-switch
   ) {
     width: 44px;
     min-width: 44px;
@@ -3157,7 +3211,7 @@
       .disco-agent-document-enable .ant-switch-small,
       .disco-settings-field-row .ant-switch-small,
       .disco-token-pricing-toolbar .ant-switch-small,
-      .disco-schedule-table .ant-switch-small
+      .disco-schedule-list .ant-switch-small
     )
     .ant-switch-handle {
     top: 6px;
@@ -3306,10 +3360,6 @@
     min-height: 44px;
   }
 
-  .disco-schedule-table .ant-table-container,
-  .disco-schedule-table .ant-table-content,
-  .disco-schedule-table table,
-  .disco-schedule-table tbody,
   .disco-schedule-runs-table .ant-table-container,
   .disco-schedule-runs-table .ant-table-content,
   .disco-schedule-runs-table table,
@@ -3318,18 +3368,15 @@
     width: 100% !important;
   }
 
-  .disco-schedule-table thead,
   .disco-schedule-runs-table thead {
     display: none;
   }
 
-  .disco-schedule-table tbody,
   .disco-schedule-runs-table tbody {
     display: grid;
     gap: 10px;
   }
 
-  .disco-schedule-table tbody > tr,
   .disco-schedule-runs-table tbody > tr {
     display: grid;
     overflow: hidden;
@@ -3338,7 +3385,6 @@
     background: var(--ant-color-bg-container);
   }
 
-  .disco-schedule-table tbody > tr > td.ant-table-cell,
   .disco-schedule-runs-table tbody > tr > td.ant-table-cell {
     box-sizing: border-box;
     display: grid;
@@ -3353,46 +3399,14 @@
     overflow-wrap: anywhere;
   }
 
-  .disco-schedule-table tbody > tr > td.ant-table-cell:last-child,
   .disco-schedule-runs-table tbody > tr > td.ant-table-cell:last-child {
     border-bottom: 0;
   }
 
-  .disco-schedule-table tbody > tr > td.ant-table-cell::before,
   .disco-schedule-runs-table tbody > tr > td.ant-table-cell::before {
     color: var(--ant-color-text-tertiary);
     font-size: 12px;
     font-weight: 600;
-  }
-
-  .disco-schedule-table tbody > tr > td.ant-table-cell:nth-child(1)::before {
-    content: "启用";
-  }
-
-  .disco-schedule-table tbody > tr > td.ant-table-cell:nth-child(2)::before {
-    content: "任务";
-  }
-
-  .disco-schedule-table tbody > tr > td.ant-table-cell:nth-child(3)::before {
-    content: "状态";
-  }
-
-  .disco-schedule-table tbody > tr > td.ant-table-cell:nth-child(4)::before {
-    content: "操作";
-  }
-
-  .disco-schedule-table tbody > tr > td.ant-table-cell:nth-child(4) .ant-space {
-    display: grid;
-    width: 100%;
-    grid-template-columns: repeat(4, 44px);
-    justify-content: end;
-    gap: 4px !important;
-  }
-
-  .disco-schedule-table tbody > tr > td.ant-table-cell:nth-child(4) .ant-btn {
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
   }
 
   .disco-schedule-runs-table tbody > tr > td.ant-table-cell:nth-child(1)::before {
@@ -3635,7 +3649,18 @@
   }
 }
 
-.disco-workspace-app * {
+:is(.disco-workspace-app, .ant-modal-root, .ant-drawer, .ant-dropdown, .ant-select-dropdown) * {
   scrollbar-color: var(--ant-color-fill) transparent;
   scrollbar-width: thin;
+}
+
+.disco-runtime-capabilities-panel .disco-settings-panel-heading,
+.disco-schedules .disco-settings-panel-heading {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.disco-runtime-capabilities-panel .disco-settings-panel-heading {
+  margin-bottom: 0;
 }

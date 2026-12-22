@@ -18,6 +18,27 @@ SOURCE = dict(title='测试数据', markdown='🗃 附件\n测量值经过核对
 
 
 class DirectoryTest(unittest.TestCase):
+    def test_reading_index_projects_deep_paths_without_relaxing_coverage(self):
+        rows = [dict(n=i, path=PATH if i < 19 else [*PATH, '位置']) for i in range(1, 52)]
+        def project(*groups, **extra):
+            return decisions.directory_plan(dict(articles=rows), lambda *a, **kw:
+                kw['validate'](dict(groups=list(groups), **extra)))
+        first = dict(title='分位数', path=rows[0]['path'], intro='位置与排序。', members=list(range(1, 19)))
+        last = dict(title='位置参数', path=rows[-1]['path'], intro='描述样本位置。', members=list(range(19, 52)))
+        plan = project(first, last)
+        self.assertEqual(plan['archive'], [])
+        self.assertEqual([g['path'] for g in plan['groups']], [['数学', '描述统计'], ['数学', '位置']])
+        self.assertEqual(len(rows[-1]['path']), 4)
+        for invalid in [dict(last, path=['数学', '<script>', '位置']), dict(last, path=['数学']),
+                        dict(last, path=['数学', '其他', '描述统计'], title=first['title']),
+                        dict(last, members=[]), dict(last, members=[18, *last['members']])]:
+            with self.assertRaises(ValueError):
+                project(first, invalid)
+        with self.assertRaisesRegex(ValueError, 'missing chapters'):
+            project(first)
+        with self.assertRaises(ValueError):
+            project(first, last, archive=None)
+
     def test_complete_partition(self):
         job = dict(kind='directory', pipeline='wiki-v3', articles=[dict(n=n) for n in (1, 2, 3)])
         def run_plan(members, archive):

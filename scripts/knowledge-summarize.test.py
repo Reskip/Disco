@@ -122,6 +122,30 @@ class SummaryProviderTests(unittest.TestCase):
             self.assertEqual(rows[2]['reasoningTokens'], 8)
             self.assertEqual(rows[2]['totalTokens'], 30)
 
+    def test_directory_failures_report_only_safe_reasons_and_never_cache_partial_groups(self):
+        answers = iter([{'groups': []}, {'groups': [dict(title='PRIVATE')]},
+                        {'groups': [], 'archive': [1, 2, 2]}, {'groups': [], 'archive': [1, 2]}])
+        class Client:
+            def get_completion(self, messages):
+                return json.dumps(next(answers))
+        with tempfile.TemporaryDirectory() as folder, patch.dict('sys.modules', {
+                'openai.resources.responses': SimpleNamespace(Responses=SimpleNamespace(create=None)),
+                'openviking_cli.utils.config.vlm_config': SimpleNamespace(VLMConfig=lambda **k: Client())}):
+            def run():
+                return module.summarize('', dict(vlm=dict(provider='openai-codex')), cache_dir=Path(folder),
+                    editorial=dict(kind='directory', pipeline='wiki-v3', articles=[dict(n=1), dict(n=2)]))
+            for _ in range(3):
+                with self.assertRaises(module.SummaryFailure):
+                    run()
+                self.assertFalse(list(Path(folder).glob('*.json')))
+            self.assertEqual(run()['editorial'], run()['editorial'])
+            raw = (Path(folder)/'usage.jsonl').read_text('utf-8')
+            self.assertNotIn('PRIVATE', raw)
+            rows = [json.loads(row) for row in raw.splitlines()]
+            self.assertEqual([x['validation'] for x in rows],
+                             ['missing_members', 'missing_path', 'duplicate_member', 'accepted'])
+            self.assertEqual([x['status'] for x in rows], ['SUMMARY_FIELDS_INVALID']*3 + ['completed'])
+
     def test_wiki_fails_closed_if_adapter_downgrades_effort(self):
         class Responses:
             def create(self, **kwargs):

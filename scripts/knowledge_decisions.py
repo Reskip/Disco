@@ -19,6 +19,7 @@ DIRECTORY = """你是私人百科的主编。输入是当前用户可自动整�
 先比较全库内容的含义和边界，再编排读者会主动查找的长期主题。入口采用简短、通行、有辨识度的名词，选能自然容纳后续扩展的上位对象。即使暂时只有一个细节，也把细节留在文内。标题不用问题、单一症状、操作动词、项目名或过窄的复合描述。也不要宽泛到只剩学科名。
 跨原有分类检查重复和碎片。围绕同一对象的概念、指标、条件、变体、示例可以共享一个入口，不同定义仍分别解释。围绕共同目标的一族方法可按理解顺序组织为一篇的若干节。不因同次出现、字面相似就合并独立主题。优先沿用已有合理入口和稳定分类。禁止虚构补全文本。
 archive 仅用于脱离当时任务就没有可迁移价值的材料，包括局部操作、临时状态、个人项目信息或没有解释价值的孤立规则。不要只因材料少就排除。不确定时保留。每个编号在全部分组或 archive 中必须且只能出现一次。
+原文章的 path 可能有多级。目录只展示两级，依次写领域和便于浏览的分类。每组都要有标题、分类、导读和非空的编号数组。没有归档时 archive 写空数组。输出前按编号逐一核对分组与归档的并集，消除遗漏和重复。
 只输出 JSON 对象 {"groups":[{"title":"主题名","path":["领域","分类"],"intro":"简短的一句导读，只概括已有内容","members":[1,2]}],"archive":[3]}。分类在同层保持一致。members 按阅读顺序，优先基础说明。"""
 
 
@@ -28,24 +29,31 @@ def directory_plan(job, complete):
 
     def validate(response):
         def claim(values):
-            result = numbers(values, remaining)
-            if len(result) != len(values):
+            result = numbers(values, allowed)
+            if len(result) != len(values) or not remaining.issuperset(result):
                 raise ValueError('duplicate chapter')
             remaining.difference_update(result)
             return result
         remaining = allowed.copy()
         titles = set()
         groups = []
+        if not isinstance(response, dict) or not isinstance(response.get('groups'), list):
+            raise ValueError('missing groups')
         for row in response['groups']:
             name = plain(row['title'], heading=True)
-            path = directory_path(row)
+            # Mirror category() on deep paths. Only the reading index is
+            # two-level; validate every segment and retain the source tree.
+            branch = directory_path(row)
+            path = [branch[0], branch[-1]]
             code = (tuple(map(norm, path)), norm(name))
             members = claim(row['members'])
-            if not members or code in titles or len(path) != 2:
-                raise ValueError('invalid topic')
+            if not members:
+                raise ValueError('empty topic')
+            if code in titles:
+                raise ValueError('duplicate topic')
             titles.add(code)
             groups.append(dict(title=name, path=path, intro=plain(row['intro']), members=members))
-        archive = claim(response['archive'])
+        archive = claim(response.get('archive', []))
         if remaining:
             raise ValueError('missing chapters')
         return dict(groups=groups, archive=archive)

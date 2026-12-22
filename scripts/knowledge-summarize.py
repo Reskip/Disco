@@ -319,6 +319,24 @@ def metered_request(counters, cache_dir, tombstone):
         counters['status'] = 'completed'
     except Exception as error:
         counters['status'] = error_code(error)
+        # Only fixed validation codes go into the owner-scoped usage log.
+        # Keys, field values and model text may all contain private material.
+        if (counters.get('operation') == 'directory' and counters['status'] == 'SUMMARY_FAILED'
+                and isinstance(error, (ValueError, TypeError, KeyError))):
+            counters['status'] = 'SUMMARY_FIELDS_INVALID'
+            counters['validation'] = {
+                'missing groups': 'missing_groups',
+                'missing chapters': 'missing_members',
+                'duplicate chapter': 'duplicate_member',
+                'invalid decision reference': 'invalid_reference',
+                'empty topic': 'empty_topic',
+                'duplicate topic': 'duplicate_topic',
+                'missing directory path': 'missing_path',
+                'invalid directory path': 'invalid_path',
+                'missing text': 'missing_text',
+                'question heading': 'question_heading',
+                'unsafe markup': 'unsafe_markup',
+            }.get(str(error), 'invalid_fields')
         raise
     finally:
         counters['elapsedMs'] = round((time.monotonic() - started) * 1000)
@@ -434,6 +452,8 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
         counters = dict(stage=route, model=settings['model'], effort=settings['reasoning_effort'],
                         promptHash=hashlib.sha256(prompt.encode('utf-8')).hexdigest(),
                         requestKey=key) if wiki else None
+        if wiki and editorial.get('kind') == 'directory':
+            counters['operation'] = 'directory'
         meter = metered_request(counters, cache_dir, tombstone) if wiki else contextlib.nullcontext()
         with meter, checked_codex_responses(counters, cache_dir=cache_dir):
             response = client.get_completion(messages=[

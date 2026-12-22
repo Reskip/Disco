@@ -1173,6 +1173,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
         getContainer={getDiscoPortalContainer}
         title="设置"
         open={open}
+        transitionName="ant-fade"
         centered
         width="min(1020px, calc(var(--disco-effective-vw, 100vw) - 32px))"
         footer={null}

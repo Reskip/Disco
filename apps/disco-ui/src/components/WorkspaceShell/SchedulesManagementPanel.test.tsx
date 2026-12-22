@@ -288,7 +288,10 @@ it('keeps owner schedules usable if the admin diagnostics fail', async () => {
   const find = services['schedules/system/status'].find;
   renderPanel(client, { ...user, role: 'superadmin' });
   fireEvent.click(await screen.findByText(/系统任务 · 1/));
-  expect(screen.getByText('同步聊天记录到本地资料库')).toBeTruthy();
+  const list = within(screen.getByRole('region', { name: '任务列表' }));
+  expect(list.getByText('个人日报')).toBeInTheDocument();
+  expect(list.getByText('同步聊天记录到本地资料库')).toBeInTheDocument();
+  expect(list.queryByRole('button', { name: /刷新|新建/ })).toBeNull();
   find.mockRejectedValueOnce(new Error('offline'));
   fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
   await screen.findByText(/暂时无法读取系统任务/);

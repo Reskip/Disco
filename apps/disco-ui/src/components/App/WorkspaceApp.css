@@ -2079,8 +2079,39 @@
 }
 
 .disco-schedules {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  padding: 4px 6px 0;
+}
+
+.disco-schedules > .disco-settings-panel-heading {
+  flex: none;
+  margin-bottom: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+}
+
+.disco-schedule-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  padding-bottom: 28px;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
   container-type: inline-size;
 }
+
+.disco-schedule-scroll > .disco-schedule-list {
+  margin-top: 0;
+}
+
+.disco-schedule-item:first-child {
+  border-top: 0;
+}
+
 .disco-schedule-list {
   margin: 10px 0 0;
   padding: 0;
@@ -2240,6 +2271,11 @@
   margin: 2px 0 !important;
   padding: 8px 10px !important;
   border-radius: 8px;
+}
+
+/* A 40px menu step stays on whole pixels at 100%, 125% and 150% zoom. */
+.disco-workspace-settings-modal .ant-tabs-tab-btn {
+  line-height: calc(var(--ant-font-size) + 6px);
 }
 
 .disco-workspace-settings-modal .ant-tabs-tab-active {

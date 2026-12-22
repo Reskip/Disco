@@ -7,9 +7,13 @@ import { MemoryPanel } from './MemoryPanel';
 import { WorkspaceAgentEditModal } from './WorkspaceAgentEditModal';
 
 const render = (node: React.ReactNode) =>
-  renderView(
-    <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>{node}</ConfigProvider>
-  );
+  renderView(node, {
+    wrapper: ({ children }) => (
+      <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+        {children}
+      </ConfigProvider>
+    ),
+  });
 
 describe('WorkspaceAgentEditModal', () => {
   const agent = {
@@ -177,13 +181,13 @@ describe('WorkspaceAgentEditModal', () => {
         return { find };
       }),
     } as any;
-    render(
+    const editor = () => (
       <AntApp>
         <LocaleProvider>
           <WorkspaceAgentEditModal
             open
             client={client}
-            agent={agent}
+            agent={{ ...agent }}
             onDeleteAgent={vi.fn()}
             onClose={vi.fn()}
           />
@@ -191,11 +195,14 @@ describe('WorkspaceAgentEditModal', () => {
       </AntApp>
     );
 
+    const { rerender } = render(editor());
     expect(await screen.findByText('智能体名称')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '编辑基础资料' }));
     expect(screen.getByLabelText('智能体名称')).toBeEnabled();
     fireEvent.change(screen.getByLabelText('职责摘要'), { target: { value: '临时修改' } });
+    rerender(editor());
+    expect(screen.getByLabelText('职责摘要')).toHaveValue('临时修改');
     fireEvent.click(screen.getByLabelText('取消编辑基础资料'));
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.queryByText('临时修改')).toBeNull();
@@ -207,6 +214,7 @@ describe('WorkspaceAgentEditModal', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(patch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('tab', { name: '人设' }));
+    rerender(editor());
     expect(await screen.findByLabelText('编辑身份')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).toBeNull();
     fireEvent.click(screen.getByLabelText('编辑身份'));

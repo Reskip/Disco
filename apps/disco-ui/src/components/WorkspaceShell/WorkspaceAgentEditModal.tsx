@@ -30,7 +30,7 @@ import {
   Typography,
   Upload,
 } from 'antd';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { getDiscoPortalContainer } from '@/utils/portalContainer';
 import { cropAvatarImage } from '../../utils/avatarImage';
 import { useThemedMessage } from '../../utils/message';
@@ -402,19 +402,20 @@ export function WorkspaceAgentEditModal({
   const [skillUninstallConfirmation, setSkillUninstallConfirmation] = useState('');
   const [uninstallingSkill, setUninstallingSkill] = useState(false);
 
+  const agentId = agent?.agent_id;
   const listVersion = useRef(0);
   const loadEntries = useCallback(async () => {
-    if (!client || !agent) return;
+    if (!client || !agentId) return;
     const request = ++listVersion.current;
     setLoading(true);
     try {
       const result = await client.service('agent-capabilities').find({
-        query: { agent_id: agent.agent_id },
+        query: { agent_id: agentId },
       });
       if (request !== listVersion.current) return;
       setEntries(
         Array.isArray(result)
-          ? (result as AgentCapabilityEntry[]).filter((x) => x.agent_id === agent.agent_id)
+          ? (result as AgentCapabilityEntry[]).filter((x) => x.agent_id === agentId)
           : []
       );
     } catch (error) {
@@ -423,7 +424,7 @@ export function WorkspaceAgentEditModal({
     } finally {
       if (request === listVersion.current) setLoading(false);
     }
-  }, [agent, client, showError]);
+  }, [agentId, client, showError]);
 
   const resetBasicDraft = useCallback(() => {
     if (!agent) return;
@@ -435,9 +436,12 @@ export function WorkspaceAgentEditModal({
     setAvatarUrl(agent.avatar_url || undefined);
   }, [agent, form]);
 
+  // A cached sidebar snapshot can be replaced while the user is typing.
+  // Only opening or switching agents should reset the whole editor.
+  const initializeDraft = useEffectEvent(resetBasicDraft);
   useEffect(() => {
-    if (!open || !agent) return;
-    resetBasicDraft();
+    if (!open || !agentId) return;
+    initializeDraft();
     setEntries([]);
     setBasicEditing(false);
     setActiveTab('basic');
@@ -446,11 +450,20 @@ export function WorkspaceAgentEditModal({
     setLegacyOpen(false);
     setPendingSkillUninstall(null);
     setSkillUninstallConfirmation('');
+  }, [agentId, open]);
+
+  const draftInUse = useEffectEvent(() => basicEditing || savingBasic);
+  useEffect(() => {
+    if (open && !draftInUse()) resetBasicDraft();
+  }, [open, resetBasicDraft]);
+
+  useEffect(() => {
+    if (!open) return;
     void loadEntries();
     return () => {
       listVersion.current++;
     };
-  }, [agent, loadEntries, open, resetBasicDraft]);
+  }, [loadEntries, open]);
 
   const saveBasic = useCallback(async () => {
     if (!client || !agent) return;

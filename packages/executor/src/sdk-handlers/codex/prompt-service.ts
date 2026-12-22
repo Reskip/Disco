@@ -1702,7 +1702,7 @@ export class CodexPromptService {
           sessionWorkspace: workingDirectory,
         }).content;
         if (taskId)
-          agentRuntimeContext += `\n本轮 taskId：${taskId}。有学习价值或复杂任务结束前，通过 ${DISCO_MCP_METHOD_NAMES.agentLearningReview} 的 complete 记录记忆与技能评估；需要纠正原文或集中整理时才先 inspect。用户要求只读或不要记录时跳过。\n`;
+          agentRuntimeContext += `\n本轮 taskId：${taskId}。有学习价值或复杂任务结束前，通过 ${DISCO_MCP_METHOD_NAMES.agentLearningReview} 的 complete 记录记忆与技能评估；保存前或需要整理时先 inspect 全部页，按适用条件更新旧条目，提交 fingerprint、checkedIds 和 decisions。用户要求只读或不要记录时跳过。\n`;
       } catch (error) {
         try {
           writeDiscoAgentPreloadFailure(workingDirectory, error);

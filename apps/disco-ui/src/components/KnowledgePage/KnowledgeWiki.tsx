@@ -276,7 +276,9 @@ export function KnowledgeWiki({
   const hits: WikiLink[] = [];
   for (const entry of result?.entries ?? []) {
     if (entry.edition?.kind !== 'article') continue;
-    const path = directory.entries.get(entry.id)?.path ?? wikiPath(entry.edition);
+    const path =
+      directory.entries.get(directory.parents.get(entry.id) ?? entry.id)?.path ??
+      wikiPath(entry.edition);
     hits.push({ id: entry.id, title: entry.title, path, match: entry.searchMatch });
   }
   const container = useRef<HTMLElement>(null);
@@ -355,7 +357,7 @@ export function KnowledgeWiki({
   };
   const navigation = (
     <Directory
-      activeId={activeId}
+      activeId={activeId ? (directory.parents.get(activeId) ?? activeId) : undefined}
       directory={directory}
       searching={Boolean(search.trim())}
       mobile={mobile}

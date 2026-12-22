@@ -76,6 +76,7 @@ export interface KnowledgeDirectoryItem {
     id: string;
     title: string;
     description?: string;
+    chapters?: Array<{ id: string; title: string }>;
     kind: KnowledgeEdition['kind'];
   }>;
 }
@@ -319,6 +320,8 @@ export interface KnowledgeCatalogResult extends KnowledgeListResult {
 
 export interface KnowledgeOverview {
   directory?: KnowledgeDirectoryItem[];
+  /** Accessible by original link, omitted from directory and search. */
+  unlistedArticleIds?: string[];
   /** Latest readable automatic results for this owner, independent of catalog filters. */
   latest?: Partial<
     Record<KnowledgeEdition['kind'], Pick<KnowledgeEntry, 'id' | 'title' | 'updatedAt'>>

@@ -17,6 +17,21 @@ ROW = dict(id='a'*64, path=PATH, domain='数学', section='描述统计', concep
 SOURCE = dict(title='测试数据', markdown='🗃 附件\n测量值经过核对。')
 
 
+class DirectoryTest(unittest.TestCase):
+    def test_complete_partition(self):
+        job = dict(kind='directory', pipeline='wiki-v3', articles=[dict(n=n) for n in (1, 2, 3)])
+        def run_plan(members, archive):
+            def complete(payload, *args, system, validate):
+                self.assertEqual(system, decisions.DIRECTORY)
+                self.assertEqual(payload['articles'], job['articles'])
+                return validate(dict(groups=[dict(title='分位数', path=PATH[:2], intro='位置与排序。', members=members)], archive=archive))
+            return editorial.generate(job, [], None, None, complete, None, 100)
+        self.assertEqual(run_plan([2, 1], [3])['groups'][0]['members'], [2, 1])
+        for invalid in [([1], [2]), ([1, 1, 2], [3]), ([1, 2], [1, 3]), ([1, 2], [4]), ([True, 2], [3])]:
+            with self.assertRaises(ValueError):
+                run_plan(*invalid)
+
+
 def case(topic=TOPIC, catalog=None):
     return decisions.decide({'topics': [topic]}, [FACT], catalog or [])['cases'][0]
 

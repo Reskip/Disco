@@ -1,6 +1,7 @@
 import type { KnowledgeEntry, KnowledgeEntryDetail, KnowledgeOwner } from '@disco/core/types';
 import { category } from './categories.js';
 import { draft as caseDraft, editionVersion, extractCases, improvesCase } from './editorial.js';
+import { evidenceBatch, evidenceDelta } from './evidence-plan.js';
 import type { KnowledgeLibrary } from './library.js';
 import type { KnowledgeSummary } from './openviking.js';
 import { organization } from './organization.js';
@@ -85,8 +86,7 @@ async function prepareEvidence({
           text: text.slice(start, end),
         }));
       const prior = rows(saved.markdown, saved.entry.edition);
-      const known = new Set(prior.map((row) => row.text.trim()));
-      const next = rows(d.markdown, d.edition).filter((row) => !known.has(row.text.trim()));
+      const next = evidenceDelta(prior, rows(d.markdown, d.edition), (row) => row.text.trim());
       const edition = {
         ...d.edition,
         paragraphs: [],
@@ -117,21 +117,19 @@ export async function publishEvidence(input: Evidence) {
   }
   // Decisions can retire automatic evidence from this owner's same concept only.
   const retired = new Set<string>();
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const take = evidenceBatch(entries, (e) => ({
+    scope: e.edition?.conceptId,
+    historical: e.historical,
+    locked:
+      e.humanEdited ||
+      e.organization?.state !== 'draft' ||
+      e.edition?.kind !== 'case' ||
+      e.derivedFrom?.entryId === first.entry.id,
+  }));
   if (v3)
     for (const draft of drafts)
       for (const id of draft.edition?.supersedes ?? []) {
-        const previousCase = byId.get(id);
-        if (
-          previousCase?.edition?.kind === 'case' &&
-          !previousCase.humanEdited &&
-          previousCase.organization?.state === 'draft' &&
-          !previousCase.historical &&
-          previousCase.derivedFrom?.entryId !== first.entry.id &&
-          draft.edition?.conceptId &&
-          previousCase.edition.conceptId === draft.edition.conceptId
-        )
-          retired.add(id);
+        if (take(id, draft.edition?.conceptId)) retired.add(id);
       }
   for (const id of retired) await library.markHistorical(owner, id);
   for (const old of entries) {

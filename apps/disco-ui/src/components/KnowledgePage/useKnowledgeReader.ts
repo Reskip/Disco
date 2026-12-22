@@ -146,7 +146,10 @@ export function useKnowledgeReader<Filters extends { search: string }>({
   // are reachable only via links in an article, never through a raw URL.
   const rootArticle = readingHistory[0]?.id ?? selectedId;
   const canOpenEntry =
-    !wiki || !rootArticle || (overview && articleIds(overview).has(rootArticle))
+    !wiki ||
+    !rootArticle ||
+    (overview &&
+      (articleIds(overview).has(rootArticle) || overview.unlistedArticleIds?.includes(rootArticle)))
       ? true
       : liveDirectory.current
         ? false

@@ -283,7 +283,7 @@ class SummaryYield(Exception):
 def wiki_stage(system, raw_html=False):
     # Match only prompts defined by our worker, never content or model names
     # in transcripts. Unknown prompts stay on Sol.
-    if system == getattr(knowledge_editorial, 'DECIDE', None):
+    if system in (getattr(knowledge_editorial, 'DECIDE', None), getattr(knowledge_editorial, 'DIRECTORY', None)):
         return 'decide'
     if system == knowledge_editorial.GROUPING:
         return 'group'

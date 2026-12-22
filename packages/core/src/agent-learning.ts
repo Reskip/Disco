@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import type { MemoryDecision } from './types/agent-capability.js';
 
 export const AGENT_LEARNING_PATH = '.disco/learning.json';
-export const AGENT_MEMORY_REVIEW_UPDATES = 8;
-export const AGENT_MEMORY_REVIEW_CHARACTERS = 12_000;
+const MEMORY_REVIEW_INTERVAL_MS = 30 * 86400_000;
 
 export interface AgentMemoryDocument {
   relativePath: string;
@@ -14,14 +14,14 @@ export interface AgentMemoryDocument {
 export interface AgentLearningReviewInput {
   taskId: string;
   phase: 'inspect' | 'complete';
+  cursor?: number;
+  fingerprint?: string;
+  decisions?: MemoryDecision[];
+  profileDecisions?: { id: string; revision: string; content: string; reason: string }[];
+  /** An empty plan still requires the inspected snapshot. */
+  checkedIds?: string[];
   memoryDecision?: string;
   skillDecision?: string;
-  /** Derived summary only: original records are retained. */
-  consolidation?: {
-    fingerprint: string;
-    content: string;
-    sourcePaths: string[];
-  };
   deferReason?: string;
 }
 
@@ -33,6 +33,31 @@ export type AgentLearningReviewRequest = AgentLearningReviewInput & {
 export type AgentLearningReviewResult = AgentLearningStatus & {
   memories?: AgentMemoryDocument[];
   reviewed?: boolean;
+  nextCursor?: number;
+  total?: number;
+  applied?: number;
+  proposed?: number;
+  profiles?: {
+    id: string;
+    field: string;
+    revision: string;
+    summary?: string;
+    body: string;
+    locked: boolean;
+    pending: boolean;
+  }[];
+  inventory?: {
+    id: string;
+    topic: string;
+    scope: string;
+    updatedAt: string;
+    use: string;
+    locked: boolean;
+    pending: boolean;
+    source: string;
+    expiresAt?: string;
+    evidence: string[];
+  }[];
 };
 
 interface LearningReview {
@@ -48,6 +73,9 @@ interface LearningState {
   version: 1;
   pendingUpdates: number;
   observedFingerprint?: string;
+  organizedFingerprint?: string;
+  organizedAt?: string;
+  /** Read-only compatibility for existing summaries until the first per-entry review. */
   summary?: {
     fingerprint: string;
     content: string;
@@ -63,7 +91,7 @@ export interface AgentLearningStatus {
   fingerprint: string;
   pendingUpdates: number;
   memoryCharacters: number;
-  consolidationDue: boolean;
+  organizationDue: boolean;
   summary?: NonNullable<LearningState['summary']>;
   reviews: LearningReview[];
 }
@@ -115,7 +143,10 @@ export function getAgentLearningStatus(
   workspace: string,
   memories: AgentMemoryDocument[]
 ): AgentLearningStatus {
-  const state = readState(workspace);
+  return statusFor(readState(workspace), memories);
+}
+
+function statusFor(state: LearningState, memories: AgentMemoryDocument[]): AgentLearningStatus {
   const fingerprint = agentMemoryFingerprint(memories);
   const memoryCharacters = memories.reduce(
     (total, memory) =>
@@ -127,15 +158,18 @@ export function getAgentLearningStatus(
     ? state.pendingUpdates + (state.observedFingerprint === fingerprint ? 0 : 1)
     : Math.max(state.pendingUpdates, memories.length);
   const summary = state.summary?.fingerprint === fingerprint ? state.summary : undefined;
+  const last = Date.parse(state.organizedAt ?? '');
+  const organizationDue =
+    memories.length > 0 &&
+    (!state.organizedFingerprint ||
+      state.organizedFingerprint !== fingerprint ||
+      !Number.isFinite(last) ||
+      Date.now() - last >= MEMORY_REVIEW_INTERVAL_MS);
   return {
+    organizationDue,
     fingerprint,
     pendingUpdates,
     memoryCharacters,
-    consolidationDue:
-      memories.length > 0 &&
-      !summary &&
-      (pendingUpdates >= AGENT_MEMORY_REVIEW_UPDATES ||
-        memoryCharacters >= AGENT_MEMORY_REVIEW_CHARACTERS),
     summary,
     reviews: state.reviews,
   };
@@ -144,8 +178,9 @@ export function getAgentLearningStatus(
 /** Called only by an authorized managed-memory mutation, after the files changed. */
 export function recordAgentMemoryChange(workspace: string, memories: AgentMemoryDocument[]): void {
   const state = readState(workspace);
-  const status = getAgentLearningStatus(workspace, memories);
+  const status = statusFor(state, memories);
   if (state.observedFingerprint === status.fingerprint) return;
+  if (!status.summary) delete state.summary;
   writeState(workspace, {
     ...state,
     observedFingerprint: status.fingerprint,
@@ -160,43 +195,26 @@ export function completeAgentLearningReview(options: {
   sessionId: string;
   input: AgentLearningReviewInput;
   now?: string;
+  organized?: boolean;
 }): AgentLearningStatus {
   const { workspace, memories, sessionId, input } = options;
-  const status = getAgentLearningStatus(workspace, memories);
   const state = readState(workspace);
+  const status = statusFor(state, memories);
   if (!input.memoryDecision?.trim() || !input.skillDecision?.trim()) {
     throw new Error(
       'Both memoryDecision and skillDecision are required, including when no change is useful'
     );
   }
-  if (status.consolidationDue && !input.consolidation && !input.deferReason?.trim()) {
-    throw new Error(
-      'Memory consolidation is due: inspect the current snapshot and provide a summary, or explain why it must be deferred'
-    );
+  if (!options.organized && status.organizationDue && !input.deferReason?.trim()) {
+    throw new Error('请先检查本次记忆快照并逐项整理，未完成时说明 deferReason。');
   }
   const completedAt = options.now ?? new Date().toISOString();
-  if (input.consolidation) {
-    const expectedPaths = memories.map((memory) => memory.relativePath).sort();
-    const suppliedPaths = [...input.consolidation.sourcePaths].sort();
-    if (
-      input.consolidation.fingerprint !== status.fingerprint ||
-      JSON.stringify(suppliedPaths) !== JSON.stringify(expectedPaths)
-    ) {
-      throw new Error('Memory changed during review; inspect again before submitting a summary');
-    }
-    if (!input.consolidation.content.trim() || input.consolidation.content.length > 24_000) {
-      throw new Error('Memory summary must contain 1 to 24000 characters');
-    }
-    state.summary = {
-      ...input.consolidation,
-      content: input.consolidation.content.trim(),
-      sourcePaths: expectedPaths,
-      updatedAt: completedAt,
-      sessionId,
-      taskId: input.taskId,
-    };
+  if (options.organized) {
+    state.organizedFingerprint = status.fingerprint;
+    state.organizedAt = completedAt;
+    if (!status.summary) delete state.summary;
   }
-  state.pendingUpdates = input.consolidation ? 0 : status.pendingUpdates;
+  state.pendingUpdates = options.organized ? 0 : status.pendingUpdates;
   state.observedFingerprint = status.fingerprint;
   state.reviews = [
     ...state.reviews.filter((review) => review.taskId !== input.taskId),
@@ -210,5 +228,5 @@ export function completeAgentLearningReview(options: {
     },
   ].slice(-64);
   writeState(workspace, state);
-  return getAgentLearningStatus(workspace, memories);
+  return statusFor(state, memories);
 }

@@ -170,7 +170,12 @@ export function EditionReader({
     const labels = new Map<string, string>();
     for (const section of directory ?? [])
       for (const link of section.links ?? []) {
-        if (link.kind !== 'article' || link.id === detail.entry.id || link.title.length < 2)
+        if (
+          link.kind !== 'article' ||
+          link.id === detail.entry.id ||
+          link.chapters?.some((c) => c.id === detail.entry.id) ||
+          link.title.length < 2
+        )
           continue;
         labels.set(link.title, labels.has(link.title) ? '' : link.id);
       }
@@ -393,7 +398,11 @@ export function EditionReader({
     );
   };
 
-  const path = wikiPath(edition);
+  const shelf = directory?.find((row) =>
+    row.links?.some((l) => l.chapters?.some((c) => c.id === detail.entry.id))
+  );
+  const topic = shelf?.links?.find((l) => l.chapters?.some((c) => c.id === detail.entry.id));
+  const path = wikiPath(shelf ?? edition);
   const html = !wikiFailed && edition.wikiHtml;
   const links: Record<string, { index: number; number: number }> = {};
   if (html) {
@@ -443,8 +452,51 @@ export function EditionReader({
           overflowWrap: 'anywhere',
         }}
       >
-        {detail.entry.title}
+        {topic?.title ?? detail.entry.title}
       </Typography.Title>
+      {topic && (
+        <>
+          {topic.description && (
+            <Typography.Paragraph type="secondary">{topic.description}</Typography.Paragraph>
+          )}
+          {(topic.chapters?.length ?? 0) > 1 ? (
+            <nav
+              aria-label="本篇章节"
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: token.marginXS,
+                marginBottom: token.marginLG,
+              }}
+            >
+              {topic.chapters?.map((c) => (
+                <Button
+                  key={c.id}
+                  autoInsertSpace={false}
+                  type={c.id === detail.entry.id ? 'default' : 'text'}
+                  style={{
+                    color: c.id === detail.entry.id ? token.colorPrimary : token.colorTextSecondary,
+                    maxWidth: '100%',
+                    height: 'auto',
+                    whiteSpace: 'normal',
+                    overflowWrap: 'anywhere',
+                  }}
+                  aria-current={c.id === detail.entry.id ? 'page' : undefined}
+                  onClick={() => {
+                    if (c.id !== detail.entry.id) open(c.id);
+                  }}
+                >
+                  {c.title}
+                </Button>
+              ))}
+            </nav>
+          ) : (
+            topic.title !== detail.entry.title && (
+              <Typography.Title level={4}>{detail.entry.title}</Typography.Title>
+            )
+          )}
+        </>
+      )}
       {showWiki && html ? (
         <>
           <WikiArticle

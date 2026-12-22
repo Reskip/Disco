@@ -3,7 +3,73 @@ import type { AgentID } from './id';
 
 export type AgentCapabilityKind = 'profile' | 'memory' | 'skill';
 
+export type MemoryUse = 'active' | 'reference' | 'archived';
+
+export interface MemoryChange {
+  id: string;
+  reason: string;
+  at: string;
+  items: {
+    id: string;
+    topic: string;
+    scope: string;
+    name: string;
+    after: string;
+    brief?: string;
+    use: MemoryUse;
+  }[];
+}
+
+export interface AgentMemoryView {
+  brief?: string;
+  body: string;
+  scope: string;
+  use: MemoryUse;
+  source: 'user-explicit' | 'agent-inference' | 'unknown';
+  locked: boolean;
+  expired: boolean;
+  expiresAt?: string;
+  successor?: string;
+  revision: string;
+  evidence: { at: string; session?: string; source: string; task?: string; quote?: string }[];
+  proposal?: MemoryChange;
+  pendingWith?: string;
+  undo?: MemoryChange;
+}
+
+export interface MemoryDecision {
+  /** Stable capability id, never a path supplied by the model. */
+  id: string;
+  brief?: string;
+  action: 'revise' | 'merge' | 'reference' | 'archive' | 'withdraw';
+  absorb?: string[];
+  content?: string;
+  topic?: string;
+  scope?: string;
+  reason: string;
+  quote?: string;
+  sensitive?: boolean;
+}
+
+export interface ProfileProposal {
+  id: string;
+  content: string;
+  reason: string;
+  revision: string;
+}
+
+export interface AgentProfileView {
+  field: 'identity' | 'responsibilities' | 'soul' | 'user_preferences';
+  body: string;
+  summary?: string;
+  revision: string;
+  locked: boolean;
+  proposal?: ProfileProposal;
+}
+
 export interface AgentCapabilityEntry {
+  profile?: AgentProfileView;
+  memory?: AgentMemoryView;
   id: string;
   agent_id: AgentID;
   kind: AgentCapabilityKind;
@@ -21,7 +87,14 @@ export interface AgentCapabilityEntry {
 export interface AgentCapabilityPatch {
   enabled?: boolean;
   content?: string;
-  action?: 'uninstall';
+  action?: 'uninstall' | 'accept' | 'dismiss' | 'undo';
+  revision?: string;
+  changeId?: string;
+  locked?: boolean;
+  use?: MemoryUse;
+  scope?: string;
+  topic?: string;
+  expiresAt?: string | null;
   confirmation?: string;
 }
 
@@ -29,7 +102,16 @@ export interface AgentMemoryUpsertInput {
   kind: 'memory';
   topic: string;
   content: string;
-  operation?: 'append' | 'replace';
+  operation?: 'replace';
+  target_id?: string;
+  fingerprint?: string;
+  scope?: string;
+  use?: 'active' | 'reference';
+  expires_at?: string;
+  quote?: string;
+  taskId?: string;
+  reason?: string;
+  sensitive?: boolean;
   source?: 'user-explicit' | 'agent-inference';
   confidence?: number;
   source_session_id?: string | null;

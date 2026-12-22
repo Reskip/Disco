@@ -15,6 +15,8 @@ import {
   createDefaultDiscoAgentProfile,
   type DiscoAgentProfile,
   normalizeDiscoAgentProfile,
+  profileBody,
+  profileDocument,
   reconcileDiscoAgentProfile,
   renderDiscoAgentProfileFiles,
 } from '@disco/core';
@@ -22,8 +24,18 @@ import {
   type AgentLearningReviewInput,
   type AgentLearningReviewRequest,
   type AgentLearningReviewResult,
+  type CapabilitySettings,
+  capabilityKey,
   completeAgentLearningReview,
   getAgentLearningStatus,
+  isSkillStaging,
+  memoryAvailable,
+  memoryField,
+  memoryFiles,
+  memoryHash,
+  normalizeRelative,
+  parseMemory,
+  readAgentCapabilitySettings,
   readDiscoAgentMemories,
   recordAgentMemoryChange,
 } from '@disco/core/agent-runtime';
@@ -46,6 +58,18 @@ import type {
   DiscoSkillInstallInput,
   UserID,
 } from '@disco/core/types';
+import { evidenceBatch, evidenceHash } from '../knowledge/evidence-plan.js';
+import {
+  type Change,
+  checkEntries,
+  decorate,
+  type Journal,
+  key,
+  manual,
+  memoryItems,
+  planDecisions,
+  planWrite,
+} from './agent-memory.js';
 import {
   adoptExistingAgentSkill,
   installManagedDiscoSkill,
@@ -62,11 +86,6 @@ const PROFILE_DOCUMENTS = {
   '.disco/SOUL.md': 'soul',
   '.disco/USER.md': 'user_preferences',
 } as const;
-
-interface CapabilitySettings {
-  version: 1;
-  enabled: Record<string, boolean>;
-}
 
 interface DiscoveredCapability extends AgentCapabilityEntry {
   absolutePath: string;
@@ -88,14 +107,6 @@ function writeManagedWorkspaceFile(target: string, content: string): void {
     rmSync(temporary, { force: true });
     throw error;
   }
-}
-
-function normalizeRelative(value: string): string {
-  return value.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, '');
-}
-
-function capabilityKey(kind: AgentCapabilityKind, relativePath: string): string {
-  return `${kind}:${normalizeRelative(relativePath).toLowerCase()}`;
 }
 
 function capabilityId(agentId: string, kind: AgentCapabilityKind, relativePath: string): string {
@@ -123,52 +134,6 @@ function writeAgentProfile(workspacePath: string, profile: DiscoAgentProfile): v
   writeManagedWorkspaceFile(target, `${JSON.stringify(profile, null, 2)}\n`);
 }
 
-function normalizedMemoryDocument(content: string, now = new Date().toISOString()): string {
-  const withoutBom = content.replace(/^\uFEFF/u, '').trim();
-  if (/^---\s*\r?\n[\s\S]*?\r?\n---/u.test(withoutBom)) {
-    const withUpdatedAt = /^updated_at:\s*.+$/mu.test(withoutBom)
-      ? withoutBom.replace(/^updated_at:\s*.+$/mu, `updated_at: ${now}`)
-      : withoutBom.replace(/^---\s*$/mu, `---\nupdated_at: ${now}`);
-    return `${withUpdatedAt}\n`;
-  }
-  return `---
-version: 1
-topic: 通用
-source: user-explicit
-confidence: 1
-status: active
-created_at: ${now}
-updated_at: ${now}
----
-${withoutBom || '# 通用记忆\n\n尚未记录。'}
-`;
-}
-
-function frontmatterScalar(content: string, key: string): string | undefined {
-  const raw = content
-    .match(/^---\s*\r?\n([\s\S]*?)\r?\n---/u)?.[1]
-    ?.match(new RegExp(`^${key}:\\s*(.+)$`, 'mu'))?.[1]
-    ?.trim();
-  if (!raw) return undefined;
-  if (/^"[\s\S]*"$/u.test(raw)) {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      return typeof parsed === 'string' ? parsed : raw;
-    } catch {
-      return raw.slice(1, -1);
-    }
-  }
-  return raw.replace(/^['"]|['"]$/gu, '');
-}
-
-function memoryBody(content: string): string {
-  return content
-    .replace(/^\uFEFF/u, '')
-    .replace(/^---\s*\r?\n[\s\S]*?\r?\n---\s*/u, '')
-    .replace(/^#\s+.*(?:\r?\n)+/u, '')
-    .trim();
-}
-
 function safeMemoryBasename(topic: string): string {
   const normalized = topic
     .normalize('NFKC')
@@ -185,157 +150,161 @@ function safeMemoryBasename(topic: string): string {
   return `memory-${createHash('sha256').update(topic).digest('hex').slice(0, 12)}`;
 }
 
-function renderStructuredMemory(options: {
-  topic: string;
-  body: string;
-  source: 'user-explicit' | 'agent-inference';
-  confidence: number;
-  createdAt: string;
-  updatedAt: string;
-  status?: string;
-  provenance?: string;
-}): string {
-  return `---
-version: 1
-topic: ${JSON.stringify(options.topic)}
-source: ${options.source}
-confidence: ${options.confidence}
-status: ${options.status ?? 'active'}
-created_at: ${options.createdAt}
-updated_at: ${options.updatedAt}
-provenance: ${options.provenance ?? '[]'}
----
-# ${options.topic}
-
-${options.body.trim()}
-`;
+function journalPath(root: string) {
+  return path.join(root, '.disco', 'memory-changes.json');
 }
 
-function upsertAgentMemory(agent: Agent, input: AgentMemoryUpsertInput): AgentCapabilityEntry {
-  const workspacePath = agent.workspace_path;
-  const topic = input.topic.trim();
-  const incomingBody = input.content.trim();
-  if (!topic) throw new BadRequest('topic is required');
-  if (!incomingBody) throw new BadRequest('content is required');
-  if (Buffer.byteLength(incomingBody, 'utf8') > MAX_EDITABLE_CAPABILITY_BYTES) {
-    throw new BadRequest('Memory content is too large');
-  }
-  const source = input.source ?? 'user-explicit';
-  const confidence = input.confidence ?? (source === 'user-explicit' ? 1 : 0.75);
-  if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
-    throw new BadRequest('confidence must be between 0 and 1');
-  }
+function readJournal(root: string): Journal {
+  const file = journalPath(root);
+  if (!existsSync(file)) return { history: [], pending: [], deleted: [], dismissed: [] };
+  const log = JSON.parse(readFileSync(file, 'utf8')) as Journal;
+  if (![log.deleted, log.dismissed, log.pending, log.history].every(Array.isArray))
+    throw new BadRequest('记忆变更记录损坏，已保留原文件。');
+  return log;
+}
+function persist(root: string, log: Journal) {
+  writeManagedWorkspaceFile(journalPath(root), JSON.stringify(log));
+}
 
-  const memoryRoot = path.join(workspacePath, '.disco', 'memory');
-  mkdirSync(memoryRoot, { recursive: true });
-  const existingPath = safeMarkdownFiles(memoryRoot, 2).find((candidate) => {
-    const existing = readFileSync(candidate, 'utf8').replace(/^\uFEFF/u, '');
-    return (
-      frontmatterScalar(existing, 'topic')?.localeCompare(topic, undefined, {
-        sensitivity: 'accent',
-      }) === 0
-    );
-  });
-  let target = existingPath ?? path.join(memoryRoot, `${safeMemoryBasename(topic)}.md`);
-  if (!existingPath && existsSync(target)) {
-    target = path.join(
-      memoryRoot,
-      `${safeMemoryBasename(topic)}-${createHash('sha256').update(topic).digest('hex').slice(0, 8)}.md`
-    );
-  }
-
-  const existingContent = existsSync(target)
-    ? readFileSync(target, 'utf8').replace(/^\uFEFF/u, '')
-    : '';
-  const previousBody = memoryBody(existingContent);
-  if (
-    input.expected_updated_at !== undefined &&
-    input.expected_updated_at !== frontmatterScalar(existingContent, 'updated_at')
-  ) {
-    throw new BadRequest('Memory changed since it was inspected; read it again before replacing');
-  }
-  const operation = input.operation ?? 'append';
-  const nextBody =
-    operation === 'replace'
-      ? incomingBody
-      : !previousBody
-        ? incomingBody
-        : previousBody.includes(incomingBody)
-          ? previousBody
-          : `${previousBody}\n\n${incomingBody}`;
-  const previousUpdatedAt = Date.parse(frontmatterScalar(existingContent, 'updated_at') ?? '');
-  const now = new Date(
-    Math.max(Date.now(), Number.isFinite(previousUpdatedAt) ? previousUpdatedAt + 1 : 0)
-  ).toISOString();
-  const createdAt = frontmatterScalar(existingContent, 'created_at') ?? now;
-  const changed =
-    previousBody !== nextBody ||
-    frontmatterScalar(existingContent, 'source') !== source ||
-    Number(frontmatterScalar(existingContent, 'confidence')) !== confidence;
-  let provenance: unknown[] = [];
-  try {
-    const parsed = JSON.parse(frontmatterScalar(existingContent, 'provenance') ?? '[]') as unknown;
-    if (Array.isArray(parsed)) provenance = parsed;
-  } catch {
-    /* Legacy documents have no provenance array. */
-  }
-  if (changed) {
-    provenance.push({
-      source,
-      confidence,
-      session_id: input.source_session_id ?? null,
-      operation,
-      recorded_at: now,
-      content_hash: createHash('sha256').update(incomingBody).digest('hex'),
-    });
-  }
-  const nextContent = renderStructuredMemory({
-    topic,
-    body: nextBody,
-    source,
-    confidence,
-    createdAt,
-    status: frontmatterScalar(existingContent, 'status') ?? 'active',
-    provenance: JSON.stringify(provenance),
-    updatedAt:
-      existingContent && !changed ? (frontmatterScalar(existingContent, 'updated_at') ?? now) : now,
-  });
-  writeManagedWorkspaceFile(target, nextContent);
-
-  const relativePath = normalizeRelative(path.relative(workspacePath, target));
-  const settings = readAgentCapabilitySettings(workspacePath);
-  settings.enabled[capabilityKey('memory', relativePath)] ??= true;
-  writeAgentCapabilitySettings(workspacePath, settings);
-  renderMemoryIndex(workspacePath);
-  recordAgentMemoryChange(workspacePath, readDiscoAgentMemories(workspacePath));
-  const entry = discoverAgentCapabilityFiles(agent.agent_id, workspacePath).find(
-    (candidate) => candidate.kind === 'memory' && candidate.relative_path === relativePath
+// Files are always resolved through the owned workspace, never from a proposal or journal path.
+function finishWrites(agent: Agent, log: Journal, discovered: DiscoveredCapability[]) {
+  if (!log.writing) return;
+  const writes = log.writing.flatMap((batch) =>
+    batch.edits.map((edit) => {
+      const target = discovered.find((x) => x.kind === 'memory' && x.id === edit.id);
+      if (!target || (target.content !== edit.before && target.content !== edit.after))
+        throw new BadRequest('记忆已被其他操作改动，已停止恢复，原文尚在。');
+      return { target: target.absolutePath, body: edit.after };
+    })
   );
-  if (!entry) throw new NotFound('Memory was saved but could not be rediscovered');
+  for (const write of writes) writeManagedWorkspaceFile(write.target, write.body);
+  refreshMemories(agent.workspace_path);
+  delete log.writing;
+  persist(agent.workspace_path, log);
+}
+function commit(
+  agent: Agent,
+  log: Journal,
+  edits: Change[],
+  proposals: Change[] = [],
+  remember = true
+) {
+  const entries = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path);
+  const touched = new Set(edits.flatMap((x) => x.edits.map((y) => y.id)));
+  log.pending = log.pending.filter((x) => !x.edits.some((y) => touched.has(y.id)));
+  for (const proposed of proposals) {
+    if (log.dismissed.includes(proposed.id) || log.pending.some((x) => x.id === proposed.id))
+      continue;
+    checkEntries(proposed, memoryItems(entries));
+    log.pending.push(proposed);
+  }
+  if (edits.length) {
+    for (const batch of edits)
+      for (const edit of batch.edits) {
+        if (!entries.some((x) => x.id === edit.id && x.content === edit.before))
+          throw new BadRequest('记忆版本已变化，请刷新。');
+      }
+    if (remember) log.history.push(...edits);
+    log.writing = edits;
+  }
+  persist(agent.workspace_path, log);
+  finishWrites(agent, log, entries);
+}
+function currentEntries(agent: Agent, log = readJournal(agent.workspace_path)) {
+  const entries = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path);
+  decorate(entries, log);
+  for (const entry of entries) {
+    if (entry.kind !== 'profile') continue;
+    const field = PROFILE_DOCUMENTS[entry.relative_path as keyof typeof PROFILE_DOCUMENTS];
+    if (!field) continue;
+    const saved = log.profiles?.[entry.id];
+    const summary =
+      field === 'identity'
+        ? agent.display_name
+        : field === 'responsibilities'
+          ? agent.description?.trim() || undefined
+          : undefined;
+    const revision = evidenceHash([entry.content, entry.enabled, summary]);
+    const body = profileBody(field, entry.content);
+    entry.profile = {
+      field,
+      body,
+      summary,
+      revision,
+      locked: !!saved?.locked,
+      proposal:
+        entry.enabled && !saved?.locked && saved?.proposal?.revision === revision
+          ? saved.proposal
+          : undefined,
+    };
+    entry.description = (body || summary || '')
+      .replace(/^[-*#>\s]+/gmu, '')
+      .replace(/\s+/gu, ' ')
+      .slice(0, 100);
+  }
+  return entries;
+}
+function getMemory(agent: Agent, id: string) {
+  const entry = currentEntries(agent).find((x) => x.id === id);
+  if (!entry) throw new NotFound('记忆不存在，请刷新');
   return publicCapability(entry);
 }
-
-function renderMemoryIndex(workspacePath: string): void {
-  const memoryRoot = path.join(workspacePath, '.disco', 'memory');
-  const settings = readAgentCapabilitySettings(workspacePath);
-  const lines = safeMarkdownFiles(memoryRoot, 2)
-    .map((absolutePath) => {
-      const relativePath = normalizeRelative(path.relative(workspacePath, absolutePath));
-      if (settings.enabled[capabilityKey('memory', relativePath)] === false) return null;
-      const content = readFileSync(absolutePath, 'utf8').replace(/^\uFEFF/u, '');
-      if ((content.match(/^status:\s*(.+)$/mu)?.[1]?.trim() || 'active') !== 'active') return null;
-      const heading =
-        content.match(/^#\s+(.+)$/mu)?.[1]?.trim() || path.basename(absolutePath, '.md');
-      const indexTarget = normalizeRelative(
-        path.relative(path.join(workspacePath, '.disco'), absolutePath)
+function upsertAgentMemory(
+  agent: Agent,
+  input: AgentMemoryUpsertInput,
+  automated: boolean,
+  prompt: string
+): AgentCapabilityEntry {
+  const root = agent.workspace_path;
+  const log = readJournal(root);
+  const items = memoryItems(currentEntries(agent, log));
+  const plan = planWrite(items, input, log, automated, prompt);
+  if (plan.item) {
+    if (plan.edit) {
+      if (automated && log.dismissed.includes(plan.edit.id))
+        throw new BadRequest('已保留用户拒绝修改的原记忆。');
+      commit(
+        agent,
+        log,
+        plan.requiresReview ? [] : [plan.edit],
+        plan.requiresReview ? [plan.edit] : []
       );
-      return `- [${heading}](${indexTarget})`;
-    })
-    .filter((line): line is string => Boolean(line));
+    }
+    return getMemory(agent, plan.item.id);
+  }
+  if (!plan.newText || !plan.topic) throw new BadRequest('没有可保存的记忆');
+  const memoryRoot = path.join(root, '.disco', 'memory');
+  const stem = safeMemoryBasename(plan.topic);
+  let target = path.join(memoryRoot, stem + '.md');
+  for (let n = 1; lstatSync(target, { throwIfNoEntry: false }); n++)
+    target = path.join(memoryRoot, stem + '-' + n + '.md');
+  writeManagedWorkspaceFile(target, plan.newText);
+  const relative = normalizeRelative(path.relative(root, target));
+  const settings = readAgentCapabilitySettings(root);
+  settings.enabled[capabilityKey('memory', relative)] ??= true;
+  writeAgentCapabilitySettings(root, settings);
+  refreshMemories(root);
+  return getMemory(agent, capabilityId(agent.agent_id, 'memory', relative));
+}
+function renderMemoryIndex(
+  workspacePath: string,
+  memories = readDiscoAgentMemories(workspacePath)
+): void {
+  const lines = memories.map(({ relativePath, record: item }) => {
+    const heading = (item.use === 'reference' ? '按需资料 · ' : '') + item.topic;
+    const indexTarget = relativePath.slice('.disco/'.length);
+    return `- [${heading}](${indexTarget})`;
+  });
   writeManagedWorkspaceFile(
     path.join(workspacePath, '.disco', 'MEMORY.md'),
     `# 长期记忆索引\n\n${lines.length > 0 ? lines.join('\n') : '尚未记录。'}\n`
   );
+}
+
+function refreshMemories(root: string) {
+  const memories = readDiscoAgentMemories(root);
+  renderMemoryIndex(root, memories);
+  recordAgentMemoryChange(root, memories);
 }
 
 export interface AgentProfileScaffoldInput {
@@ -354,14 +323,17 @@ export function ensureAgentProfileScaffoldForWorkspace(
 
   mkdirSync(path.join(discoDirectory, 'memory'), { recursive: true });
   mkdirSync(path.join(workspacePath, 'skills'), { recursive: true });
+  const file = profilePath(workspacePath);
+  const seed = { displayName, responsibilities };
+  // Only a missing profile should be initialized. A read or parse failure must
+  // never turn a refresh into a reset of the user's existing persona.
   let profile: DiscoAgentProfile;
   try {
-    profile = normalizeDiscoAgentProfile(
-      JSON.parse(readFileSync(profilePath(workspacePath), 'utf8')),
-      { displayName, responsibilities }
-    );
-  } catch {
-    profile = createDefaultDiscoAgentProfile({ displayName, responsibilities });
+    const raw = readFileSync(file, 'utf8').replace(/^\uFEFF/u, '');
+    profile = normalizeDiscoAgentProfile(JSON.parse(raw), seed);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    profile = createDefaultDiscoAgentProfile(seed);
   }
   profile = reconcileDiscoAgentProfile(profile, { displayName, responsibilities });
   writeAgentProfile(workspacePath, profile);
@@ -373,35 +345,8 @@ export function ensureAgentProfileScaffoldForWorkspace(
     settingsPath(workspacePath),
     '{\n  "version": 1,\n  "enabled": {}\n}\n'
   );
-  renderMemoryIndex(workspacePath);
+  if (!existsSync(path.join(discoDirectory, 'MEMORY.md'))) renderMemoryIndex(workspacePath);
   return profile;
-}
-
-export function readAgentCapabilitySettings(workspacePath: string): CapabilitySettings {
-  try {
-    // Agent-authored files may be written by Windows PowerShell, which can
-    // prepend a UTF-8 BOM. Treat that as an encoding detail instead of
-    // silently falling back to an empty settings object and dropping every
-    // unrelated memory/skill override on the next patch.
-    const raw = JSON.parse(
-      readFileSync(settingsPath(workspacePath), 'utf8').replace(/^\uFEFF/u, '')
-    ) as unknown;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('invalid settings');
-    const enabled = (raw as { enabled?: unknown }).enabled;
-    return {
-      version: 1,
-      enabled:
-        enabled && typeof enabled === 'object' && !Array.isArray(enabled)
-          ? Object.fromEntries(
-              Object.entries(enabled).filter(
-                (entry): entry is [string, boolean] => typeof entry[1] === 'boolean'
-              )
-            )
-          : {},
-    };
-  } catch {
-    return { version: 1, enabled: {} };
-  }
 }
 
 function writeAgentCapabilitySettings(workspacePath: string, settings: CapabilitySettings): void {
@@ -443,20 +388,6 @@ function markdownMetadata(content: string, fallbackName: string) {
   };
 }
 
-function safeMarkdownFiles(directory: string, maxDepth: number): string[] {
-  const result: string[] = [];
-  const visit = (current: string, depth: number) => {
-    if (depth > maxDepth || !existsSync(current)) return;
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const candidate = path.join(current, entry.name);
-      if (entry.isDirectory()) visit(candidate, depth + 1);
-      else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) result.push(candidate);
-    }
-  };
-  visit(directory, 0);
-  return result;
-}
-
 export function discoverAgentCapabilityFiles(
   agentId: AgentID,
   workspacePath: string,
@@ -467,6 +398,8 @@ export function discoverAgentCapabilityFiles(
     root,
     path.join(root, '.disco'),
     settingsPath(root),
+    journalPath(root),
+    path.join(root, '.disco', 'memory'),
     path.join(root, 'skills'),
   ]) {
     if (lstatSync(item, { throwIfNoEntry: false })?.isSymbolicLink()) return [];
@@ -494,14 +427,14 @@ export function discoverAgentCapabilityFiles(
   for (const skillDirectory of existsSync(path.join(root, 'skills'))
     ? readdirSync(path.join(root, 'skills'), { withFileTypes: true })
     : []) {
-    if (!skillDirectory.isDirectory()) continue;
+    if (!skillDirectory.isDirectory() || isSkillStaging(skillDirectory.name)) continue;
     const skillPath = path.join(root, 'skills', skillDirectory.name, 'SKILL.md');
     if (lstatSync(skillPath, { throwIfNoEntry: false })?.isFile())
       candidates.push({ kind: 'skill', absolutePath: skillPath, removable: true });
   }
 
   if (!skillsOnly)
-    for (const memoryPath of safeMarkdownFiles(path.join(root, '.disco', 'memory'), 2)) {
+    for (const memoryPath of memoryFiles(root)) {
       candidates.push({ kind: 'memory', absolutePath: memoryPath, removable: true });
     }
 
@@ -511,22 +444,25 @@ export function discoverAgentCapabilityFiles(
       const relativePath = normalizeRelative(path.relative(root, resolved));
       if (!relativePath || relativePath.startsWith('..') || path.isAbsolute(relativePath))
         return null;
-      const content = readFileSync(resolved, 'utf8').replace(/^\uFEFF/u, '');
+      const raw = readFileSync(resolved, 'utf8').replace(/^\uFEFF/u, '');
+      const content = kind === 'memory' ? raw.replace(/\r\n/gu, '\n') : raw;
       const metadata = markdownMetadata(content, path.basename(path.dirname(resolved)));
       const stats = statSync(resolved);
+      const memory = kind === 'memory' ? parseMemory(content, relativePath) : undefined;
       return {
         id: capabilityId(agentId, kind, relativePath),
         agent_id: agentId,
         kind,
-        name: metadata.name,
-        description: metadata.description,
+        memory,
+        name: memory?.topic ?? metadata.name,
+        description: memory?.brief || memory?.scope || metadata.description,
         relative_path: relativePath,
         content,
         enabled: settings.enabled[capabilityKey(kind, relativePath)] !== false,
         editable: true,
         removable,
         updated_at:
-          (kind === 'memory' ? frontmatterScalar(content, 'updated_at') : undefined) ??
+          (kind === 'memory' ? memoryField(content, 'updated_at') : undefined) ??
           stats.mtime.toISOString(),
         absolutePath: resolved,
       };
@@ -553,6 +489,21 @@ async function authorizedAgent(
   // Agent memory and self-authored capabilities are personal data. Admin roles
   // manage accounts, not another user's private agent mind, so there is no
   // elevated-role bypass here.
+  const root = agent.workspace_path;
+  for (const file of [
+    root,
+    path.join(root, '.disco'),
+    path.join(root, '.disco', 'memory'),
+    settingsPath(root),
+    journalPath(root),
+    path.join(root, '.disco', 'learning.json'),
+  ]) {
+    if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())
+      throw new BadRequest('记忆目录及配置文件不能使用链接');
+  }
+  const journal = readJournal(root);
+  if (journal.writing)
+    finishWrites(agent, journal, discoverAgentCapabilityFiles(agent.agent_id, root));
   ensureAgentProfileScaffoldForWorkspace({
     workspacePath: agent.workspace_path,
     displayName: agent.display_name,
@@ -570,7 +521,7 @@ async function capabilitiesWithLifecycle(
   db: TenantScopeAwareDatabase,
   agent: Agent
 ): Promise<AgentCapabilityEntry[]> {
-  const discovered = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path);
+  const discovered = currentEntries(agent);
   const records = (await new SkillLifecycleRepository(db).findRecords()).filter(
     (record) =>
       record.scope === 'agent' &&
@@ -618,7 +569,11 @@ function updateProfileDocument(workspacePath: string, relativePath: string, cont
   } catch {
     throw new BadRequest('The canonical agent profile is unavailable');
   }
-  profile.documents[documentKey] = `${content.trim()}\n`;
+  profile.documents[documentKey] = profileDocument(
+    profile,
+    documentKey,
+    profileBody(documentKey, content)
+  );
   profile.updated_at = new Date().toISOString();
   writeAgentProfile(workspacePath, profile);
   for (const [generatedPath, generatedContent] of Object.entries(
@@ -631,18 +586,112 @@ function updateProfileDocument(workspacePath: string, relativePath: string, cont
   }
 }
 
+function validateProfileEdit(content: string) {
+  if (
+    typeof content !== 'string' ||
+    Buffer.byteLength(content, 'utf8') > MAX_EDITABLE_CAPABILITY_BYTES ||
+    /<!--\s*disco:/iu.test(content)
+  )
+    throw new BadRequest('请只填写人设正文，去掉内部标记，内容不能超过 512 KiB。');
+}
+
+function patchProfile(agent: Agent, id: string, data: AgentCapabilityPatch) {
+  const root = agent.workspace_path;
+  const log = readJournal(root);
+  const entry = currentEntries(agent, log).find((x) => x.id === id);
+  const current = entry?.profile;
+  if (!entry || !current) throw new NotFound('人设已移除');
+  if (data.revision !== undefined && data.revision !== current.revision)
+    throw new BadRequest('人设已更新，请刷新再编辑。');
+  log.profiles ??= {};
+  const state = log.profiles[id] ?? { locked: false };
+  if (data.action) {
+    const suggestion = current.proposal;
+    if (
+      !suggestion ||
+      data.changeId !== suggestion.id ||
+      !['accept', 'dismiss'].includes(data.action)
+    )
+      throw new BadRequest('人设建议已变化，请刷新。');
+    if (data.action === 'accept') {
+      validateProfileEdit(suggestion.content);
+      updateProfileDocument(root, entry.relative_path, suggestion.content);
+    } else log.dismissed.push(suggestion.id);
+  } else if (data.content !== undefined) {
+    validateProfileEdit(data.content);
+    updateProfileDocument(root, entry.relative_path, data.content);
+    state.locked = true;
+  } else if (typeof data.locked === 'boolean') {
+    state.locked = data.locked;
+  } else if (typeof data.enabled === 'boolean') {
+    const settings = readAgentCapabilitySettings(root);
+    settings.enabled[capabilityKey('profile', entry.relative_path)] = data.enabled;
+    writeAgentCapabilitySettings(root, settings);
+  } else throw new BadRequest('请选择人设操作。');
+  delete state.proposal;
+  log.profiles[id] = state;
+  persist(root, log);
+  const updated = currentEntries(agent, log).find((x) => x.id === id);
+  if (!updated) throw new NotFound('找不到已修改的人设');
+  return publicCapability(updated);
+}
+
+function stageProfiles(
+  entries: DiscoveredCapability[],
+  log: Journal,
+  input: AgentLearningReviewInput
+) {
+  const eligible = entries.filter(
+    (x) => x.enabled && x.profile && x.profile.field !== 'user_preferences'
+  );
+  const use = evidenceBatch(eligible, (x) => ({
+    scope: x.profile?.revision,
+    locked: x.profile?.locked,
+    pending: !!x.profile?.proposal,
+  }));
+  let added = 0;
+  for (const edit of input.profileDecisions ?? []) {
+    const entry = use(edit.id, edit.revision);
+    if (!entry?.profile || !edit.reason?.trim() || !edit.content?.trim())
+      throw new BadRequest('人设已变化、受保护或建议不完整，请重新检查。');
+    validateProfileEdit(edit.content);
+    const content = profileBody(entry.profile.field, edit.content);
+    if (!content || content === entry.profile.body) continue;
+    const id = evidenceHash([entry.id, edit.revision, key(content)]);
+    if (log.dismissed.includes(id)) continue;
+    log.profiles ??= {};
+    log.profiles[entry.id] = {
+      locked: false,
+      proposal: { id, content, reason: edit.reason.trim(), revision: edit.revision },
+    };
+    added++;
+  }
+  return added;
+}
+
+function readerView(
+  entry: AgentCapabilityEntry,
+  params?: AuthenticatedParams
+): AgentCapabilityEntry {
+  if (!params?.provider || params.provider === 'mcp') return entry;
+  if (entry.memory) {
+    return { ...entry, content: entry.memory.body, memory: { ...entry.memory, evidence: [] } };
+  }
+  if (entry.profile) return { ...entry, content: entry.profile.body };
+  return entry;
+}
+
 export class AgentCapabilitiesService {
   constructor(private db: TenantScopeAwareDatabase) {}
 
-  /** Called inside create's standard authentication and tenant database hooks. */
-  private async reviewLearning(
-    input: AgentLearningReviewInput,
-    sessionId: string,
-    params?: AuthenticatedParams
-  ): Promise<AgentLearningReviewResult> {
-    const agent = await authorizedAgent(this.db, params);
+  private readonly inspections = new Map<
+    string,
+    { fingerprint: string; cursor: number; at: number }
+  >();
+
+  private async taskFor(agent: Agent, sessionId: string, taskId: string) {
     const [task, session] = await Promise.all([
-      new TaskRepository(this.db).findById(input.taskId),
+      new TaskRepository(this.db).findById(taskId),
       new SessionRepository(this.db).findById(sessionId),
     ]);
     if (
@@ -650,31 +699,172 @@ export class AgentCapabilitiesService {
       session.agent_id !== agent.agent_id ||
       session.created_by !== agent.created_by ||
       !task ||
-      task.task_id !== input.taskId ||
+      task.task_id !== taskId ||
       task.session_id !== sessionId ||
       task.created_by !== agent.created_by ||
       task.status !== 'running'
-    ) {
+    )
       throw new BadRequest(
         'Learning review requires the current running task of this agent session'
       );
-    }
-    const memories = readDiscoAgentMemories(agent.workspace_path);
-    if (input.phase === 'inspect') {
-      return { ...getAgentLearningStatus(agent.workspace_path, memories), memories };
-    }
-    const result = completeAgentLearningReview({
-      workspace: agent.workspace_path,
-      memories,
-      sessionId,
-      input,
-    });
-    return { ...result, reviewed: true };
+    return task;
   }
 
+  private checked(taskId: string, expected: string | undefined, current: string) {
+    const checkpoint = this.inspections.get(taskId);
+    if (
+      !checkpoint ||
+      checkpoint.cursor !== -1 ||
+      current !== expected ||
+      current !== checkpoint.fingerprint
+    )
+      throw new BadRequest(
+        '记忆已变化或尚未完整读取。请从 inspect 第一页开始核对，再用最新 fingerprint 提交。'
+      );
+  }
+
+  private async reviewLearning(
+    input: AgentLearningReviewInput,
+    sessionId: string,
+    params?: AuthenticatedParams
+  ): Promise<AgentLearningReviewResult> {
+    const agent = await authorizedAgent(this.db, params);
+    const task = await this.taskFor(agent, sessionId, input.taskId);
+    const workspace = agent.workspace_path;
+    const entries = currentEntries(agent);
+    const active = memoryItems(entries).filter((x) => x.enabled && memoryAvailable(x.memory));
+    const memories = active.map((x) => ({ relativePath: x.relative_path, content: x.content }));
+    const status = getAgentLearningStatus(workspace, memories);
+    if (input.phase === 'inspect') {
+      const cursor = input.cursor ?? 0;
+      const last = this.inspections.get(input.taskId);
+      if (
+        cursor !== 0 &&
+        (!Number.isSafeInteger(cursor) ||
+          cursor < 0 ||
+          cursor !== last?.cursor ||
+          status.fingerprint !== last.fingerprint ||
+          input.fingerprint !== status.fingerprint)
+      )
+        throw new BadRequest('请从第一页开始读取本次快照。');
+      const page: typeof memories = [];
+      const inventory: NonNullable<AgentLearningReviewResult['inventory']> = [];
+      let offset = 0;
+      let remaining = 8000;
+      for (const entry of active) {
+        const m = entry.memory;
+        const text = m.body;
+        const start = Math.max(0, cursor - offset);
+        offset += text.length;
+        if (start >= text.length) continue;
+        let end = start + remaining;
+        // A page is a complete Unicode string, even at a surrogate boundary.
+        if (end < text.length && /[\uD800-\uDBFF]/u.test(text.charAt(end - 1))) end--;
+        if (end === start) break;
+        const content = text.slice(start, end);
+        inventory.push({
+          id: entry.id,
+          topic: entry.name,
+          scope: m.scope,
+          updatedAt: entry.updated_at,
+          use: m.use,
+          locked: m.locked,
+          pending: Boolean(m.proposal || m.pendingWith),
+          source: m.source,
+          expiresAt: m.expiresAt,
+          evidence: m.evidence.map((x) => x.task ?? x.session ?? x.at).filter(Boolean),
+        });
+        page.push({ relativePath: entry.relative_path, content });
+        remaining -= content.length;
+        if (remaining <= 0 || page.length >= 24) break;
+      }
+      const position = cursor + 8000 - remaining;
+      const nextCursor =
+        position < active.reduce((n, x) => n + x.memory.body.length, 0) ? position : undefined;
+      for (const [id, seen] of this.inspections)
+        if (seen.at < Date.now() - 86400_000) this.inspections.delete(id);
+      this.inspections.set(input.taskId, {
+        cursor: nextCursor ?? -1,
+        fingerprint: status.fingerprint,
+        at: Date.now(),
+      });
+      return {
+        ...status,
+        summary: undefined,
+        reviews: [],
+        memories: page,
+        inventory,
+        profiles:
+          cursor === 0
+            ? entries.flatMap(({ enabled, id, profile }) =>
+                enabled && profile && profile.field !== 'user_preferences'
+                  ? [
+                      {
+                        id,
+                        field: profile.field,
+                        body: profile.body,
+                        summary: profile.summary,
+                        revision: profile.revision,
+                        locked: profile.locked,
+                        pending: Boolean(profile.proposal),
+                      },
+                    ]
+                  : []
+              )
+            : undefined,
+        total: active.length,
+        nextCursor,
+      };
+    }
+    if (input.phase !== 'complete' || !input.memoryDecision?.trim() || !input.skillDecision?.trim())
+      throw new BadRequest('请说明记忆和技能的处理结果。');
+    let applied = 0;
+    let proposed = 0;
+    const organized = input.decisions !== undefined;
+    if (input.profileDecisions?.length && !organized)
+      throw new BadRequest('提交人设建议前请完整检查。');
+    if ('consolidation' in input)
+      throw new BadRequest('请按条目提交整理决定，不能用整份摘要覆盖。');
+    if (organized) {
+      this.checked(task.task_id, input.fingerprint, status.fingerprint);
+      if (
+        input.deferReason ||
+        !Array.isArray(input.decisions) ||
+        JSON.stringify(active.map((x) => x.id).sort()) !==
+          JSON.stringify([...(input.checkedIds ?? [])].sort())
+      )
+        throw new BadRequest('请完整核对每一项记忆，未完成时单独提交 deferReason。');
+      const plan = planDecisions(active, input.decisions, {
+        id: task.task_id,
+        session: sessionId,
+        prompt: task.full_prompt ?? '',
+      });
+      const log = readJournal(workspace);
+      const additions = stageProfiles(entries, log, input);
+      const before = log.pending.length;
+      const automatic = plan.applied.filter((c) => !log.dismissed.includes(c.id));
+      if (automatic.length || plan.pending.length || additions)
+        commit(agent, log, automatic, plan.pending);
+      applied = automatic.length;
+      proposed = additions + Math.max(0, log.pending.length - before);
+    } else if (status.organizationDue && !input.deferReason?.trim()) {
+      throw new BadRequest('请先检查本次记忆快照并逐项整理，未完成时说明 deferReason。');
+    }
+    const result = completeAgentLearningReview({
+      workspace,
+      memories: applied ? readDiscoAgentMemories(workspace) : memories,
+      sessionId,
+      input,
+      organized,
+    });
+    this.inspections.delete(task.task_id);
+    return { ...result, reviewed: true, applied, proposed };
+  }
   async find(params?: AuthenticatedParams): Promise<AgentCapabilityEntry[]> {
     const agent = await authorizedAgent(this.db, params);
-    return capabilitiesWithLifecycle(this.db, agent);
+    return (await capabilitiesWithLifecycle(this.db, agent)).map((entry) =>
+      readerView(entry, params)
+    );
   }
 
   async get(id: string, params?: AuthenticatedParams): Promise<AgentCapabilityEntry> {
@@ -683,7 +873,7 @@ export class AgentCapabilitiesService {
       (candidate) => candidate.id === id
     );
     if (!entry) throw new NotFound(`Agent capability not found: ${id}`);
-    return entry;
+    return readerView(entry, params);
   }
 
   async create(
@@ -705,7 +895,19 @@ export class AgentCapabilitiesService {
     const actorUserId = params?.user?.user_id as UserID | undefined;
     if (!actorUserId) throw new NotAuthenticated('Authentication required');
     if ('kind' in data && data.kind === 'memory') {
-      return upsertAgentMemory(agent, data);
+      const managed = params?.provider === 'mcp';
+      const task = managed
+        ? await this.taskFor(agent, data.source_session_id ?? '', data.taskId ?? '')
+        : undefined;
+      if (task) {
+        this.checked(
+          task.task_id,
+          data.fingerprint,
+          getAgentLearningStatus(agent.workspace_path, readDiscoAgentMemories(agent.workspace_path))
+            .fingerprint
+        );
+      }
+      return readerView(upsertAgentMemory(agent, data, managed, task?.full_prompt ?? ''), params);
     }
     const skillData = data as DiscoSkillInstallInput;
     const record = await installManagedDiscoSkill({
@@ -736,6 +938,29 @@ export class AgentCapabilitiesService {
     const entry = discoverAgentCapabilityFiles(agent.agent_id, agent.workspace_path).find(
       (candidate) => candidate.id === id
     );
+    if (entry?.kind === 'profile') return readerView(patchProfile(agent, id, data), params);
+    if (entry?.memory) {
+      const root = agent.workspace_path;
+      const log = readJournal(root);
+      const items = memoryItems(currentEntries(agent, log));
+      const selected = items.find((x) => x.id === id);
+      if (!selected) throw new NotFound('记忆已移除');
+      if (data.revision && selected.memory.revision !== data.revision)
+        throw new BadRequest('记忆已更新，请刷新后再编辑。');
+      if (data.enabled !== undefined) {
+        if (typeof data.enabled !== 'boolean') throw new BadRequest('enabled must be a boolean');
+        const settings = readAgentCapabilitySettings(root);
+        settings.enabled[capabilityKey('memory', entry.relative_path)] = data.enabled;
+        writeAgentCapabilitySettings(root, settings);
+        log.pending = log.pending.filter((c) => !c.edits.some((x) => x.id === id));
+        persist(root, log);
+        refreshMemories(root);
+      } else {
+        const edit = manual(selected, data, log, items);
+        commit(agent, log, edit ? [edit] : [], [], data.action !== 'undo');
+      }
+      return readerView(getMemory(agent, id), params);
+    }
     const entryView = (await capabilitiesWithLifecycle(this.db, agent)).find(
       (candidate) => candidate.id === id
     );
@@ -753,7 +978,7 @@ export class AgentCapabilitiesService {
         patch: {
           enabled: data.enabled,
           skill_markdown: data.content,
-          action: data.action,
+          action: data.action === 'uninstall' ? data.action : undefined,
           confirmation: data.confirmation,
         },
       });
@@ -771,23 +996,13 @@ export class AgentCapabilitiesService {
       if (Buffer.byteLength(data.content, 'utf8') > MAX_EDITABLE_CAPABILITY_BYTES) {
         throw new BadRequest('Capability content is too large to edit in the browser');
       }
-      if (entry.kind === 'profile') {
-        updateProfileDocument(agent.workspace_path, entry.relative_path, data.content);
-      } else if (entry.kind === 'memory') {
-        writeManagedWorkspaceFile(entry.absolutePath, normalizedMemoryDocument(data.content));
-      } else {
-        writeManagedWorkspaceFile(entry.absolutePath, data.content);
-      }
+      writeManagedWorkspaceFile(entry.absolutePath, data.content);
     }
     if (data.enabled !== undefined) {
       if (typeof data.enabled !== 'boolean') throw new BadRequest('enabled must be a boolean');
       const settings = readAgentCapabilitySettings(agent.workspace_path);
       settings.enabled[capabilityKey(entry.kind, entry.relative_path)] = data.enabled;
       writeAgentCapabilitySettings(agent.workspace_path, settings);
-    }
-    if (entry.kind === 'memory') {
-      renderMemoryIndex(agent.workspace_path);
-      recordAgentMemoryChange(agent.workspace_path, readDiscoAgentMemories(agent.workspace_path));
     }
     const updated = (await capabilitiesWithLifecycle(this.db, agent)).find(
       (candidate) => candidate.id === id
@@ -806,12 +1021,21 @@ export class AgentCapabilitiesService {
     if (entry.kind === 'skill') {
       throw new BadRequest('Use the confirmed uninstall action to remove a skill');
     }
+    if (entry.memory) {
+      if (params?.query?.revision && params.query.revision !== entry.memory.revision)
+        throw new BadRequest('记忆已更新，请刷新后再删除。');
+      const log = readJournal(agent.workspace_path);
+      log.deleted.push(memoryHash(key(entry.name)), memoryHash(entry.memory.body));
+      for (const group of ['pending', 'history'] as const) {
+        log[group] = log[group].filter((c) => !c.edits.some((edit) => edit.id === id));
+      }
+      persist(agent.workspace_path, log);
+    }
     rmSync(entry.absolutePath);
     if (entry.kind === 'memory') {
-      renderMemoryIndex(agent.workspace_path);
-      recordAgentMemoryChange(agent.workspace_path, readDiscoAgentMemories(agent.workspace_path));
+      refreshMemories(agent.workspace_path);
     }
-    return publicCapability(entry);
+    return readerView(publicCapability(entry), params);
   }
 }
 

@@ -78,6 +78,42 @@ export function normalizeDiscoAgentProfile(
   };
 }
 
+type Field = keyof DiscoAgentProfile['documents'];
+const headings: Record<Field, string> = {
+  identity: '身份',
+  responsibilities: '长期职责',
+  soul: '性格与原则',
+  user_preferences: '用户偏好',
+};
+
+// Generated labels belong to basic settings. Only the remaining paragraphs are user-editable.
+export function profileBody(field: Field, content: string): string {
+  let body = content.trim().replace(/\r\n/gu, '\n');
+  const lines = body.split('\n');
+  if (lines[0]?.trim() === '# ' + headings[field]) body = lines.slice(1).join('\n').trim();
+  if (field === 'identity')
+    body = body.replace(/^-\s*名称：[^\n]*\n?(?:- 类型：Disco 持久智能体(?:\n|$))?/u, '').trim();
+  if (field === 'responsibilities')
+    body = body
+      .replace(/<!-- disco:summary:start -->[\s\S]*?<!-- disco:summary:end -->/u, '')
+      .trim();
+  if (field === 'user_preferences' && body === '尚未记录。只保存跨会话有价值的稳定偏好。')
+    return '';
+  return body;
+}
+
+export function profileDocument(profile: DiscoAgentProfile, field: Field, body: string) {
+  const seed = createDefaultDiscoAgentProfile({
+    displayName: profile.display_name,
+    responsibilities: profile.responsibilities_summary,
+  });
+  const heading =
+    field === 'identity' || field === 'responsibilities'
+      ? seed.documents[field].trim()
+      : '# ' + headings[field];
+  return normalizedMarkdown([heading, body.trim()].filter(Boolean).join('\n\n'));
+}
+
 export function reconcileDiscoAgentProfile(
   profile: DiscoAgentProfile,
   seed: DiscoAgentProfileSeed
@@ -87,7 +123,9 @@ export function reconcileDiscoAgentProfile(
   const identity =
     displayName === profile.display_name
       ? profile.documents.identity.trim()
-      : profile.documents.identity.replace(/(^-\s*名称：).*$/mu, `$1${displayName}`).trim();
+      : profile.documents.identity
+          .replace(/(^-\s*名称：).*$/mu, (_, prefix: string) => prefix + displayName)
+          .trim();
   const responsibilityDocument = profile.documents.responsibilities.trim();
   const reconciledResponsibilities =
     responsibilities === profile.responsibilities_summary
@@ -97,7 +135,7 @@ export function reconcileDiscoAgentProfile(
           )
         ? responsibilityDocument.replace(
             /<!-- disco:summary:start -->[\s\S]*?<!-- disco:summary:end -->/u,
-            `<!-- disco:summary:start -->\n${responsibilities}\n<!-- disco:summary:end -->`
+            () => `<!-- disco:summary:start -->\n${responsibilities}\n<!-- disco:summary:end -->`
           )
         : `${responsibilityDocument}\n\n<!-- disco:summary:start -->\n${responsibilities}\n<!-- disco:summary:end -->`;
   const reconciled: DiscoAgentProfile = {

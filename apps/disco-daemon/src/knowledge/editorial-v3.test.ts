@@ -93,10 +93,36 @@ describe('wiki-v3 directory and original citations', () => {
     expect((await library.catalog({ ...owner, userId: 'empty' }, { edition: 'wiki' })).total).toBe(
       0
     );
+    const inventory = await library.pendingTopics(owner, await library.snapshot(owner));
+    if (!inventory) throw new Error('missing inventory');
+    const proposal = {
+      groups: [
+        { title: '分布', path: ['数学', '统计'], intro: '从位置理解一组数。', members: [1, 2] },
+      ],
+      archive: [],
+    };
+    for (const members of [[1], [1, 1], [1, 3]])
+      await expect(
+        library.applyTopics(owner, inventory.signature, {
+          groups: [{ ...proposal.groups[0], members }],
+          archive: [],
+        })
+      ).rejects.toThrow();
+    await library.applyTopics(owner, inventory.signature, proposal);
+    const grouped = await library.catalog(owner, { edition: 'wiki' });
+    expect(grouped.total).toBe(1);
+    const topic = grouped.overview.directory?.[0].links?.[0];
+    expect(topic?.title).toBe('分布');
+    expect(topic?.chapters).toHaveLength(2);
+    expect((await library.catalog(owner, { edition: 'wiki', query: '分布' })).total).toBe(1);
+    expect(await library.pendingTopics(owner, await library.snapshot(owner))).toBeUndefined();
+    for (const c of topic?.chapters ?? [])
+      expect((await library.get(owner, c.id, true))?.entry.edition?.wikiHtml).toBeTruthy();
     await library.upsertSource(owner, {
       ...sample,
       markdown: sample.markdown + '更正：其中一个观察有误。',
     });
+    await expect(library.applyTopics(owner, inventory.signature, proposal)).rejects.toThrow();
     expect((await library.catalog(owner, { edition: 'wiki' })).total).toBe(0);
   });
   it('reuses an approved concept across sources, rejects loops and forged audit claims', async () => {

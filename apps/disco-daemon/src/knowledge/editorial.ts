@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type {
   KnowledgeCitation,
   KnowledgeEdition,
@@ -12,6 +11,7 @@ import { z } from 'zod';
 import type { ArchiveCase } from './archive-evidence.js';
 import { inferBandwidthExample } from './bandwidth-example.js';
 import { category, categoryNames } from './categories.js';
+import { evidenceHash as hash, orderedEvidence } from './evidence-plan.js';
 import { inferEvidenceTable } from './evidence-table.js';
 import type { KnowledgeLibrary } from './library.js';
 import type { FigureHint } from './linked-figures.js';
@@ -30,6 +30,7 @@ type Fact = {
   caption?: string;
 };
 export type EditorialJob = { pipeline?: 'wiki-v3'; retryKey?: string } & (
+  | { kind: 'directory'; articles: import('./reading-topics.js').ArticleCard[] }
   | {
       kind: 'case';
       delta?: { start: number; end: number; before: string; after: string };
@@ -103,7 +104,7 @@ const composed = z.object({
   paragraphs: z.array(paragraph).min(1),
   supplements: z.array(paragraph).default([]),
 });
-const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
 const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
 const unique = <T>(a: T[]) => [...new Set(a)];
 export const editionVersion = 3;
@@ -224,7 +225,7 @@ export function conceptCatalog(entries: KnowledgeEntry[], sourceId: string) {
       cases: { id: string; summary: string; sameSource: boolean }[];
     }
   >();
-  for (const item of [...entries].sort((a, b) => a.id.localeCompare(b.id))) {
+  for (const item of orderedEvidence(entries)) {
     const ed = item.edition;
     if (
       !ed?.conceptId ||
@@ -251,7 +252,7 @@ export function conceptCatalog(entries: KnowledgeEntry[], sourceId: string) {
     });
     rows.set(ed.conceptId, row);
   }
-  return [...rows.values()].sort((a, b) => a.id.localeCompare(b.id));
+  return orderedEvidence(rows.values());
 }
 export function caseRequest(source: KnowledgeEntry, entries: KnowledgeEntry[], markdown = '') {
   const vocabulary = new Map<string, { path: string[]; names: Set<string>; examples: string[] }>();

@@ -71,7 +71,11 @@ export function visibleEdition(detail: KnowledgeEntryDetail, id: string, allowCa
 export function articleIds(overview: KnowledgeOverview) {
   const ids = new Set<string>();
   for (const row of overview.directory ?? []) {
-    for (const link of row.links ?? []) if (link.kind === 'article') ids.add(link.id);
+    for (const link of row.links ?? [])
+      if (link.kind === 'article') {
+        ids.add(link.id);
+        for (const c of link.chapters ?? []) ids.add(c.id);
+      }
   }
   return ids;
 }

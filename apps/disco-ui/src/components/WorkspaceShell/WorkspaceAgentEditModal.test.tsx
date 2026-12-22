@@ -1,9 +1,15 @@
 import type { Agent } from '@disco-live/client';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { App as AntApp } from 'antd';
+import { fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
+import { App as AntApp, ConfigProvider } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import { LocaleProvider } from '../../contexts/LocaleContext';
+import { MemoryPanel } from './MemoryPanel';
 import { WorkspaceAgentEditModal } from './WorkspaceAgentEditModal';
+
+const render = (node: React.ReactNode) =>
+  renderView(
+    <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>{node}</ConfigProvider>
+  );
 
 describe('WorkspaceAgentEditModal', () => {
   const agent = {
@@ -21,6 +27,71 @@ describe('WorkspaceAgentEditModal', () => {
     updated_at: '2026-08-23T09:00:00.000Z',
   } as Agent;
 
+  it('searches readable memory, keeps technical headers out and submits only the inspected version', async () => {
+    const entry = {
+      id: 'm',
+      agent_id: agent.agent_id,
+      kind: 'memory' as const,
+      name: '通知',
+      description: '',
+      relative_path: 'memory/a.md',
+      content: '---\nprovenance: []\n---\n# 通知\n\n完成后汇报',
+      enabled: true,
+      editable: true,
+      removable: true,
+      updated_at: agent.updated_at,
+      memory: {
+        scope: '工作日',
+        body: '# 通知\n来源：内部摘录。仅在工作日。\n完成后汇报',
+        source: 'user-explicit' as const,
+        use: 'active' as const,
+        locked: false,
+        expired: false,
+        revision: 'rev',
+        evidence: [{ source: 'user-explicit', at: agent.updated_at, quote: '完成后告诉我。' }],
+      },
+    };
+    const patch = vi.fn().mockResolvedValue(true);
+    // jsdom cannot compute Ant's CSS variable border shorthand on the switch.
+    render(
+      <ConfigProvider theme={{ zeroRuntime: true }}>
+        <AntApp>
+          <MemoryPanel
+            entries={[
+              entry,
+              {
+                ...entry,
+                id: 'r',
+                name: '手册',
+                memory: { ...entry.memory, use: 'reference', body: '另一段文字' },
+              },
+            ]}
+            loading={false}
+            busyId={null}
+            onRefresh={vi.fn()}
+            onPatch={patch}
+            onDelete={vi.fn()}
+          />
+        </AntApp>
+      </ConfigProvider>
+    );
+    expect(screen.getByText(/按需资料 · 1/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText('搜索记忆'), { target: { value: '汇报' } });
+    expect(screen.queryByText('手册')).toBeNull();
+    expect(screen.queryByText(/provenance/)).toBeNull();
+    expect(screen.queryByText(/来源记录|完成后告诉我|内部摘录|展开完整内容/)).toBeNull();
+    expect(screen.getByText(/仅在工作日/)).toBeVisible();
+    fireEvent.click(screen.getByLabelText('编辑通知'));
+    expect(screen.getByLabelText('记忆正文')).toHaveValue(entry.memory.body);
+    fireEvent.change(screen.getByLabelText('记忆正文'), { target: { value: '汇报一次' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/u }));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(
+        entry,
+        expect.objectContaining({ revision: 'rev', content: '汇报一次', scope: '工作日' })
+      )
+    );
+  });
   it('closes from the modal close button', async () => {
     const onClose = vi.fn();
     const onDeleteAgent = vi.fn();
@@ -86,6 +157,13 @@ describe('WorkspaceAgentEditModal', () => {
       name: '身份',
       relative_path: '.disco/IDENTITY.md',
       content: '# 身份\n\n- 名称：测试智能体',
+      profile: {
+        body: '负责跨团队协作',
+        summary: '测试智能体',
+        field: 'identity',
+        locked: false,
+        revision: 'v1',
+      },
       description: '智能体身份',
       enabled: true,
       removable: false,
@@ -113,21 +191,28 @@ describe('WorkspaceAgentEditModal', () => {
       </AntApp>
     );
 
-    const nameInput = await screen.findByLabelText('智能体名称');
-    expect(screen.getByRole('combobox', { name: '智能体设置页面' })).toBeInTheDocument();
-    expect(nameInput).toBeDisabled();
+    expect(await screen.findByText('智能体名称')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '编辑基础资料' }));
-    expect(nameInput).toBeEnabled();
-    expect(screen.getByRole('button', { name: '取消编辑基础资料' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('tab', { name: '核心设定' }));
-    const identityEditor = await screen.findByLabelText('身份内容');
-    expect(screen.getByRole('button', { name: '返回列表' })).toBeInTheDocument();
-    expect(identityEditor).toHaveAttribute('readonly');
-    expect(screen.getByRole('switch', { name: '参与后续任务' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: '编辑身份' }));
-    expect(identityEditor).not.toHaveAttribute('readonly');
-    expect(screen.getByRole('switch', { name: '参与后续任务' })).toBeEnabled();
+    expect(screen.getByLabelText('智能体名称')).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('职责摘要'), { target: { value: '临时修改' } });
+    fireEvent.click(screen.getByLabelText('取消编辑基础资料'));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByText('临时修改')).toBeNull();
+    fireEvent.click(screen.getByLabelText('编辑基础资料'));
+    fireEvent.change(screen.getByLabelText('职责摘要'), { target: { value: '长期分工' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存基础资料' }));
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    expect(screen.getByText('长期分工', { selector: 'dd' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(patch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: '人设' }));
+    expect(await screen.findByLabelText('编辑身份')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByLabelText('编辑身份'));
+    expect(screen.getByLabelText('身份内容')).toHaveValue('负责跨团队协作');
+    fireEvent.click(screen.getByLabelText('取消编辑身份'));
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 
   it('shows only the selected Agent skill and supports disable plus confirmed uninstall', async () => {
@@ -201,7 +286,8 @@ describe('WorkspaceAgentEditModal', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: '技能' }));
     expect(await screen.findByText('智能体技能')).toBeInTheDocument();
-    expect(screen.getAllByText('agent-private-helper').length).toBeGreaterThan(0);
+    expect(screen.getByRole('heading', { name: 'Helper' })).toBeInTheDocument();
+    expect(screen.queryByText('agent-private-helper')).toBeNull();
     expect(find).toHaveBeenCalledWith({ query: { agent_id: 'agent-1' } });
 
     fireEvent.click(screen.getByRole('switch', { name: '参与后续任务' }));
@@ -213,7 +299,7 @@ describe('WorkspaceAgentEditModal', () => {
       )
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '编辑agent-private-helper' }));
+    fireEvent.click(screen.getByRole('button', { name: '编辑Helper' }));
     fireEvent.click(screen.getByRole('button', { name: /卸载/ }));
     fireEvent.click(await screen.findByRole('button', { name: '继续卸载' }));
     const permanentUninstall = await screen.findByRole('button', { name: '永久卸载' });

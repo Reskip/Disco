@@ -12,7 +12,13 @@ import {
   TaskRepository,
   type TenantScopeAwareDatabase,
 } from '@disco/core/db';
-import type { Agent, AuthenticatedParams, DiscoSkillLifecycleRecord } from '@disco/core/types';
+import type {
+  Agent,
+  AgentMemoryUpsertInput,
+  AuthenticatedParams,
+  DiscoSkillLifecycleRecord,
+  MemoryDecision,
+} from '@disco/core/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AgentCapabilitiesService,
@@ -176,6 +182,63 @@ describe('agent capabilities', () => {
       await expect(service.create(input, params('agent-1'))).rejects.toThrow(
         /current running task/u
       );
+      const inspect = () => service.create({ ...input, phase: 'inspect' }, params('agent-1'));
+      const view = await inspect();
+      const role = view.profiles?.find((p) => p.field === 'responsibilities');
+      if (!role) throw new Error('missing role');
+      expect(view.profiles).toHaveLength(3);
+      expect(role.body).not.toContain('disco:');
+      const complete = {
+        ...input,
+        fingerprint: view.fingerprint,
+        checkedIds: [],
+        decisions: [],
+        profileDecisions: [
+          {
+            id: role.id,
+            revision: role.revision,
+            content: '持续维护共享目录。',
+            reason: '长期职责已明确。',
+          },
+        ],
+      };
+      expect((await service.create(complete, params('agent-1'))).proposed).toBe(1);
+      const list = discoverAgentCapabilityFiles(agent.agent_id, root);
+      expect(list.find((x) => x.id === role.id)?.content).not.toContain('共享目录');
+      vi.spyOn(SkillLifecycleRepository.prototype, 'findRecords').mockResolvedValue([]);
+      const suggestion = (await service.get(role.id, params('agent-1'))).profile?.proposal;
+      expect(suggestion).toBeDefined();
+      const accepted = await service.patch(
+        role.id,
+        { action: 'accept', changeId: suggestion?.id, revision: role.revision },
+        params('agent-1')
+      );
+      expect(accepted.profile?.body).toBe('持续维护共享目录。');
+      const edited = await service.patch(
+        role.id,
+        { content: '仅整理会议资料。', revision: accepted.profile?.revision },
+        params('agent-1')
+      );
+      expect(edited.profile?.locked).toBe(true);
+      await expect(
+        service.patch(role.id, { content: '过时', revision: role.revision }, params('agent-1'))
+      ).rejects.toThrow(/刷新/);
+      agent.description = '新的职责摘要';
+      const changed = await inspect();
+      const updated = changed.profiles?.find((p) => p.id === role.id);
+      expect(updated?.body).toBe('仅整理会议资料。');
+      expect(updated?.summary).toBe('新的职责摘要');
+      await expect(
+        service.create(
+          {
+            ...complete,
+            profileDecisions: [
+              { ...complete.profileDecisions[0]!, revision: updated?.revision ?? '' },
+            ],
+          },
+          params('agent-1')
+        )
+      ).rejects.toThrow(/保护/);
       expect((await service.create(input, params('agent-1'))).reviews).toHaveLength(1);
       await service.create(input, params('agent-1'));
       expect(readDiscoAgentLearningStatus(root).reviews).toHaveLength(1);
@@ -187,6 +250,9 @@ describe('agent capabilities', () => {
   it('discovers, edits, disables and removes only the selected agent files', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'disco-agent-capabilities-'));
     const skillPath = path.join(root, 'skills', 'summarize', 'SKILL.md');
+    const staging = path.join(root, 'skills', 'summarize.staging-321-123456789');
+    await mkdir(staging, { recursive: true });
+    await writeFile(path.join(staging, 'SKILL.md'), '# Incomplete skill');
     const memoryPath = path.join(root, '.disco', 'memory', 'preferences.md');
     await mkdir(path.dirname(skillPath), { recursive: true });
     await mkdir(path.dirname(memoryPath), { recursive: true });
@@ -229,6 +295,11 @@ describe('agent capabilities', () => {
 
     try {
       const initial = await service.find(params('agent-1'));
+      const reader = await service.find({ ...params('agent-1'), provider: 'socketio' });
+      const visible = reader.find((x) => x.memory);
+      expect(visible?.memory?.evidence).toEqual([]);
+      expect(visible?.content).toBe('用户偏好简洁回答。');
+      expect(JSON.stringify(reader.filter((x) => x.profile))).not.toContain('disco:summary:');
       expect(initial).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -298,6 +369,8 @@ describe('agent capabilities', () => {
       expect(runtimeAfterEdit.content).toContain('先给结论');
       expect(runtimeAfterEdit.content).toContain('使用中文');
       expect(runtimeAfterEdit.content).toContain('Summarize durable work');
+      expect(runtimeAfterEdit.skill_files).toBe(1);
+      expect(initial.filter((entry) => entry.kind === 'skill')).toHaveLength(1);
 
       await service.patch(skill.id, { enabled: false }, params('agent-1'));
       expect(isAgentCapabilityEnabled(root, 'skill', 'skills/summarize/SKILL.md')).toBe(false);
@@ -447,5 +520,320 @@ describe('agent capabilities', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('按证据整理记忆', () => {
+  const roots: string[] = [];
+  afterEach(async () => {
+    for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+  });
+  async function setup() {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'disco-organize-'));
+    roots.push(root);
+    const agent = agentFixture('agent-1', root);
+    const p = params('agent-1');
+    vi.spyOn(AgentRepository.prototype, 'findOwnedById').mockResolvedValue(agent);
+    vi.spyOn(SkillLifecycleRepository.prototype, 'findRecords').mockResolvedValue([]);
+    vi.spyOn(TaskRepository.prototype, 'findById').mockResolvedValue({
+      task_id: 't',
+      session_id: 's',
+      created_by: 'user-1',
+      status: 'running',
+      full_prompt: '撤回周报排版规则。每周一提交简报。',
+    } as never);
+    vi.spyOn(SessionRepository.prototype, 'findById').mockResolvedValue({
+      session_id: 's',
+      agent_id: 'agent-1',
+      created_by: 'user-1',
+    } as never);
+    const service = new AgentCapabilitiesService({} as TenantScopeAwareDatabase);
+    const mcp = { ...p, provider: 'mcp' } as AuthenticatedParams;
+    const base = {
+      kind: 'learning-review' as const,
+      taskId: 't',
+      source_session_id: 's',
+      memoryDecision: '依据范围核对',
+      skillDecision: '不适用',
+    };
+    const inspect = (cursor?: number, fingerprint?: string) =>
+      service.create({ ...base, phase: 'inspect', cursor, fingerprint }, mcp);
+    const complete = (fingerprint: string, checkedIds: string[], decisions: MemoryDecision[]) =>
+      service.create({ ...base, phase: 'complete', fingerprint, checkedIds, decisions }, mcp);
+    const add = (topic: string, content: string, options: Partial<AgentMemoryUpsertInput> = {}) =>
+      service.create({ kind: 'memory', topic, content, source: 'user-explicit', ...options }, p);
+    const context = () =>
+      prepareDiscoAgentRuntimeContext({
+        agentWorkspace: root,
+        sessionWorkspace: path.join(root, 'sessions', 's'),
+      }).content;
+    const items = async () => (await service.find(p)).filter((x) => x.kind === 'memory');
+    return { p, root, service, mcp, add, context, inspect, complete, items };
+  }
+
+  it('compares different names, previews a semantic merge, then retires and restores all sources together', async () => {
+    const { p, service, add, context, inspect, complete, items, root } = await setup();
+    const a = await add('文字格式', '项目通讯用短句。', { scope: '项目通讯' });
+    const b = await add('简报语气', '项目通讯不要用长句。', { scope: '项目通讯' });
+    const c = await add('文字格式', '合同保留原句。', { scope: '合同' });
+    expect(a.id).not.toBe(c.id);
+    const ids = [a.id, c.id, b.id];
+    const snap = await inspect();
+    expect(snap.inventory).toHaveLength(3);
+    const decision: MemoryDecision = {
+      action: 'merge',
+      id: a.id,
+      absorb: [b.id],
+      topic: '项目通讯',
+      content: '用短句，每句只写一个要点。',
+      reason: '同一对象和范围',
+    };
+    await expect(complete(snap.fingerprint, [a.id, b.id], [decision])).rejects.toThrow(/每一项/);
+    await expect(complete(snap.fingerprint, ids, [decision, decision])).rejects.toThrow(/重复选择/);
+    await expect(
+      complete(snap.fingerprint, ids, [{ ...decision, absorb: ['other-agent-id'] }])
+    ).rejects.toThrow(/核对过/);
+    expect(await complete(snap.fingerprint, ids, [decision])).toMatchObject({
+      applied: 0,
+      proposed: 1,
+    });
+    expect(context()).toContain('项目通讯不要用长句');
+    const plan = (await service.get(a.id, p)).memory?.proposal;
+    expect(plan?.items).toHaveLength(2);
+    expect((await service.get(b.id, p)).memory?.pendingWith).toBe(a.id);
+    const conflict = await inspect();
+    await expect(
+      complete(conflict.fingerprint, ids, [{ id: b.id, action: 'archive', reason: '重复' }])
+    ).rejects.toThrow(/待确认/);
+    const done = await service.patch(a.id, { action: 'accept', changeId: plan?.id }, p);
+    expect(done.id).toBe(a.id);
+    expect((await items()).find((x) => x.id === b.id)?.memory).toMatchObject({
+      use: 'archived',
+      successor: a.id,
+    });
+    expect(context()).toContain('每句只写一个要点');
+    expect(context()).not.toContain('不要用长句');
+    expect(context()).toContain('合同保留原句');
+    expect(await readFile(path.join(root, '.disco', 'MEMORY.md'), 'utf8')).not.toContain(
+      '简报语气'
+    );
+    await service.patch(a.id, { action: 'undo', changeId: done.memory?.undo?.id }, p);
+    expect(context()).toContain('项目通讯不要用长句');
+    expect(context()).not.toContain('每句只写一个要点');
+    expect((await items()).filter((x) => x.memory?.use === 'active')).toHaveLength(3);
+    const retry = await inspect();
+    expect(await complete(retry.fingerprint, ids, [decision])).toMatchObject({
+      proposed: 0,
+      applied: 0,
+    });
+  });
+  it('consolidates old instructions and dated notes into one on-demand guide with one approval', async () => {
+    const { p, service, add, context, inspect, complete, root } = await setup();
+    const a = await add('安装笔记', '先配置路径。');
+    const b = await add('配置步骤', '再检查输出。', { use: 'reference' });
+    const file = path.join(root, a.relative_path);
+    await writeFile(file, (await readFile(file, 'utf8')).replace(/\r?\n/gu, '\r\n'));
+    const snap = await inspect();
+    const result = await complete(
+      snap.fingerprint,
+      [a.id, b.id],
+      [
+        {
+          id: a.id,
+          action: 'reference',
+          absorb: [b.id],
+          topic: '安装手册',
+          content: '先配置路径，再检查输出。',
+          reason: '仅安装时查阅',
+        },
+      ]
+    );
+    expect(result).toMatchObject({ applied: 0, proposed: 1 });
+    expect(context()).toContain('先配置路径');
+    const proposal = (await service.get(a.id, p)).memory?.proposal;
+    expect(proposal?.items.map((x) => x.use)).toEqual(['reference', 'archived']);
+    const saved = await service.patch(a.id, { action: 'accept', changeId: proposal?.id }, p);
+    expect(saved.memory?.body).toBe('先配置路径，再检查输出。');
+    expect(context()).toContain('安装手册');
+    expect(context()).not.toMatch(/先配置路径|再检查输出|配置步骤/u);
+    await service.patch(a.id, { action: 'undo', changeId: saved.memory?.undo?.id }, p);
+    expect(context()).toContain('先配置路径');
+    expect(context()).toContain('配置步骤');
+    expect(context()).not.toContain('再检查输出');
+  });
+  it('does not turn a fragment of a correction or a negated brief into a rule', async () => {
+    const { add, context, inspect, complete } = await setup();
+    const a = await add('周报排版', '首页写日期。');
+    const b = await add('资料外发', '请勿对外发送。', { source: 'agent-inference' });
+    const snap = await inspect();
+    const result = await complete(
+      snap.fingerprint,
+      [a.id, b.id],
+      [
+        {
+          id: a.id,
+          action: 'revise',
+          content: '周报排版',
+          quote: '撤回周报排版规则。',
+          reason: '核对修订内容',
+        },
+        { id: b.id, action: 'revise', brief: '对外发送。', reason: '核对简写' },
+      ]
+    );
+    expect(result).toMatchObject({ applied: 0, proposed: 2 });
+    expect(context()).toContain('首页写日期');
+    expect(context()).toContain('请勿对外发送');
+  });
+  it('protects fresh edits and locks even after the original proposal was displayed', async () => {
+    const { p, service, add, context, inspect, complete } = await setup();
+    const a = await add('提醒', '周五核对。');
+    const b = await add('时间', '周五复查。');
+    const snap = await inspect();
+    await complete(
+      snap.fingerprint,
+      [a.id, b.id],
+      [{ id: a.id, action: 'merge', absorb: [b.id], content: '周五复查一遍。', reason: '同义' }]
+    );
+    const plan = (await service.get(a.id, p)).memory?.proposal;
+    const edited = await service.patch(
+      b.id,
+      { revision: b.memory?.revision, content: '改到周六。' },
+      p
+    );
+    expect(edited.memory?.locked).toBe(true);
+    await expect(service.patch(a.id, { action: 'accept', changeId: plan?.id }, p)).rejects.toThrow(
+      /失效|改变/
+    );
+    await expect(
+      service.patch(b.id, { revision: b.memory?.revision, content: '覆盖' }, p)
+    ).rejects.toThrow(/更新/);
+    const next = await inspect();
+    await expect(
+      complete(next.fingerprint, [a.id, b.id], [{ id: b.id, action: 'archive', reason: '旧' }])
+    ).rejects.toThrow(/锁定/);
+    expect(context()).toContain('改到周六');
+  });
+  it('withholds reference bodies and revoked instructions even after other topics change', async () => {
+    const { p, service, add, context, inspect, complete, root } = await setup();
+    const a = await add('周报排版', '插入三栏图表。');
+    const b = await add('课程笔记', '八月课程的案例。', { use: 'reference' });
+    const c = await add('输出检查', '先检查字段。旧版使用了七列。', { source: 'agent-inference' });
+    const snap = await inspect();
+    const retire: MemoryDecision = {
+      id: a.id,
+      action: 'withdraw',
+      reason: '用户撤回',
+      quote: '撤回周报排版规则。',
+    };
+    await expect(
+      complete(snap.fingerprint, [a.id, c.id, b.id], [{ ...retire, quote: '用户没有说过' }])
+    ).rejects.toThrow(/原文/);
+    const result = await complete(
+      snap.fingerprint,
+      [a.id, c.id, b.id],
+      [retire, { id: c.id, action: 'revise', brief: '先检查字段。', reason: '精简' }]
+    );
+    expect(result.applied).toBe(2);
+    expect(context()).toContain('课程笔记');
+    expect(context()).not.toMatch(/三栏图表|八月课程|使用了七列/);
+    await add('周末', '不安排会议。');
+    expect(context()).not.toMatch(/三栏图表|八月课程|使用了七列/);
+    await service.patch(b.id, { enabled: false }, p);
+    expect(context()).not.toContain('课程笔记');
+    await service.remove(c.id, p);
+    await expect(add('输出检查', '新记录')).rejects.toThrow(/重建/);
+    expect(context()).not.toContain('检查字段');
+    expect(await readFile(path.join(root, '.disco', 'memory-changes.json'), 'utf8')).not.toContain(
+      '使用了七列'
+    );
+  });
+  it('requires a complete inspected snapshot before an automated save, detects changed inputs and preserves other scopes', async () => {
+    const { p, mcp, service, add, inspect, complete, items } = await setup();
+    const a = await add('行程', '照旧');
+    const b = await add('长资料', '开头' + '甲'.repeat(17500) + '末尾', { use: 'reference' });
+    const first = await inspect();
+    const data = {
+      kind: 'memory' as const,
+      topic: '时间表',
+      content: '每周一提交简报。',
+      source: 'user-explicit' as const,
+      quote: '每周一提交简报。',
+      source_session_id: 's',
+      taskId: 't',
+      fingerprint: first.fingerprint,
+      reason: '独立的周期',
+    };
+    await expect(service.create(data, mcp)).rejects.toThrow(/完整读取/);
+    await expect(complete(first.fingerprint, [a.id, b.id], [])).rejects.toThrow(/完整读取/);
+    let page = first;
+    let text = '';
+    for (;;) {
+      text += page.memories?.map((x) => x.content).join('');
+      if (!page.nextCursor) break;
+      page = await inspect(page.nextCursor, page.fingerprint);
+    }
+    expect(text).toContain('开头' + '甲'.repeat(17500) + '末尾');
+    await expect(service.create({ ...data, sensitive: true }, mcp)).rejects.toThrow(/未保存/);
+    await expect(
+      service.create(
+        {
+          ...data,
+          source: 'agent-inference',
+          target_id: a.id,
+          expected_updated_at: a.updated_at,
+          operation: 'replace',
+        },
+        mcp
+      )
+    ).rejects.toThrow(/不能覆盖/);
+    await service.create(data, mcp);
+    await expect(service.create(data, mcp)).rejects.toThrow(/变化/);
+    expect(await items()).toHaveLength(3);
+    await service.patch(b.id, { enabled: false }, p);
+    const last = await inspect();
+    expect(last.nextCursor).toBeUndefined();
+    expect(last.total).toBe(2);
+  });
+  it('keeps ambiguous withdrawals pending and resumes an interrupted multi-file publication', async () => {
+    const { p, service, add, context, inspect, complete, root } = await setup();
+    const a = await add('周报排版', '只保留一页。');
+    const b = await add('周一排版', '同一页展示。');
+    const snap = await inspect();
+    const ids = [a.id, b.id];
+    const decision: MemoryDecision = {
+      id: a.id,
+      action: 'merge',
+      absorb: [b.id],
+      reason: '同一主题',
+    };
+    await expect(complete(snap.fingerprint, ids, [decision])).rejects.toThrow(/完整新正文/);
+    await complete(snap.fingerprint, ids, [
+      { id: a.id, action: 'withdraw', quote: '周报排版', reason: '没有明确动词' },
+    ]);
+    expect(context()).toContain('只保留一页');
+    const proposal = (await service.get(a.id, p)).memory?.proposal;
+    await service.patch(a.id, { action: 'dismiss', changeId: proposal?.id }, p);
+    const fresh = await inspect();
+    await complete(fresh.fingerprint, ids, [{ ...decision, content: '周一的周报合为一页。' }]);
+    const file = path.join(root, '.disco', 'memory-changes.json');
+    const log = JSON.parse(await readFile(file, 'utf8'));
+    log.writing = log.pending;
+    log.history = log.pending;
+    log.pending = [];
+    await writeFile(file, JSON.stringify(log));
+    await writeFile(path.join(root, a.relative_path), log.writing[0].edits[0].after);
+    const reopened = new AgentCapabilitiesService({} as TenantScopeAwareDatabase);
+    expect((await reopened.get(b.id, p)).memory?.successor).toBe(a.id);
+    expect(context()).toContain('周一的周报合为一页');
+    expect(context()).not.toContain('同一页展示');
+    expect(JSON.parse(await readFile(file, 'utf8')).writing).toBeUndefined();
+  });
+  it('invalidates reused sessions at the expiry boundary without writing a memory file', async () => {
+    const { add, context } = await setup();
+    const now = Date.now();
+    await add('本月约定', '特殊时段。', { expires_at: new Date(now + 60000).toISOString() });
+    expect(context()).toContain('特殊时段');
+    vi.spyOn(Date, 'now').mockReturnValue(now + 60001);
+    expect(context()).not.toContain('特殊时段');
   });
 });

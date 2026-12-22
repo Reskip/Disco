@@ -320,7 +320,8 @@ describe('Codex generated output discovery', () => {
     expect(agentText).toContain('不要通过 Shell 直接修改长期记忆文件');
     expect(agentText).toContain('用户明确表达的稳定偏好');
     expect(agentText).toContain('携带 expectedUpdatedAt 更新');
-    expect(agentText).toContain('当前 fingerprint 和全部 sourcePaths');
+    expect(agentText).toContain('所有唯一编号 checkedIds 和 decisions');
+    expect(agentText).toContain('按对象、适用任务、时间和证据比较语义');
     expect(standaloneText).toContain('Disco 账号通用技能');
     expect(standaloneText).toContain('独立会话不保存人格或长期记忆');
     for (const text of [agentText, standaloneText]) {
@@ -537,7 +538,7 @@ describe('Codex generated output discovery', () => {
     ).toEqual([]);
   });
 
-  it('recognizes a corrected learning summary as a retry of the same task and phase', () => {
+  it('recognizes a corrected learning plan as a retry of the same task and phase', () => {
     const failed = {
       id: 'review-first',
       name: 'disco.disco_execute_tool',
@@ -546,7 +547,7 @@ describe('Codex generated output discovery', () => {
         tool_name: 'disco_agent_learning_review',
         arguments: { taskId: 'task-a', phase: 'complete', memoryDecision: 'saved' },
       },
-      output: 'Memory consolidation is due',
+      output: '请先检查本次记忆快照',
     };
     const success = {
       ...failed,
@@ -559,7 +560,9 @@ describe('Codex generated output discovery', () => {
           taskId: 'task-a',
           phase: 'complete',
           memoryDecision: 'consolidated',
-          consolidation: { content: 'summary' },
+          decisions: [],
+          checkedIds: ['item'],
+          fingerprint: 'snapshot',
         },
       },
     };

@@ -205,6 +205,7 @@ export class KnowledgeRuntime {
   private summaryTimer?: ReturnType<typeof setTimeout>;
   private indexing?: Promise<void>;
   private summarizing?: Promise<void>;
+  private readonly directoryDue = new Map<string, number>();
   private archiveReady = new Set<string>();
   private recoveredSummaryOwners = new Set<string>();
   private activeIndex = new Map<string, string>();
@@ -900,6 +901,7 @@ export class KnowledgeRuntime {
           this.batchWait.delete(key);
           this.requestedOwners.delete(key);
           this.archiveReady.delete(key);
+          this.directoryDue.delete(key);
           this.states.delete(key);
           continue;
         }
@@ -955,7 +957,16 @@ export class KnowledgeRuntime {
         }
         this.archiveReady.add(ownerKey(owner));
         if (this.settings.openviking?.summary && this.engine && !this.stopped) {
-          if ([...existing.values()].some((e) => e.conversation?.requested))
+          const key = ownerKey(owner);
+          const all = [...existing.values()];
+          if (
+            this.settings.conversationsOnly &&
+            !this.directoryDue.has(key) &&
+            all.some((e) => e.edition?.kind === 'article') &&
+            (await this.library.pendingTopics(owner, all))
+          )
+            this.directoryDue.set(key, Date.now());
+          if (all.some((e) => e.conversation?.requested))
             this.conversationRequests.add(ownerKey(owner));
           if ([...existing.values()].some(isManualRequest))
             this.requestedOwners.add(ownerKey(owner));
@@ -1186,6 +1197,7 @@ export class KnowledgeRuntime {
         if (
           this.settings.conversationsOnly &&
           this.batchRecords.get(key)?.state !== 'running' &&
+          (this.directoryDue.get(key) ?? Infinity) > Date.now() &&
           !this.requestedOwners.has(key)
         )
           continue;
@@ -1820,6 +1832,9 @@ export class KnowledgeRuntime {
         });
       }
       await this.library.upsertSource(owner, input);
+      // Coalesce a burst of new chapters without starving a long backfill.
+      if (this.settings.conversationsOnly && !this.directoryDue.has(key))
+        this.directoryDue.set(key, Date.now() + 10 * 60_000);
       await this.library.recordArticleFailure(owner, plan.sourceId);
     } catch (error) {
       const delay = error instanceof OpenVikingError ? error.retryAfterMs : undefined;
@@ -1899,6 +1914,49 @@ export class KnowledgeRuntime {
     }));
   }
 
+  private async organizeDirectory(owner: KnowledgeOwner, entries: KnowledgeEntry[]) {
+    const key = ownerKey(owner);
+    if (!this.engine || this.stopped || this.paused) return;
+    this.directoryDue.set(key, Date.now() + 30 * 60_000);
+    const data = await this.library.pendingTopics(owner, entries);
+    if (!data) {
+      this.directoryDue.delete(key);
+      return;
+    }
+    if (this.stopped || this.paused) return;
+    this.lastSummaryAt = Date.now();
+    this.activeSummary.set(key, '整理知识目录');
+    this.lastSummaryRun.set(key, new Date(this.lastSummaryAt).toISOString());
+    try {
+      const result = await this.engine.summarizeContent(owner, {
+        id: this.library.entryId(owner, 'manual', 'reading-topics-v1'),
+        editorial: { kind: 'directory', pipeline: 'wiki-v3', articles: data.articles },
+        content: '',
+        forceSynthesis: true,
+        onUsage: () => {
+          void this.flushUsage(owner);
+        },
+        onProgress: (p) => this.activeSummaryProgress.set(key, p),
+      });
+      if (this.stopped || this.paused || 'pending' in result) return;
+      await this.assertWritable(owner);
+      await this.library.applyTopics(owner, data.signature, result.editorial);
+      this.directoryDue.delete(key);
+    } catch (error) {
+      if (!this.stopped) {
+        this.directoryDue.set(
+          key,
+          Date.now() +
+            Math.max(30 * 60_000, error instanceof OpenVikingError ? (error.retryAfterMs ?? 0) : 0)
+        );
+        console.warn('[knowledge] 目录整理未完成，保留现有入口并稍后重试');
+      }
+    } finally {
+      this.activeSummary.delete(key);
+      this.activeSummaryProgress.delete(key);
+    }
+  }
+
   private async summarizeOwner(
     owner: KnowledgeOwner,
     batch?: StoredBatch
@@ -1934,6 +1992,14 @@ export class KnowledgeRuntime {
       }
     } else {
       if (!this.archiveReady.has(ownerKey(owner))) return;
+      if (
+        (this.directoryDue.get(ownerKey(owner)) ?? Infinity) <= Date.now() &&
+        !this.conversationRequests.has(ownerKey(owner))
+      ) {
+        await this.organizeDirectory(owner, entries);
+        return;
+      }
+      if (this.settings.conversationsOnly && batch?.state !== 'running') return;
       const [plan] = (await this.library.articlePlans(owner, entries)).filter(
         (p) =>
           !batch ||

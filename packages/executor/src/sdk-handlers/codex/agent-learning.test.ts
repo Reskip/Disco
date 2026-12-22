@@ -7,7 +7,7 @@ const status: AgentLearningStatus = {
   fingerprint: 'f',
   pendingUpdates: 0,
   memoryCharacters: 0,
-  consolidationDue: false,
+  organizationDue: false,
   reviews: [],
 };
 const completion: CodexStreamEvent = {
@@ -99,8 +99,8 @@ describe('bounded end-of-task learning', () => {
     }
   );
 
-  it('checks consolidation even after a short task', async () => {
-    const { calls, config } = fixture({ learningStatus: { ...status, consolidationDue: true } });
+  it('checks organization even after a short task', async () => {
+    const { calls, config } = fixture({ learningStatus: { ...status, organizationDue: true } });
     await collect(withAgentLearningReview({ ...config, prompt: '谢谢' }));
     expect(calls).toHaveLength(2);
     expect(calls[1]).toContain('已达到记忆整理条件');

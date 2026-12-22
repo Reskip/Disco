@@ -35,96 +35,74 @@ function update(root: string, index: number) {
   recordAgentMemoryChange(root, readDiscoAgentMemories(root));
 }
 
-function review(root: string, consolidation = false) {
-  const memories = readDiscoAgentMemories(root);
-  const before = readDiscoAgentLearningStatus(root);
+function review(root: string, organized = true, now?: string) {
   return completeAgentLearningReview({
     workspace: root,
-    memories,
+    memories: readDiscoAgentMemories(root),
     sessionId: 'session-1',
+    organized,
+    now,
     input: {
       phase: 'complete',
       taskId: 'task-1',
       memoryDecision: '已检查偏好。',
       skillDecision: '没有新的已验证流程。',
-      ...(consolidation
-        ? {
-            consolidation: {
-              fingerprint: before.fingerprint,
-              sourcePaths: memories.map((memory) => memory.relativePath),
-              content: '最新已验证的偏好；原文保留详细来源。',
-            },
-          }
-        : {}),
     },
   });
 }
 
 describe('agent learning lifecycle', () => {
-  it('counts real changes to the same topic, ignores duplicates, and preserves pending work across reviews', () => {
+  it('reviews even one change, ignores duplicate observations and only clears work after organization', () => {
     const root = fixture();
-    for (let index = 1; index <= 7; index++) update(root, index);
-    update(root, 7);
-    expect(review(root)).toMatchObject({ pendingUpdates: 7, consolidationDue: false });
-    update(root, 8);
+    update(root, 1);
+    update(root, 1);
     expect(readDiscoAgentLearningStatus(root)).toMatchObject({
-      pendingUpdates: 8,
-      consolidationDue: true,
+      pendingUpdates: 1,
+      organizationDue: true,
     });
-    expect(() => review(root)).toThrow(/consolidation is due/u);
-    const before = readFileSync(path.join(root, '.disco', 'memory', 'preferences.md'), 'utf8');
-    expect(review(root, true)).toMatchObject({ pendingUpdates: 0, consolidationDue: false });
-    expect(readFileSync(path.join(root, '.disco', 'memory', 'preferences.md'), 'utf8')).toBe(
-      before
-    );
-    expect(readDiscoAgentLearningStatus(root).reviews).toHaveLength(1);
+    expect(() => review(root, false)).toThrow(/逐项整理/u);
+    const file = path.join(root, '.disco', 'memory', 'preferences.md');
+    const before = readFileSync(file, 'utf8');
+    expect(review(root)).toMatchObject({ pendingUpdates: 0, organizationDue: false });
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    update(root, 2);
+    expect(readDiscoAgentLearningStatus(root)).toMatchObject({
+      pendingUpdates: 1,
+      organizationDue: true,
+    });
+    expect(review(root).reviews).toHaveLength(1);
   });
 
-  it('rejects stale or incomplete snapshots without resetting the pending counter', () => {
+  it('rechecks unchanged memories after a month, without retiring a valid rule', () => {
     const root = fixture();
-    for (let index = 1; index <= 8; index++) update(root, index);
-    const stale = readDiscoAgentLearningStatus(root);
-    update(root, 9);
-    const input = {
-      phase: 'complete' as const,
-      taskId: 'task-1',
-      memoryDecision: '记录',
-      skillDecision: '无',
-      consolidation: {
-        fingerprint: stale.fingerprint,
-        sourcePaths: ['.disco/memory/preferences.md'],
-        content: '过期摘要',
-      },
-    };
-    expect(() =>
-      completeAgentLearningReview({
-        workspace: root,
-        memories: readDiscoAgentMemories(root),
-        sessionId: 's',
-        input,
-      })
-    ).toThrow(/Memory changed/u);
-    input.consolidation.fingerprint = readDiscoAgentLearningStatus(root).fingerprint;
-    input.consolidation.sourcePaths = [];
-    expect(() =>
-      completeAgentLearningReview({
-        workspace: root,
-        memories: readDiscoAgentMemories(root),
-        sessionId: 's',
-        input,
-      })
-    ).toThrow(/Memory changed/u);
-    expect(readDiscoAgentLearningStatus(root)).toMatchObject({
-      pendingUpdates: 9,
-      consolidationDue: true,
-      reviews: [],
-    });
+    update(root, 1);
+    expect(
+      review(root, true, new Date(Date.now() - 31 * 86400_000).toISOString()).organizationDue
+    ).toBe(true);
+    expect(readDiscoAgentMemories(root)).toHaveLength(1);
+    expect(review(root).organizationDue).toBe(false);
   });
-
   it('loads a current summary with provenance and falls back to original records after an edit or disable', () => {
     const root = fixture();
     update(root, 1);
-    review(root, true);
+    const seedLegacy = () => {
+      const current = readDiscoAgentLearningStatus(root);
+      writeFileSync(
+        path.join(root, '.disco', 'learning.json'),
+        JSON.stringify({
+          version: 1,
+          pendingUpdates: 0,
+          observedFingerprint: current.fingerprint,
+          reviews: [],
+          summary: {
+            fingerprint: current.fingerprint,
+            content: '最新已验证的偏好',
+            sourcePaths: ['.disco/memory/preferences.md'],
+          },
+        })
+      );
+    };
+    seedLegacy();
     const options = { agentWorkspace: root, sessionWorkspace: path.join(root, 'sessions', 'one') };
     expect(prepareDiscoAgentRuntimeContext(options).content).toContain('最新已验证的偏好');
     expect(prepareDiscoAgentRuntimeContext(options).content).toContain(
@@ -134,7 +112,7 @@ describe('agent learning lifecycle', () => {
     const changed = prepareDiscoAgentRuntimeContext(options).content;
     expect(changed).toContain('有效信息 2');
     expect(changed).not.toContain('最新已验证的偏好');
-    review(root, true);
+    seedLegacy();
     writeFileSync(
       path.join(root, '.disco', 'capabilities.json'),
       JSON.stringify({ enabled: { 'memory:.disco/memory/preferences.md': false } })
@@ -143,13 +121,26 @@ describe('agent learning lifecycle', () => {
     expect(readDiscoAgentMemories(root)).toEqual([]);
   });
 
-  it('detects large legacy memory and retains a deferred consolidation request', () => {
+  it('finds older nested materials consistently in the runtime and review inventory', () => {
+    const workspace = fixture();
+    const folder = path.join(workspace, '.disco', 'memory', 'a', 'b', 'c', 'd');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, 'test.md'), '# 深层资料\n保留子目录中的规则。');
+    expect(readDiscoAgentMemories(workspace)).toHaveLength(1);
+    expect(
+      prepareDiscoAgentRuntimeContext({
+        agentWorkspace: workspace,
+        sessionWorkspace: path.join(workspace, 'sessions', 's'),
+      }).content
+    ).toContain('保留子目录中的规则');
+  });
+  it('detects large legacy memory and retains a deferred review', () => {
     const root = fixture();
     writeFileSync(
       path.join(root, '.disco', 'memory', 'legacy.md'),
       `# 长期记录\n${'甲'.repeat(12_001)}`
     );
-    expect(readDiscoAgentLearningStatus(root).consolidationDue).toBe(true);
+    expect(readDiscoAgentLearningStatus(root).organizationDue).toBe(true);
     const result = completeAgentLearningReview({
       workspace: root,
       memories: readDiscoAgentMemories(root),
@@ -162,7 +153,7 @@ describe('agent learning lifecycle', () => {
         deferReason: '来源冲突需要核实',
       },
     });
-    expect(result.consolidationDue).toBe(true);
+    expect(result.organizationDue).toBe(true);
     expect(result.reviews[0]?.deferReason).toContain('冲突');
   });
 });

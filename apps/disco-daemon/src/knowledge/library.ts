@@ -44,6 +44,7 @@ import {
   organization,
   retryDate,
 } from './organization.js';
+import { projectTopics, readingInventory, readPlan, resolveTopics } from './reading-topics.js';
 import { knowledgeSearchEvidence } from './search.js';
 import type { HostAttachmentReference } from './sources.js';
 import { queuedProgress } from './summary-queue.js';
@@ -1242,11 +1243,38 @@ export class KnowledgeLibrary {
     });
   }
 
+  private async readingPlan(base: string) {
+    return readPlan(await this.read(base, '.library/reading-topics.json'));
+  }
+
+  async pendingTopics(owner: KnowledgeOwner, entries: KnowledgeEntry[]) {
+    return this.exclusive(owner, async (base) => {
+      const prior = await this.readingPlan(base);
+      const { signature, cards } = readingInventory(entries, prior);
+      if (!cards.length || signature === prior?.signature) return;
+      return { signature, articles: cards };
+    });
+  }
+
+  async applyTopics(owner: KnowledgeOwner, signature: string, output: unknown) {
+    return this.exclusive(owner, async (base) => {
+      const state = await this.state(base);
+      const next = resolveTopics(state.entries, signature, output);
+      await this.atomicWrite(base, '.library/reading-topics.json', JSON.stringify(next));
+    });
+  }
+
   private async listFromState(
     base: string,
     state: OwnerState,
-    options: KnowledgeListOptions
+    options: KnowledgeListOptions,
+    projection?: ReturnType<typeof projectTopics>
   ): Promise<KnowledgeListResult> {
+    const topics =
+      projection ??
+      (options.edition === 'wiki'
+        ? projectTopics(state.entries, await this.readingPlan(base))
+        : undefined);
     const query = options.query?.trim();
     const wikiMatch = query && options.edition === 'wiki' ? wikiQuery(query) : undefined;
     const relevance = new Map<string, number>();
@@ -1259,13 +1287,14 @@ export class KnowledgeLibrary {
     const inBranch = (e: KnowledgeEntry) => {
       if (!options.domain && !options.section) return true;
       if (!e.edition) return false;
-      const path = category(e.edition);
+      const path = category(topics?.project(e).edition ?? e.edition);
       return (
         (!options.domain || path.domain === options.domain) &&
         (!options.section || path.section === options.section)
       );
     };
     const inEdition = (e: KnowledgeEntry) =>
+      (query ? !topics?.hidden.has(e.id) : !topics || topics.include(e)) &&
       e.edition &&
       !e.needsReview &&
       e.edition.kind === (options.edition === 'wiki' ? 'article' : options.edition);
@@ -1334,11 +1363,11 @@ export class KnowledgeLibrary {
       )
         continue;
       // Lists load only metadata. Full Markdown is read for explicit search/open or background reconciliation.
-      let result = publicEntry(entry);
+      let result = publicEntry(topics?.project(entry) ?? entry);
       if (query) {
         const detail = await this.refreshEntry(base, entry);
         if (!detail) continue;
-        result = detail.entry;
+        result = topics?.project(detail.entry) ?? detail.entry;
         if (wikiMatch && result.edition?.paragraphs.some((p) => p.interactive?.kind === 'crop')) {
           result = { ...result, edition: structuredClone(result.edition) };
           await this.applyCropCaptions(base, result);
@@ -1443,14 +1472,17 @@ export class KnowledgeLibrary {
   async catalog(owner: KnowledgeOwner, options: KnowledgeListOptions = {}) {
     return this.exclusive(owner, async (base) => {
       const state = await this.state(base);
+      const wiki = options.edition === 'wiki';
+      const topics = wiki ? projectTopics(state.entries, await this.readingPlan(base)) : undefined;
+      const overview = overviewFromEntries(
+        topics ? state.entries.filter(topics.include).map(topics.project) : state.entries,
+        wiki,
+        options.noteType === 'personal'
+      );
       return {
-        ...(await this.listFromState(base, state, options)),
+        ...(await this.listFromState(base, state, options, topics)),
         status: summarizeLibrary(state, owner, this.options.previewQueue),
-        overview: overviewFromEntries(
-          state.entries,
-          options.edition === 'wiki',
-          options.noteType === 'personal'
-        ),
+        overview: topics?.attach(overview) ?? overview,
       };
     });
   }

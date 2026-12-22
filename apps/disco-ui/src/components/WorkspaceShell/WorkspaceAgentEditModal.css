@@ -177,7 +177,7 @@
   margin-block: 64px;
 }
 
-.disco-agent-document-list button {
+.disco-agent-document-list button:where(:not([aria-label])) {
   display: grid;
   width: 100%;
   min-width: 0;
@@ -193,34 +193,34 @@
   cursor: pointer;
 }
 
-.disco-agent-document-list button:hover {
+.disco-agent-document-list button:where(:not([aria-label])):hover {
   background: var(--ant-color-fill-quaternary);
 }
 
-.disco-agent-document-list button.is-active {
+.disco-agent-document-list button:where(:not([aria-label])).is-active {
   border-color: color-mix(in srgb, var(--ant-color-primary) 32%, transparent);
   background: color-mix(in srgb, var(--ant-color-primary) 9%, var(--ant-color-fill-quaternary));
 }
 
-.disco-agent-document-list button > span {
+.disco-agent-document-list button:where(:not([aria-label])) > span {
   display: grid;
   min-width: 0;
   gap: 2px;
 }
 
-.disco-agent-document-list button strong,
-.disco-agent-document-list button small {
+.disco-agent-document-list button:where(:not([aria-label])) strong,
+.disco-agent-document-list button:where(:not([aria-label])) small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.disco-agent-document-list button small {
+.disco-agent-document-list button:where(:not([aria-label])) small {
   color: var(--ant-color-text-tertiary);
   font-weight: 400;
 }
 
-.disco-agent-document-list button em {
+.disco-agent-document-list button:where(:not([aria-label])) em {
   color: var(--ant-color-text-tertiary);
   font-size: 11px;
   font-style: normal;
@@ -274,17 +274,75 @@
   height: 100% !important;
   min-height: 0 !important;
   resize: none;
-  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.65;
+  font-size: 14px;
+  line-height: 1.75;
 }
-
-.disco-agent-document-editor > .ant-input[readonly] {
-  background: var(--ant-color-fill-quaternary);
-  color: var(--ant-color-text-secondary);
+.disco-basic-reader,
+.disco-document-reader {
   cursor: default;
+  caret-color: transparent;
+  overflow-wrap: anywhere;
 }
-
+.disco-basic-reader {
+  padding: 12px 0;
+}
+.disco-basic-reader .ant-avatar {
+  font-size: 34px;
+}
+.disco-agent-edit-modal
+  :is(.disco-document-reader, .memory-scroll article)
+  .markdown-content
+  :is(h1, h2, h3, h4, h5, h6) {
+  margin: 16px 0 6px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.disco-agent-edit-modal
+  :is(.disco-document-reader, .memory-scroll article)
+  .markdown-content
+  > :first-child {
+  margin-top: 0;
+}
+.disco-basic-reader dt {
+  font-size: 13px;
+  margin: 20px 0 4px;
+  color: var(--ant-color-text-secondary);
+}
+.disco-basic-reader dd,
+.disco-document-summary {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+.disco-document-reader {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 6px 12px 0;
+  border-top: 1px solid var(--ant-color-border-secondary);
+}
+.disco-document-summary {
+  margin-bottom: 14px;
+}
+.disco-profile-note,
+.disco-skill-summary {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ant-color-text-secondary);
+}
+.disco-profile-note {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  gap: 8px;
+  justify-content: space-between;
+}
+.disco-agent-document-editor:has(.disco-document-reader) > footer {
+  display: none;
+}
+.disco-agent-document-editor:has(.disco-document-reader) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
 .disco-agent-document-editor > footer > div {
   display: flex;
   flex: 0 0 auto;
@@ -319,7 +377,7 @@
     border: 0;
   }
 
-  .disco-agent-document-list button {
+  .disco-agent-document-list button:where(:not([aria-label])) {
     min-height: 52px;
   }
 
@@ -350,9 +408,132 @@
     flex-direction: column;
   }
 
+  .disco-agent-document-editor > header {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .disco-agent-document-title {
+    flex: 1 0 50%;
+    overflow-wrap: anywhere;
+  }
+  .disco-agent-document-enable {
+    width: 100%;
+    justify-content: flex-end;
+  }
   .disco-agent-edit-avatar-row .ant-btn,
   .disco-agent-basic-actions .ant-btn,
   .disco-agent-document-editor > footer .ant-btn {
     min-height: 44px;
+  }
+}
+
+.memory-panel .disco-agent-document-list-head {
+  gap: 6px;
+}
+.memory-panel .disco-agent-document-list-head > span {
+  min-width: 0;
+}
+.memory-panel .disco-agent-document-list strong {
+  font-size: 14px;
+}
+.memory-panel .disco-agent-document-list small {
+  font-size: 12px;
+}
+.memory-group,
+.memory-byline,
+.memory-notes {
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.memory-group {
+  padding: 10px 10px 4px;
+}
+.memory-panel .disco-agent-document-list,
+.memory-detail {
+  box-sizing: border-box;
+}
+.memory-detail {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  min-width: 0;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.memory-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.memory-toolbar > .memory-kind {
+  font-size: 12px;
+}
+.memory-scroll {
+  overflow: auto;
+  min-height: 0;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+  padding-inline-end: 6px;
+}
+.memory-scroll > h4 {
+  margin: 4px 0;
+}
+.memory-scroll article {
+  margin: 18px 0 22px;
+  line-height: 1.85;
+}
+.memory-scope {
+  margin-top: 16px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--ant-color-primary);
+  color: var(--ant-color-text-secondary);
+}
+.memory-notes {
+  border-top: 1px solid var(--ant-color-border-secondary);
+  padding-top: 12px;
+}
+.memory-form label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.memory-form > div > label {
+  flex: 1;
+  min-width: 144px;
+}
+.memory-proposal {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--ant-color-fill-quaternary);
+  border-radius: 8px;
+}
+.memory-proposal > .memory-reason {
+  flex: 1;
+  min-width: 130px;
+}
+@media (max-width: 760px), (max-width: 960px) and (max-height: 500px) {
+  .memory-panel.is-mobile-list .memory-detail {
+    display: none;
+  }
+  .memory-panel.is-mobile-list .disco-agent-document-list {
+    display: block;
+  }
+  .memory-panel.is-mobile-detail .memory-detail {
+    height: 100%;
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .memory-toolbar > .memory-kind {
+    display: none;
+  }
+  .memory-panel .disco-agent-document-mobile-back {
+    display: inline-flex;
+    min-width: 38px;
+  }
+  .memory-panel .memory-toolbar button:not([role="switch"]) {
+    min-height: 32px;
   }
 }

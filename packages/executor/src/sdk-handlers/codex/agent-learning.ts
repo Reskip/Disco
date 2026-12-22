@@ -11,7 +11,7 @@ export function buildAgentLearningInstruction(taskId?: string): string {
 普通问答直接作答，不主动翻阅旧库或提交空复盘。用户明确表达的稳定偏好、约定、设定、纠正或撤回应当轮处理。仅在有这类变化时用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="inspect"）读完所有页。按对象、适用任务、时间和证据比较语义，合并同义项，用自己的话直接写现行做法，分段写例外。持续约定保留完整触发条件、动作、目标、核验及例外。不转述历史，不追加。旧条优先 decisions，确有新主题才用 ${DISCO_MCP_METHOD_NAMES.agentMemorySave} 新建。纠正携带 expectedUpdatedAt 更新，引用本轮完整原句。尊重停用和删除，推断不能覆盖明确要求，权限和冲突标 sensitive。profileDecisions 提完整设定，原约束保留，旧记忆迁入标 fromMemories，混合时 remaining 保留其余内容。
 
 复杂任务、排错或重复流程中，可复用方法得到实际验证后，用 ${DISCO_MCP_METHOD_NAMES.skillsInstall} 保存或更新技能，优先完善已有技能，勿启用停用项。generatedByAgent=true，默认仅当前智能体。写明条件、步骤、验证、常见失败和边界。排除普通问答、流水账、私人事实和未验证方法。
-${taskId ? `本轮 taskId：${taskId}。有学习价值或复杂任务结束前，调用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="complete"），分别说明记忆与技能的评估结果。` : ''}
+${taskId ? `本轮 taskId：${taskId}。只有本轮确实更新了记忆、设定或技能，才调用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="complete"），分别说明记忆与技能的评估结果。` : ''}
 整理提交当前 fingerprint、所有唯一编号 checkedIds 和 decisions（无变化用空数组）。未完成用 deferReason。只有 applied 已生效，skipped 保留原状。
 
 只读、不要记录或暂停学习时不持久化。无需交付文件仅限制交付。学习不得触发外部操作、凑数或重复汇报日志。`;
@@ -21,19 +21,26 @@ ${taskId ? `本轮 taskId：${taskId}。有学习价值或复杂任务结束前�
 // New or corrected memories automatically change the fingerprint.
 const RETRY_DELAY_MS = 60 * 60_000;
 
-export function shouldSupplementAgentReview(
+function reviewNeeded(
   prompt: string,
   toolNames: string[],
   status: AgentLearningStatus,
   taskId: string
-): boolean {
-  if (status.reviews.some((review) => review.taskId === taskId)) return false;
+): 'supplement' | 'editorial' | undefined {
+  if (status.reviews.some((review) => review.taskId === taskId)) return;
   if (
-    /(只读|read[- ]only|不要.{0,12}(记录|保存|记住)|别.{0,8}(记录|保存|记住)|do not (remember|save))/iu.test(
+    /(只读|read[- ]only|不要.{0,12}(记录|保存|记住)|别.{0,8}(记录|保存|记住)|暂停学习|不(?:要|用)复盘|do not (remember|save|record|learn))/iu.test(
       prompt
     )
   )
-    return false;
+    return;
+  if (
+    !toolNames.some((name) => /(agent_memory_save|skills_install)/u.test(name)) &&
+    /(?:请|帮我|你要|务必|一定要|^)(?:记住|记下|牢记|忘掉|忘记|撤回(?:我的|这条|之前的)?(?:偏好|约定)|更新(?:你的|我的)?(?:人设|职责|记忆|偏好))|(?:以后|今后|从现在起|往后).{0,24}(?:一律|默认|都要|都用|都按|别再|不要再|不再|每次|只用)|每(?:次|当).{1,40}(?:之后|后|时).{0,12}(?:都|自动|请|要|记得)|\b(?:please remember|remember that|from now on|forget my)\b/iu.test(
+      prompt
+    )
+  )
+    return 'supplement';
   if (
     status.organizationDue &&
     status.reviews.some(
@@ -42,21 +49,8 @@ export function shouldSupplementAgentReview(
         Date.now() - Date.parse(review.completedAt) < RETRY_DELAY_MS
     )
   )
-    return false;
-  const workTools = toolNames.filter(
-    (name) => !/(search_tools|get_tool_details|learning_review|TodoWrite)/u.test(name)
-  );
-  return (
-    status.organizationDue ||
-    workTools.length >= 3 ||
-    workTools.some((name) => /(agent_memory_save|skills_install)/u.test(name)) ||
-    (workTools.length > 0 &&
-      /(核验|校验|验证|修复|实现|流程|重复使用|validation|workflow)/iu.test(prompt)) ||
-    /(人设|职责|负责|角色|每当|每次|一律|约定|记住|偏好|我喜欢|我习惯|以后|今后|不要再|排查|调试|反复|复用|remember|preference|from now on|debug)/iu.test(
-      prompt
-    ) ||
-    (workTools.length > 0 && prompt.length >= 600)
-  );
+    return;
+  return status.organizationDue ? 'editorial' : undefined;
 }
 
 function combinedUsage(base: TokenUsage | undefined, next: TokenUsage): TokenUsage {
@@ -119,16 +113,17 @@ export async function* withAgentLearningReview(options: {
   const abort = () => controller.abort();
   try {
     const status = await options.loadStatus();
-    if (!status || !shouldSupplementAgentReview(options.prompt, toolNames, status, options.taskId))
-      return;
+    const kind = status && reviewNeeded(options.prompt, toolNames, status, options.taskId);
+    if (!status || !kind) return;
     if (options.stopped() || options.abortController?.signal.aborted) return;
     options.abortController?.signal.addEventListener('abort', abort, { once: true });
-    const isolated = status.organizationDue && options.consolidate;
+    const isolated = kind === 'editorial' && options.consolidate;
+    if (kind === 'editorial' && !isolated) return;
     options.onReviewStart?.();
     yield {
       type: 'complete',
       threadId,
-      content: [{ type: 'thinking', text: '正在检查本次任务的长期记忆和可复用技能。' }],
+      content: [{ type: 'thinking', text: isolated ? '正在复核长期记忆。' : '正在核对本次约定。' }],
     };
     if (isolated) {
       // Keep long legacy histories out of the interactive thread and bill this
@@ -155,7 +150,7 @@ export async function* withAgentLearningReview(options: {
       }
       return;
     }
-    const reviewPrompt = `Disco 任务收尾检查（taskId=${options.taskId}）。用户任务已作答，本次仅补做尚未完成的学习评估，最多一次。\n先检查用户是否禁止记录或要求只读；如果明确禁止，立即结束且不写入。否则依据刚才的对话评估人设、记忆和技能。对照 profiles 逐条检查旧记忆和本轮信息的归属。角色、长期分工、行为边界用 profileDecisions，旧记忆中符合的用 fromMemories，混合内容在 remaining 保留偏好、事实和条件。按主题整合后自动更新，不追加流水。持续约定留在常用记忆，不省略前提、操作、目标、核验与例外。若已得到可重复使用、包含具体经验且已实际验证的方法，应主动保存或更新当前智能体技能。不得重复用户任务、执行新的外部操作或进行额外实验。${status.organizationDue ? `当前已达到记忆整理条件，先用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="inspect"）遍历全部页，比较同一对象、适用条件、有效期和用户纠正。按主动学习规则整理同义项，保留现行做法、条件和例外，失效的推断可归档，历史材料和索引留在原会话，完成时带 fingerprint、全部 checkedIds 和 decisions。` : '没有可复用信息时不创建记忆。保存前必须检查完整快照。'}完成后调用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="complete"）记录两个判断。不能完成整理时提供 deferReason，不得声称已完成。无需再给用户一份最终回答。`;
+    const reviewPrompt = `Disco 收尾（taskId=${options.taskId}）。仅核查本轮是否遗漏明确的长期偏好、约定、设定、纠正或撤回。只读、禁止记录、已处理、一次性指示均直接结束。不要重复任务或进行外部操作。需要变更时用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="inspect"）读完全部页，按主动学习规则核对、合并和提交本轮变化。不要另给用户一份答复。`;
     for await (const event of options.run(reviewPrompt, controller)) {
       // Maintenance text is not a second answer. Managed tool calls remain visible and audited.
       if (event.type === 'partial' && !options.wasReviewSteered?.()) continue;
@@ -176,14 +171,6 @@ export async function* withAgentLearningReview(options: {
       } else {
         yield event;
       }
-    }
-    const after = await options.loadStatus();
-    if (
-      !after?.reviews.some((review) => review.taskId === options.taskId) &&
-      !options.stopped() &&
-      !options.abortController?.signal.aborted
-    ) {
-      console.warn('[agent.learning] Supplementary review incomplete; retained for a later task');
     }
   } catch (error) {
     if (options.wasReviewSteered?.()) throw error;

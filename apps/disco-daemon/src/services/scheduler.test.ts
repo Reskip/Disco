@@ -32,6 +32,7 @@ import {
 } from '@disco/core/types';
 import { describe, expect, it, type MockInstance, vi } from 'vitest';
 import { dbTest } from '../../../../packages/core/src/db/test-helpers';
+import { BackgroundSchedules } from './background-schedules';
 import {
   materializeScheduleAgenticToolConfig,
   renderSchedulePrompt,
@@ -1136,4 +1137,71 @@ describe('materializeScheduleAgenticToolConfig', () => {
       expect(prompt).not.toHaveBeenCalled();
     }
   );
+});
+
+dbTest(
+  'dispatches a missed knowledge check only through the native owner handler',
+  async ({ db }) => {
+    const { creator, schedule } = await seedRunnableSchedule(
+      db,
+      { name: 'owner' },
+      { agentic_tool: 'codex', background: 'knowledge' }
+    );
+    const { app, prompt, workIdentity } = createSchedulerApp(db);
+    const runScheduledCheck = vi.fn();
+    vi.spyOn(app, 'get').mockImplementation(((name: string) =>
+      name === 'knowledgeRuntime' ? { runScheduledCheck } : workIdentity) as typeof app.get);
+    const service = new SchedulerService(db, app, { tenantId: 'default' });
+    const repo = new ScheduleRepository(db);
+    const scan = service as unknown as { tick(): Promise<unknown> };
+    await repo.update(schedule.schedule_id, { next_run_at: Date.now() + 60_000 });
+    expect(await scan.tick()).toMatchObject({ dueCandidates: 0 });
+    expect(runScheduledCheck).not.toHaveBeenCalled();
+    await repo.update(schedule.schedule_id, { next_run_at: Date.now() - 7200_000 });
+    await scan.tick();
+    expect(runScheduledCheck).toHaveBeenCalledWith(
+      { tenantId: 'default', userId: creator.user_id },
+      schedule.schedule_id
+    );
+    expect(prompt).not.toHaveBeenCalled();
+    await expect(
+      runWithTenantContext('default', () =>
+        service.executeScheduleNow({
+          scheduleId: schedule.schedule_id,
+          triggeredBy: schedule.created_by,
+        })
+      )
+    ).rejects.toThrow(/系统调度/);
+  }
+);
+
+it('keeps independent clocks, retries failed jobs and drains active work without rearming', async () => {
+  vi.useFakeTimers();
+  try {
+    const jobs = new BackgroundSchedules();
+    let finish = () => {};
+    const wait = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const flaky = vi.fn().mockRejectedValueOnce(new Error('private')).mockResolvedValue(undefined);
+    jobs.register('one', '1', 50, wait, 0, () => finish());
+    jobs.register('two', '2', 10, flaky, 10);
+    expect(() => jobs.register('one', 'other', 1, wait)).toThrow();
+    jobs.start();
+    jobs.start();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(jobs.status().map((x) => x.state)).toEqual(['running', 'error']);
+    await vi.advanceTimersByTimeAsync(90);
+    expect(flaky).toHaveBeenCalledTimes(10);
+    expect(wait).toHaveBeenCalledTimes(1);
+    await jobs.stop();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(flaky).toHaveBeenCalledTimes(10);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

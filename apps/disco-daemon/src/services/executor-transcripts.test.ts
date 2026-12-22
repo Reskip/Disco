@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdtemp, readdir, readFile, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -250,6 +251,7 @@ describe('executor transcript staging', () => {
     });
     app.service('executor-transcripts').publish(() => []);
     const server = await app.listen(0, '127.0.0.1');
+    if (!server.listening) await once(server, 'listening');
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('TCP address missing');
     const client = createClient(`http://127.0.0.1:${address.port}`, true, { ackTimeout: 5000 });

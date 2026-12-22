@@ -97,6 +97,10 @@ export function registerMemoryTools(server: McpServer, ctx: McpContext): void {
       annotations: { destructiveHint: false, idempotentHint: true },
       inputSchema: z.object({
         taskId: z.string().min(1).max(128),
+        consolidationReview: z
+          .literal(true)
+          .optional()
+          .describe('Reserved for the dedicated full review. Omit for inline updates.'),
         phase: z.enum(['inspect', 'complete', 'recall']),
         targetId: z.string().min(1).optional(),
         memoryDecision: z.string().min(1).optional(),

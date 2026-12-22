@@ -5,7 +5,6 @@ import {
   eq,
   gte,
   lt,
-  runWithTenantContext,
   runWithTenantDatabaseScope,
   select,
   sessions,
@@ -17,7 +16,7 @@ import {
   normalizeTelemetryProvider,
   openSourceTelemetryLogger,
 } from '@disco/core/telemetry';
-import type { DeepReadonly, Session, TenantID } from '@disco/core/types';
+import type { DeepReadonly, Session } from '@disco/core/types';
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const ONE_DAY_MS = 24 * ONE_HOUR_MS;
@@ -149,36 +148,4 @@ export async function flushOpenSourceTelemetryUsageSummary(
     await openSourceTelemetryLogger.flush();
   }
   lastUsageSummaryDayInProcess = day;
-}
-
-export interface OpenSourceTelemetryUsageSummaryIntervalOptions {
-  /** Tenant used for daemon-global telemetry scans that have no request auth context. */
-  tenantId: TenantID | string;
-}
-
-export function startOpenSourceTelemetryUsageSummaryInterval(
-  db: TenantScopeAwareDatabase,
-  config: DeepReadonly<DiscoConfig>,
-  options: OpenSourceTelemetryUsageSummaryIntervalOptions
-): NodeJS.Timeout {
-  // Check hourly, but emit at most once per UTC day. The DB query only runs
-  // when the previous day has not yet been reported, keeping steady-state
-  // overhead to one config read per hour.
-  const run = (): void => {
-    runWithTenantContext(options.tenantId, () =>
-      flushOpenSourceTelemetryUsageSummary(db, config)
-    ).catch((error) => {
-      console.warn(
-        '[telemetry] failed to emit usage summary:',
-        error instanceof Error ? error.message : String(error)
-      );
-    });
-  };
-
-  const startupTimer = setTimeout(run, 30_000);
-  startupTimer.unref?.();
-
-  const timer = setInterval(run, ONE_HOUR_MS);
-  timer.unref?.();
-  return timer;
 }

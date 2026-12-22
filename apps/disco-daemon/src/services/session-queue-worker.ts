@@ -15,6 +15,7 @@ import {
   type TenantScopedDatabase,
 } from '@disco/core/db';
 import type { AuthenticatedParams, SessionID, TenantID } from '@disco/core/types';
+import type { BackgroundSchedules } from './background-schedules.js';
 
 export interface SessionQueueWorkerOptions {
   tenantId?: TenantID | string;
@@ -37,9 +38,6 @@ export interface SessionQueueWorkerOptions {
  * launcher. Cursor/backoff/jitter are contention etiquette and fairness only.
  */
 export class SessionQueueWorker {
-  private timer: NodeJS.Timeout | null = null;
-  private running = false;
-  private stopped = false;
   private cursor: QueuedSessionCursor | undefined;
   private idleRounds = 0;
   private sweepComplete = false;
@@ -59,38 +57,21 @@ export class SessionQueueWorker {
     this.random = options.random ?? Math.random;
   }
 
-  start(): void {
-    if (this.timer || this.running) return;
-    this.stopped = false;
+  register(jobs: BackgroundSchedules) {
     const initialDelayMs = initialWorkOffset(30_000, this.random());
     console.log(
       `[distributed-work.task-queue] event="loop_started" instance_id=${JSON.stringify(this.options.workIdentity.instanceId)} boot_id=${JSON.stringify(this.options.workIdentity.bootId)} scan_batch_size=${this.scanBatchSize} initial_delay_ms=${initialDelayMs}`
     );
-    this.schedule(initialDelayMs);
-  }
-
-  stop(): void {
-    if (this.stopped) return;
-    this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    console.log(
-      `[distributed-work.task-queue] event="loop_stopped" instance_id=${JSON.stringify(this.options.workIdentity.instanceId)} boot_id=${JSON.stringify(this.options.workIdentity.bootId)}`
+    jobs.register(
+      'sessions',
+      '会话队列恢复',
+      this.recoveryIntervalMs,
+      () => this.iterate(),
+      initialDelayMs
     );
   }
 
-  private schedule(delayMs: number): void {
-    if (this.stopped) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.runLoopIteration();
-    }, delayMs);
-    this.timer.unref?.();
-  }
-
-  private async runLoopIteration(): Promise<void> {
-    if (this.running || this.stopped) return;
-    this.running = true;
+  private async iterate() {
     let found = 0;
     try {
       found = await this.checkOnce();
@@ -100,8 +81,6 @@ export class SessionQueueWorker {
       console.warn(
         `[distributed-work.task-queue] event=scan_failed instance_id=${JSON.stringify(this.options.workIdentity.instanceId)} boot_id=${JSON.stringify(this.options.workIdentity.bootId)} error=${JSON.stringify(error instanceof Error ? error.message : String(error))}`
       );
-    } finally {
-      this.running = false;
     }
 
     const delay = this.sweepComplete
@@ -113,7 +92,7 @@ export class SessionQueueWorker {
             { baseDelayMs: 1_000, maxDelayMs: 30_000, jitterRatio: 0.2 },
             this.random()
           );
-    this.schedule(delay);
+    return delay;
   }
 
   private async discover(): Promise<QueuedSessionRef[]> {

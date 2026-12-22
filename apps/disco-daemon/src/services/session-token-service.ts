@@ -33,7 +33,6 @@ import { RUNTIME_JWT_AUDIENCE, RUNTIME_JWT_ISSUER } from '../auth/runtime-tokens
 const DEBUG_SESSION_TOKENS =
   process.env.DISCO_DEBUG_SESSION_TOKENS === '1' || process.env.DEBUG?.includes('session-token');
 
-const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 const CLEANUP_TENANT_LIMIT = 1_000;
 export const EXECUTOR_SESSION_TOKEN_AUTHORITY_RETENTION_MS = 24 * 60 * 60 * 1000;
 
@@ -164,7 +163,6 @@ export interface SessionTokenServiceDependencies {
   /** Unit-test seam. Supplying a store selects PostgreSQL authority semantics. */
   authorityStore?: SessionTokenAuthorityStore;
   now?: () => Date;
-  startCleanupTimer?: boolean;
 }
 
 function fingerprintToken(token: string): string {
@@ -175,7 +173,6 @@ export class SessionTokenService {
   private readonly tokens = new Map<string, SessionTokenData>();
   private readonly authorityStore: SessionTokenAuthorityStore | null;
   private readonly now: () => Date;
-  private cleanupTimer?: ReturnType<typeof setInterval>;
   private jwtSecret: string | null = null;
 
   constructor(
@@ -206,8 +203,6 @@ export class SessionTokenService {
       }
       this.authorityStore = null;
     }
-
-    if (dependencies.startCleanupTimer !== false) this.startCleanupTimer();
   }
 
   /** Must be called with the same stable secret configured on every daemon. */
@@ -426,12 +421,6 @@ export class SessionTokenService {
     return count;
   }
 
-  /** Stop the maintenance timer (primarily for bounded tests/shutdown wiring). */
-  close(): void {
-    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
-    this.cleanupTimer = undefined;
-  }
-
   private verifyToken(token: string, ignoreExpiration: boolean): VerifiedExecutorToken | null {
     if (!this.jwtSecret) return null;
     try {
@@ -467,16 +456,5 @@ export class SessionTokenService {
     } catch {
       return null;
     }
-  }
-
-  private startCleanupTimer(): void {
-    this.cleanupTimer = setInterval(() => {
-      void this.cleanupExpiredTokens().catch(() => {
-        // Cleanup is retryable and does not participate in authentication.
-        // Never log the underlying DB error: it may contain a bound fingerprint.
-        console.warn('[SessionTokenService] Authority retention cleanup failed; will retry');
-      });
-    }, CLEANUP_INTERVAL_MS);
-    this.cleanupTimer.unref?.();
   }
 }

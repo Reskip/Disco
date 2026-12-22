@@ -118,6 +118,11 @@ function makeClient(schedules: Schedule[]) {
       off: vi.fn(),
     },
     agents: { find: vi.fn(async () => ({ data: [agent] })) },
+    'schedules/system/status': {
+      find: vi.fn(async () => [
+        { id: 'archive', name: '知识库会话同步', interval: 30000, state: 'running' },
+      ]),
+    },
     'mcp-servers': { find: vi.fn(async () => ({ data: [] })) },
   };
   const client = {
@@ -126,10 +131,10 @@ function makeClient(schedules: Schedule[]) {
   return { client, services, scheduleFind, schedulePatch };
 }
 
-function renderPanel(client: DiscoClient) {
+function renderPanel(client: DiscoClient, currentUser = user) {
   return render(
     <ConfigProvider wave={{ disabled: true }}>
-      <SchedulesManagementPanel client={client} currentUser={user} />
+      <SchedulesManagementPanel client={client} currentUser={currentUser} />
     </ConfigProvider>
   );
 }
@@ -254,4 +259,32 @@ describe('SchedulesManagementPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /新建/ }));
     expect(screen.getByTestId('schedule-modal')).toHaveTextContent('研究员');
   });
+});
+
+it('shows the real knowledge schedule with only an enable switch', async () => {
+  const row = makeSchedule({
+    name: '知识百科整理',
+    agentic_tool_config: { agentic_tool: 'codex', background: 'knowledge' },
+  });
+  const { client, schedulePatch } = makeClient([row]);
+  renderPanel(client);
+  fireEvent.click(await screen.findByRole('switch', { name: '停用 知识百科整理' }));
+  await waitFor(() =>
+    expect(schedulePatch).toHaveBeenCalledWith(row.schedule_id, { enabled: false })
+  );
+  expect(await screen.findByRole('switch', { name: '启用 知识百科整理' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /知识百科整理/ })).toBeNull();
+  expect(screen.queryByText(/系统任务/)).toBeNull();
+});
+
+it('keeps owner schedules usable if the admin diagnostics fail', async () => {
+  const { client, services } = makeClient([makeSchedule({ name: '个人日报' })]);
+  const find = services['schedules/system/status'].find;
+  renderPanel(client, { ...user, role: 'superadmin' });
+  fireEvent.click(await screen.findByText(/系统任务 · 1/));
+  expect(screen.getByText('知识库会话同步')).toBeTruthy();
+  find.mockRejectedValueOnce(new Error('offline'));
+  fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
+  await screen.findByText(/暂时无法读取系统任务/);
+  expect(screen.getByText('个人日报')).toBeTruthy();
 });

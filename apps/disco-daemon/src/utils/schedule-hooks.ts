@@ -92,6 +92,12 @@ export function validateScheduleConfig() {
     const current =
       context.method === 'patch' ? (context.params.schedule as Schedule | undefined) : undefined;
     const merged = { ...(current ?? {}), ...data } as Partial<Schedule>;
+    if (data.agentic_tool_config?.background !== undefined) throw new Forbidden('不能创建系统计划');
+    if (
+      current?.agentic_tool_config?.background &&
+      (typeof data.enabled !== 'boolean' || Object.keys(data).some((key) => key !== 'enabled'))
+    )
+      throw new Forbidden('系统计划只支持启用或停用');
     if (data.agentic_tool_config?.widget) throw new Forbidden('请在主页中配置控件');
     if (current?.agentic_tool_config?.widget) throw new Forbidden('请通过编辑控件调整计划任务');
 
@@ -148,6 +154,13 @@ export function validateScheduleConfig() {
  */
 export function ensureScheduleRunsAsCaller() {
   return (context: HookContext): HookContext => {
+    if (
+      context.params.schedule?.agentic_tool_config?.background &&
+      (!['get', 'patch'].includes(context.method) ||
+        context.params.user?._isServiceAccount ||
+        isExecutorSessionTokenPayload(context.params.authentication?.payload))
+    )
+      throw new Forbidden('请使用本人账号启用或停用系统计划');
     if (context.params.schedule?.agentic_tool_config?.widget && context.method !== 'get')
       throw new Forbidden('此计划由主页控件管理，请通过编辑控件调整');
     if (!context.params.provider) return context;
@@ -223,6 +236,10 @@ export function recomputeNextRunAt() {
       data.timezone_mode !== undefined ||
       data.timezone !== undefined;
     const reEnabling = data.enabled === true && current.enabled === false;
+    if (current.agentic_tool_config?.background) {
+      if (reEnabling) data.next_run_at = Date.now();
+      return context;
+    }
     if (!touchesTiming && !reEnabling) return context;
 
     const merged = { ...current, ...data };

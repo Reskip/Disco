@@ -46,7 +46,7 @@ function fixture(
     };
   };
   const config = {
-    prompt: '排查并解决问题',
+    prompt: '请记住我偏好简洁的汇报',
     taskId: 'task-1',
     run,
     loadStatus: vi.fn(async () =>
@@ -72,6 +72,10 @@ describe('end-of-task learning', () => {
   });
 
   it.each([
+    { prompt: '排查并解决问题', learningStatus: status },
+    { prompt: '你的职责是什么？', learningStatus: status },
+    { prompt: '这个流程为什么每次都不一样？', learningStatus: status },
+    { prompt: '暂停学习，帮我整理资料', learningStatus: { ...status, organizationDue: true } },
     { prompt: '你好', learningStatus: status },
     { prompt: '随附本次背景'.repeat(200), learningStatus: status },
     { prompt: '只读排查', learningStatus: status },
@@ -100,11 +104,18 @@ describe('end-of-task learning', () => {
     }
   );
 
-  it('checks organization even after a short task', async () => {
+  it('handles a missed correction before a due review', async () => {
+    const { config, calls } = fixture({ learningStatus: { ...status, organizationDue: true } });
+    const consolidate = vi.fn();
+    await collect(withAgentLearningReview({ ...config, consolidate }));
+    expect(calls).toHaveLength(2);
+    expect(consolidate).not.toHaveBeenCalled();
+  });
+
+  it('never falls back to a conversation model for a due editorial review', async () => {
     const { calls, config } = fixture({ learningStatus: { ...status, organizationDue: true } });
     await collect(withAgentLearningReview({ ...config, prompt: '谢谢' }));
-    expect(calls).toHaveLength(2);
-    expect(calls[1]).toContain('已达到记忆整理条件');
+    expect(calls).toHaveLength(1);
   });
 
   it('isolates an oversized backlog and bills the review even if nothing could be written', async () => {
@@ -156,6 +167,7 @@ describe('end-of-task learning', () => {
       await collect(
         withAgentLearningReview({
           ...config,
+          prompt: '谢谢',
           abortController: controller,
           deferConsolidation,
           consolidate: async (_id, _fingerprint, signal) => {
@@ -270,7 +282,7 @@ describe('end-of-task learning', () => {
     ).rejects.toThrow('review failure');
   });
 
-  it('recognizes a managed memory save behind the progressive tool facade', async () => {
+  it('does not repeat a managed memory save behind the progressive tool facade', async () => {
     const { config } = fixture();
     let calls = 0;
     const run = async function* (): AsyncGenerator<CodexStreamEvent> {
@@ -286,18 +298,21 @@ describe('end-of-task learning', () => {
       yield completion;
     };
     await collect(withAgentLearningReview({ ...config, prompt: '收到', run }));
-    expect(calls).toBe(2);
+    expect(calls).toBe(1);
   });
 
-  it('reviews a validation workflow even when it ran in a single command', async () => {
+  it('does not replay long workflows just because they used tools', async () => {
     const { config } = fixture();
     let calls = 0;
     const run = async function* (): AsyncGenerator<CodexStreamEvent> {
       calls++;
-      yield { type: 'tool_complete', toolUse: { id: 'c', name: 'exec_command', input: {} } };
+      for (let i = 0; i < 5; i++)
+        yield { type: 'tool_complete', toolUse: { id: 'c', name: 'exec_command', input: {} } };
       yield completion;
     };
-    await collect(withAgentLearningReview({ ...config, prompt: '核验 CSV 数据处理流程', run }));
-    expect(calls).toBe(2);
+    await collect(
+      withAgentLearningReview({ ...config, prompt: '核验 CSV 数据处理流程'.repeat(100), run })
+    );
+    expect(calls).toBe(1);
   });
 });

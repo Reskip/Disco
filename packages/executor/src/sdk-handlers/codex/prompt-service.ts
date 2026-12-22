@@ -147,6 +147,9 @@ import {
   subtractCodexTokenUsage,
 } from './usage.js';
 
+const REVIEW_MODEL = 'gpt-6.3-astra';
+const REVIEW_EFFORT = 'max' as CodexSdkReasoningEffort;
+
 type CodexSdkReasoningEffort = NonNullable<
   NonNullable<
     Parameters<InstanceType<typeof CodexSdk.Codex>['startThread']>[0]
@@ -1686,8 +1689,8 @@ export class CodexPromptService {
             config: opts?.config ?? {},
             threadOptions: {
               workingDirectory: directory,
-              model: session.model_config?.model || undefined,
-              modelReasoningEffort: 'medium',
+              model: REVIEW_MODEL,
+              modelReasoningEffort: REVIEW_EFFORT,
               sandboxMode: 'read-only',
               networkAccessEnabled: false,
               approvalPolicy: 'never',
@@ -1707,7 +1710,7 @@ export class CodexPromptService {
           return output;
         });
         signal.throwIfAborted();
-        if (usageByStage.length) input.memoryDecision += usageByStage.join('');
+        input.memoryDecision += `${REVIEW_MODEL} / ${REVIEW_EFFORT}。${usageByStage.join('')}`;
         const result = await review(input).catch(() => {
           throw new ReviewFailure('未收到记忆写回确认，请核对最新版本');
         });
@@ -1980,8 +1983,9 @@ export class CodexPromptService {
     // here (not config.toml); ThreadOptions override matching `--config` keys.
     // model + modelReasoningEffort are passed through from session.model_config
     // so the UI's per-session model picker actually controls what Codex runs.
-    const sessionModel = session.model_config?.model;
-    const sessionEffort = session.model_config?.effort;
+    const reviewing = this.activeLearningReviews.has(sessionId);
+    const sessionModel = reviewing ? REVIEW_MODEL : session.model_config?.model;
+    const sessionEffort = reviewing ? REVIEW_EFFORT : session.model_config?.effort;
     const threadOptions = {
       workingDirectory,
       // Disco workspaces are ordinary directories, not Git worktrees. Codex
@@ -2180,7 +2184,7 @@ export class CodexPromptService {
         [key: string]: unknown;
       }> = [];
       let threadId = session.sdk_session_id || '';
-      const resolvedModel: string | undefined = session.model_config?.model || undefined;
+      const resolvedModel = sessionModel || undefined;
       let allToolUses: CompletedToolUse[] = [];
       let citationUploadRefs = new Set<string>();
       let citationStreamFilters = new Map<string, CodexFileCitationStreamFilter>();

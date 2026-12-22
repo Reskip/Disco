@@ -50,7 +50,7 @@ import {
   resolveSecurity,
   userWorkspacesDirectory,
 } from '@disco/core/config';
-import { generateId, resolveDatabaseUrl } from '@disco/core/db';
+import { generateId, resolveDatabaseUrl, runWithTenantContext } from '@disco/core/db';
 import {
   authenticate,
   Forbidden,
@@ -72,6 +72,7 @@ import { RedisRealtimeRuntime } from './realtime/redis-realtime.js';
 import { registerHooks } from './register-hooks.js';
 import { registerRoutes } from './register-routes.js';
 import { registerServices } from './register-services.js';
+import { backgroundSchedules } from './services/background-schedules.js';
 import { loadBuildInfo } from './setup/build-info.js';
 import { createDynamicCompressionMiddleware } from './setup/compression.js';
 import { buildCorsConfig } from './setup/cors.js';
@@ -94,7 +95,7 @@ import { configureResolvedConfigSlice } from './utils/build-resolved-config-slic
 import { deepFreezeClone } from './utils/deep-freeze.js';
 import { ensureOpenSourceTelemetryEnvEnabledConfig } from './utils/open-source-telemetry-config.js';
 import { shouldEmitOpenSourceTelemetryDaemonActive } from './utils/open-source-telemetry-heartbeat.js';
-import { startOpenSourceTelemetryUsageSummaryInterval } from './utils/open-source-telemetry-usage.js';
+import { flushOpenSourceTelemetryUsageSummary } from './utils/open-source-telemetry-usage.js';
 import { resolveSandboxProtectedDataRoots } from './utils/sandbox-context.js';
 import { configureDaemonUrl, configureExecutor } from './utils/spawn-executor.js';
 import { configureUploadStagingStoreFromConfig } from './utils/upload-staging.js';
@@ -574,7 +575,7 @@ export async function startDaemon(options?: DaemonStartOptions): Promise<void> {
   app.configure(rest());
 
   // JWT secret: env > existing config value > fail-fast with operator-actionable remediation.
-  // and context/explorations/daemon-fs-decoupling.md §1.5 (H3).
+  // and context/explorations/daemon-fs-decoupling.md `1.5 (H3).
   //
   // Failing-fast is critical: a fresh JWT secret on every restart invalidates
   // every issued token, which silently breaks every active session.
@@ -697,9 +698,17 @@ export async function startDaemon(options?: DaemonStartOptions): Promise<void> {
         },
       });
     }
-    startOpenSourceTelemetryUsageSummaryInterval(db, effectiveConfig, {
-      tenantId: multiTenancy.static_tenant_id,
-    });
+    const tenantId = multiTenancy.static_tenant_id;
+    backgroundSchedules(app).register(
+      'telemetry',
+      '使用情况汇总检查',
+      3_600_000,
+      () =>
+        runWithTenantContext(tenantId, () =>
+          flushOpenSourceTelemetryUsageSummary(db, effectiveConfig)
+        ),
+      30_000
+    );
   }
 
   // --------------------------------------------------------------------------

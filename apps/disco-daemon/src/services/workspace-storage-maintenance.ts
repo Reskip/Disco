@@ -27,40 +27,10 @@ import { cleanupWorkspaceCaches } from '../host/local/workspace-cache-cleanup.js
 
 /** Local single-daemon maintenance; never starts a cross-tenant filesystem sweep. */
 export class WorkspaceStorageMaintenance {
-  private timer?: ReturnType<typeof setTimeout>;
-  private running?: Promise<void>;
-  private stopped = true;
-
   constructor(
     private readonly db: TenantScopeAwareDatabase,
     private readonly config: DiscoConfig
   ) {}
-
-  start(): void {
-    if (!this.stopped) return;
-    this.stopped = false;
-    this.schedule(60_000);
-  }
-
-  private schedule(delay: number): void {
-    this.timer = setTimeout(() => {
-      this.running = this.runOnce(false, () => !this.stopped)
-        .catch((error: unknown) =>
-          console.warn('[storage] Temporary-file cleanup failed; will retry', error)
-        )
-        .finally(() => {
-          this.running = undefined;
-          if (!this.stopped) this.schedule(60 * 60 * 1000);
-        });
-    }, delay);
-    this.timer.unref();
-  }
-
-  async stop(): Promise<void> {
-    this.stopped = true;
-    clearTimeout(this.timer);
-    await this.running;
-  }
 
   async runOnce(dryRun = false, shouldContinue: () => boolean = () => true): Promise<void> {
     const tenancy = resolveMultiTenancyConfig(this.config);

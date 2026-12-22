@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { completeAgentLearningReview, recordAgentMemoryChange } from './agent-learning.js';
 import { createDefaultDiscoAgentProfile } from './agent-profile.js';
 import {
@@ -12,6 +12,7 @@ import {
 
 const roots: string[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -52,24 +53,33 @@ function review(root: string, organized = true, now?: string) {
 }
 
 describe('agent learning lifecycle', () => {
-  it('reviews even one change, ignores duplicate observations and only clears work after organization', () => {
+  it('coalesces changes, ignores reversions and does not let inline inspections reset the clock', () => {
+    vi.useFakeTimers();
     const root = fixture();
+    const hour = 3600_000;
     update(root, 1);
     update(root, 1);
     expect(readDiscoAgentLearningStatus(root)).toMatchObject({
       pendingUpdates: 1,
-      organizationDue: true,
+      organizationDue: false,
     });
-    expect(() => review(root, false)).toThrow(/逐项整理/u);
-    const file = path.join(root, '.disco', 'memory', 'preferences.md');
-    const before = readFileSync(file, 'utf8');
     expect(review(root)).toMatchObject({ pendingUpdates: 0, organizationDue: false });
-    expect(readFileSync(file, 'utf8')).toBe(before);
     update(root, 2);
-    expect(readDiscoAgentLearningStatus(root)).toMatchObject({
-      pendingUpdates: 1,
-      organizationDue: true,
-    });
+    update(root, 1);
+    expect(readDiscoAgentLearningStatus(root).pendingUpdates).toBe(0);
+    for (const n of [3, 4, 5]) update(root, n);
+    vi.advanceTimersByTime(24 * hour - 1);
+    expect(review(root, false)).toMatchObject({ pendingUpdates: 3, organizationDue: false });
+    vi.advanceTimersByTime(1);
+    expect(readDiscoAgentLearningStatus(root).organizationDue).toBe(true);
+    expect(() => review(root, false)).toThrow(/逐项整理/u);
+    expect(review(root)).toMatchObject({ pendingUpdates: 0, organizationDue: false });
+    vi.advanceTimersByTime(40 * 24 * hour);
+    update(root, 6);
+    vi.advanceTimersByTime(7 * 24 * hour - 1);
+    expect(readDiscoAgentLearningStatus(root).organizationDue).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(readDiscoAgentLearningStatus(root).organizationDue).toBe(true);
     expect(review(root).reviews).toHaveLength(1);
   });
 
@@ -90,12 +100,12 @@ describe('agent learning lifecycle', () => {
     expect(readDiscoAgentLearningStatus(root).organizationDue).toBe(false);
   });
 
-  it('rechecks unchanged memories after a month, without retiring a valid rule', () => {
+  it('leaves unchanged memories alone after a month, without retiring a valid rule', () => {
     const root = fixture();
     update(root, 1);
     expect(
       review(root, true, new Date(Date.now() - 31 * 86400_000).toISOString()).organizationDue
-    ).toBe(true);
+    ).toBe(false);
     expect(readDiscoAgentMemories(root)).toHaveLength(1);
     expect(review(root).organizationDue).toBe(false);
   });

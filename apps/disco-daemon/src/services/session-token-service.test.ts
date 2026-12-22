@@ -97,10 +97,7 @@ describe('SessionTokenService runtime scoping', () => {
   });
 
   it('binds tenant, user, session, and task before consuming a bounded local token', async () => {
-    const service = new SessionTokenService(
-      { expiration_ms: 60_000, max_uses: 1 },
-      { startCleanupTimer: false }
-    );
+    const service = new SessionTokenService({ expiration_ms: 60_000, max_uses: 1 }, {});
     service.setJwtSecret('session-token-test-secret');
 
     const token = await runWithTenantDatabaseScope(scopeOnlyDb, 'tenant-a', () =>
@@ -142,7 +139,7 @@ describe('SessionTokenService runtime scoping', () => {
     });
     const service = new SessionTokenService(
       { expiration_ms: 60_000, max_uses: -1 },
-      { db: guardedSqliteDb, now: () => now, startCleanupTimer: false }
+      { db: guardedSqliteDb, now: () => now }
     );
     service.setJwtSecret('session-token-test-secret');
 
@@ -162,7 +159,7 @@ describe('SessionTokenService runtime scoping', () => {
     const store = authorityStore();
     const service = new SessionTokenService(
       { expiration_ms: 60_000, max_uses: -1 },
-      { authorityStore: store, startCleanupTimer: false }
+      { authorityStore: store }
     );
     service.setJwtSecret('session-token-test-secret');
 
@@ -188,7 +185,7 @@ describe('SessionTokenService runtime scoping', () => {
     });
     const failing = new SessionTokenService(
       { expiration_ms: 60_000, max_uses: -1 },
-      { authorityStore: failedStore, startCleanupTimer: false }
+      { authorityStore: failedStore }
     );
     failing.setJwtSecret('session-token-test-secret');
     await expect(
@@ -206,7 +203,7 @@ describe('SessionTokenService runtime scoping', () => {
     });
     const service = new SessionTokenService(
       { expiration_ms: 60_000, max_uses: -1 },
-      { authorityStore: store, startCleanupTimer: false }
+      { authorityStore: store }
     );
     service.setJwtSecret('session-token-test-secret');
 
@@ -222,13 +219,9 @@ describe('SessionTokenService runtime scoping', () => {
   it('refuses PostgreSQL mode without an injected database authority', () => {
     vi.stubEnv('DISCO_DB_DIALECT', 'postgresql');
     try {
-      expect(
-        () =>
-          new SessionTokenService(
-            { expiration_ms: 60_000, max_uses: -1 },
-            { startCleanupTimer: false }
-          )
-      ).toThrow('requires its PostgreSQL database authority');
+      expect(() => new SessionTokenService({ expiration_ms: 60_000, max_uses: -1 }, {})).toThrow(
+        'requires its PostgreSQL database authority'
+      );
     } finally {
       vi.unstubAllEnvs();
     }

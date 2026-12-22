@@ -7,7 +7,7 @@
  * nullable Agent target is validated against the same owner before insert.
  *   - run-now: all (custom REST verb in register-routes.ts)
  *
- * See docs/internal/schedules-first-class-design-2026-05-24.md §4.4.
+ * See docs/internal/schedules-first-class-design-2026-05-24.md `4.4.
  */
 
 import { materializeAgenticToolConfiguration } from '@disco/agentic-tools/config';
@@ -109,7 +109,9 @@ export class SchedulesService extends DrizzleService<
     if (!service && !owner) return [];
     const rows = await repo.findAll(service ? {} : { created_by: owner as UUID });
     if (service || isExecutorSessionTokenPayload(params.authentication?.payload)) {
-      return rows.filter((row) => !row.agentic_tool_config.widget);
+      return rows.filter(
+        (row) => !row.agentic_tool_config.widget && !row.agentic_tool_config.background
+      );
     }
     // The list never needs model output. Fetch details only in the owner's run dialog.
     return rows.map((row) => this.widgetHistory(row, false));

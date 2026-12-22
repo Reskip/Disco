@@ -241,7 +241,6 @@ export async function configuredVoiceSummaryModel(): Promise<VoiceSummaryModel |
 
 /** Shared household archive: both allowed users see the same NAS-owned summary. */
 export class VoiceSummaryService {
-  private timer?: ReturnType<typeof setInterval>;
   private resumeTimer?: ReturnType<typeof setTimeout>;
   private running?: Promise<void>;
   private readonly pending = new Map<string, Stored>();
@@ -742,18 +741,9 @@ export class VoiceSummaryService {
       this.ticking = false;
     }
   }
-  start(): void {
-    if (this.timer) return;
-    this.stopped = false;
-    this.timer = setInterval(() => void this.tick(), 60_000);
-    this.timer.unref();
-    void this.tick();
-  }
   async stop(): Promise<void> {
     this.stopped = true;
-    clearInterval(this.timer);
     clearTimeout(this.resumeTimer);
-    this.timer = undefined;
     await this.model?.stop();
     await this.running;
   }

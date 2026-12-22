@@ -1,5 +1,5 @@
 import type { CodexModelCatalog, DiscoClient, TokenPricingRate, User } from '@disco-live/client';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import { LocaleProvider } from '../../contexts/LocaleContext';
@@ -404,15 +404,14 @@ describe('WorkspaceSettingsModal', () => {
     expect(screen.getByRole('switch', { name: '启用 agent-private-helper · 轨迹' })).toBeEnabled();
     expect(screen.getByRole('switch', { name: '启用 browser' })).toBeDisabled();
 
-    const documentsRow = screen
-      .getAllByText('documents')
-      .find((element) => element.tagName.toLowerCase() === 'strong')
-      ?.closest('button');
-    expect(documentsRow).not.toBeNull();
-    fireEvent.click(documentsRow as HTMLButtonElement);
-    expect(document.querySelector('.disco-skill-manager-shell')).toHaveClass('is-mobile-detail');
+    const list = screen.getByLabelText('技能列表', { selector: 'ul' });
+    const shell = list.closest('.disco-skill-manager-shell');
+    const row = within(list).getByText('documents', { selector: 'strong' }).closest('button');
+    expect(row).toBeInTheDocument();
+    fireEvent.click(row as HTMLButtonElement);
+    await waitFor(() => expect(shell).toHaveClass('is-mobile-detail'));
     fireEvent.click(screen.getByLabelText('返回技能列表'));
-    expect(document.querySelector('.disco-skill-manager-shell')).toHaveClass('is-mobile-list');
+    expect(shell).toHaveClass('is-mobile-list');
 
     fireEvent.click(screen.getByRole('switch', { name: '启用 documents' }));
     await waitFor(() => expect(patch).toHaveBeenCalledWith('skill_documents', { enabled: false }));

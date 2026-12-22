@@ -32,6 +32,7 @@ import {
 import { registerMcpDiscovery } from './register-mcp-discovery.js';
 import { registerMcpTokenServices } from './register-mcp-tokens.js';
 import type { RegisterServicesContext } from './register-services.js';
+import { backgroundSchedules } from './services/background-schedules.js';
 import { createMCPCatalogService } from './services/mcp-catalog.js';
 import { classifyMCPOAuthCompletionFailure } from './services/mcp-oauth-exchange-classification.js';
 import {
@@ -46,6 +47,7 @@ import { loadMcpServerForCaller } from './utils/mcp-server-authorization.js';
 export function registerMCPServices(ctx: RegisterServicesContext) {
   const { app, db } = ctx;
   const flows = createOAuthFlows(ctx);
+  backgroundSchedules(app).register('oauth', '授权请求清理', 60_000, flows.maintainOAuth);
   const {
     tenantIdFromParams,
     durableOAuthFlows,

@@ -94,6 +94,7 @@ export function editorialInput({ entries, profiles }: Snapshot, draft?: Draft) {
     '每个判断只保留与通行做法不同的部分。无需列出所有仍应遵守的常规注意事项。个人基线只记如何选对、核验和用对。必要参数名和个人数值要准确。每种资料明确允许与禁止的用途都保留，概括时不能丢掉某一种禁用场景。去掉易变统计、版本、路径、历史结果和操作步骤。',
     '每个来源编号恰好出现一次。keep 保留原文。只有推断类 agent-inference 的纯资料用 reference 和 archive。明确要求不能擅自删除，有无法消解的歧义则用 keep。keep 和 archive 用空标题和空 sections。revise 给替换内容。合并同一决定用 merge，来源等级、范围和有效期必须一致，首项为主。用户明确的个人约定不允许归档，冲突未解时保持原意。',
     '每个来源只有一个去向，但它可能包含几件独立的事。改写与合并时按下次要做的决定组织 sections。只有一个决定时 label 留空，直接写 text。多件事各给一个能看出区别的短 label。个人取舍、做事方法、权限范围是不同问题，分开写。条件、例外和动作紧挨着。同一问题的要求写进同一小节，别按句子或步骤拆碎。段落之间不要重述。程序负责排版，写纯文本。',
+    '复核时逐段反问，删去它会使下次为此人做出哪一个不同的决定？只陈述助手本来就应遵守的规则、笼统建议和普遍注意事项时，删除这段。授权范围、触发条件和例外逐个对照原文，保留并且、或者、仅限等逻辑关系。',
     JSON.stringify({
       profiles: profiles?.map(({ field, summary, body }) => ({ field, summary, body })),
       entries: entries.map(({ topic, scope, source, expiresAt, body }, i) => ({
@@ -182,6 +183,7 @@ function validate(snapshot: Snapshot, { groups }: Draft) {
     phase: 'complete',
     taskId,
     fingerprint,
+    consolidationReview: true,
     checkedIds: entries.map((x) => x.id),
     decisions,
     memoryDecision: `已逐条复核 ${entries.length} 条，提交 ${decisions.length} 组修改。`,

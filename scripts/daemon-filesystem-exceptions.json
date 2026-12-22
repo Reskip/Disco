@@ -13,7 +13,7 @@
         "id": "DAEMON-FS-HOST-USAGE-001",
         "symbol": "promises",
         "local": "fs",
-        "operation": "call:fs.lstat@startHostUsageSync#1"
+        "operation": "call:fs.lstat@registerHostUsageSync#1"
       }
     ]
   },

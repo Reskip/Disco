@@ -46,7 +46,7 @@ function fingerprint(token: string): string {
 function makeService(db: TenantScopeAwareDatabase, now: () => Date, maxUses = -1) {
   const service = new SessionTokenService(
     { expiration_ms: 60_000, max_uses: maxUses },
-    { db, now, startCleanupTimer: false }
+    { db, now }
   );
   service.setJwtSecret(jwtSecret);
   return service;
@@ -102,7 +102,7 @@ describe('executor token Feathers authentication contract', () => {
     };
     const service = new SessionTokenService(
       { expiration_ms: 60_000, max_uses: -1 },
-      { authorityStore, startCleanupTimer: false }
+      { authorityStore }
     );
     service.setJwtSecret(jwtSecret);
     const token = runWithTenantContext('tenant-fast-auth', () =>
@@ -132,7 +132,6 @@ describe('executor token Feathers authentication contract', () => {
         typeof (connection.authentication as { accessToken?: unknown } | undefined)?.accessToken
       ).toBe('string');
     }
-    service.close();
   });
 });
 
@@ -168,8 +167,6 @@ describe.skipIf(!postgresUrl || !usesPostgresSchema)(
     });
 
     afterAll(async () => {
-      daemonA?.close();
-      daemonB?.close();
       await Promise.all(
         [rawDbA, rawDbB].map((database) =>
           (database as RawDatabase & { $client: { end: () => Promise<void> } }).$client.end()

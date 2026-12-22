@@ -19,7 +19,6 @@ import {
   Spin,
   Switch,
   Table,
-  Tag,
   Typography,
   theme,
 } from 'antd';
@@ -27,6 +26,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScheduleModal } from '../ScheduleModal';
 import { ScheduleRunsPanel } from '../ScheduleRunsPanel';
 import { NextScheduledRun, nextExecution } from '../ScheduleRunsPanel/NextScheduledRun';
+
+interface SystemSchedule {
+  id: string;
+  name: string;
+  interval: number;
+  next?: number;
+  last?: number;
+  state: 'idle' | 'running' | 'error';
+}
 
 interface SchedulesManagementPanelProps {
   client?: DiscoClient | null;
@@ -42,6 +50,7 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
   currentUser,
 }) => {
   const { token } = theme.useToken();
+  const [jobs, setJobs] = useState<SystemSchedule[] | null>([]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [mcpServers, setMcpServers] = useState<MCPServer[]>([]);
@@ -100,20 +109,27 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
     setLoading(true);
     setError(null);
     try {
-      const [scheduleResult, agentResult, mcpResult] = await Promise.all([
+      const [scheduleResult, agentResult, mcpResult, status] = await Promise.all([
         client.service('schedules').find({ query: { $sort: { created_at: -1 } } }),
         client.service('agents').find({ query: { archived: false } }),
         client.service('mcp-servers').find(),
+        currentUser?.role === 'superadmin'
+          ? client
+              .service('schedules/system/status')
+              .find()
+              .catch(() => null)
+          : [],
       ]);
       setSchedules(rows(scheduleResult).filter((s) => s.created_by === currentUser?.user_id));
       setAgents(rows(agentResult));
       setMcpServers(rows(mcpResult));
+      setJobs(status as SystemSchedule[] | null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '计划任务加载失败');
     } finally {
       setLoading(false);
     }
-  }, [client, currentUser?.user_id]);
+  }, [client, currentUser?.user_id, currentUser?.role]);
 
   useEffect(() => {
     void load();
@@ -228,26 +244,34 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
           <Space orientation="vertical" size={2} style={{ minWidth: 0 }}>
             <Typography.Text strong>{schedule.name}</Typography.Text>
             <Typography.Text type="secondary" ellipsis>
-              {scheduleText(schedule.cron_expression)} ·{' '}
-              {origin
-                ? '主页控件「' +
-                  (origin.widgetName ?? schedule.name.split(' · ')[0]) +
-                  '」' +
-                  (origin.hidden ? ' · 已移出' : '')
-                : agent
-                  ? `${agent.emoji ? `${agent.emoji} ` : ''}${agent.display_name}`
-                  : '独立会话'}
+              {schedule.agentic_tool_config.background ? (
+                '每小时检查新增和变更的会话'
+              ) : (
+                <>
+                  {scheduleText(schedule.cron_expression)} ·{' '}
+                  {origin
+                    ? '主页控件「' +
+                      (origin.widgetName ?? schedule.name.split(' · ')[0]) +
+                      '」' +
+                      (origin.hidden ? ' · 已移出' : '')
+                    : agent
+                      ? `${agent.emoji ? `${agent.emoji} ` : ''}${agent.display_name}`
+                      : '独立会话'}
+                </>
+              )}
             </Typography.Text>
           </Space>
         );
       },
     },
     {
-      title: '状态',
-      width: 112,
+      title: '上次运行',
+      width: 132,
       render: (_, schedule) =>
         schedule.last_run_at ? (
-          <Tag>{new Date(schedule.last_run_at).toLocaleString()}</Tag>
+          <Typography.Text type="secondary">
+            {new Date(schedule.last_run_at).toLocaleString()}
+          </Typography.Text>
         ) : (
           <Typography.Text type="secondary">尚未运行</Typography.Text>
         ),
@@ -257,7 +281,15 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
       width: 176,
       align: 'right',
       render: (_, schedule) =>
-        schedule.agentic_tool_config.widget ? (
+        schedule.agentic_tool_config.background ? (
+          <Typography.Text type="secondary">
+            {!schedule.enabled
+              ? '已停用'
+              : schedule.next_run_at && schedule.next_run_at > Date.now()
+                ? `下次 ${new Date(schedule.next_run_at).toLocaleTimeString()}`
+                : '等待检查'}
+          </Typography.Text>
+        ) : schedule.agentic_tool_config.widget ? (
           <Button
             type="text"
             aria-label={`查看运行记录 ${schedule.name}`}
@@ -317,7 +349,7 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
             计划任务
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: '6px 0 0' }}>
-            按计划启动会话或更新主页控件。
+            管理定时会话、主页控件和知识百科整理。
           </Typography.Paragraph>
         </div>
         <Space className="disco-schedule-toolbar">
@@ -363,6 +395,55 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
           columns={columns}
           style={{ marginTop: 16 }}
         />
+      )}
+      {jobs === null && currentUser?.role === 'superadmin' && (
+        <Typography.Paragraph type="secondary">
+          暂时无法读取系统任务，可稍后刷新。
+        </Typography.Paragraph>
+      )}
+      {!!jobs?.length && currentUser?.role === 'superadmin' && (
+        <details style={{ marginTop: 24 }}>
+          <summary style={{ cursor: 'pointer', color: token.colorTextSecondary }}>
+            系统任务 · {jobs.length}
+          </summary>
+          <Table<SystemSchedule>
+            size="small"
+            rowKey="id"
+            pagination={false}
+            dataSource={jobs}
+            columns={[
+              { title: '任务', dataIndex: 'name' },
+              {
+                title: '常规间隔',
+                render: (_, j) =>
+                  j.interval % 3600000 === 0
+                    ? `${j.interval / 3600000} 小时`
+                    : j.interval % 60000 === 0
+                      ? `${j.interval / 60000} 分钟`
+                      : `${j.interval / 1000} 秒`,
+              },
+              {
+                title: '状态',
+                render: (_, j) =>
+                  j.state === 'running'
+                    ? '执行中'
+                    : j.state === 'error'
+                      ? '等待重试'
+                      : j.last
+                        ? '等待下次执行'
+                        : '等待首次执行',
+              },
+              {
+                title: '上次结束',
+                render: (_, j) => (j.last ? new Date(j.last).toLocaleTimeString() : '—'),
+              },
+              {
+                title: '下次执行',
+                render: (_, j) => (j.next ? new Date(j.next).toLocaleTimeString() : '—'),
+              },
+            ]}
+          />
+        </details>
       )}
       <ScheduleModal
         open={modalOpen}

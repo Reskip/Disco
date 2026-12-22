@@ -7,7 +7,10 @@ import type { MemoryDecision, ProfileSource } from './types/agent-capability.js'
 export const AGENT_LEARNING_PATH = '.disco/learning.json';
 // Recheck existing agents once when the admission and consolidation rules change.
 const MEMORY_REVIEW_POLICY = 4;
-const MEMORY_REVIEW_INTERVAL_MS = 30 * 86400_000;
+const DAY = 86_400_000;
+const REVIEW_CHANGES = 3;
+const REVIEW_COOLDOWN = DAY;
+const SPARSE_REVIEW_DELAY = 7 * DAY;
 
 export interface AgentMemoryDocument {
   record?: ReturnType<typeof parseMemory>;
@@ -21,6 +24,8 @@ export interface AgentLearningReviewInput {
   targetId?: string;
   cursor?: number;
   fingerprint?: string;
+  /** Only a separate full-library pass advances the consolidation checkpoint. */
+  consolidationReview?: boolean;
   decisions?: MemoryDecision[];
   profileDecisions?: {
     id: string;
@@ -82,6 +87,7 @@ interface LearningReview {
 interface LearningState {
   version: 1;
   pendingUpdates: number;
+  pendingSince?: string;
   observedFingerprint?: string;
   organizedFingerprint?: string;
   reviewPolicy?: number;
@@ -149,18 +155,28 @@ export function getAgentLearningStatus(
 
 function statusFor(state: LearningState, memories: AgentMemoryDocument[]): AgentLearningStatus {
   const fingerprint = agentMemoryFingerprint(memories);
-  // Old workspaces and direct file edits also participate, without needing migration.
-  const pendingUpdates = state.observedFingerprint
-    ? state.pendingUpdates + (state.observedFingerprint === fingerprint ? 0 : 1)
-    : Math.max(state.pendingUpdates, memories.length);
+  // A change that was undone does not count towards the next full pass.
+  const changed = memories.length > 0 && state.organizedFingerprint !== fingerprint;
+  const pendingUpdates = !changed
+    ? 0
+    : state.observedFingerprint
+      ? state.pendingUpdates + Number(state.observedFingerprint !== fingerprint)
+      : Math.max(state.pendingUpdates, memories.length);
+  const now = Date.now();
   const last = Date.parse(state.organizedAt ?? '');
+  // A legacy import has never had an editorial pass. A first managed save
+  // has a pendingSince timestamp and follows the same rules as later saves.
+  const legacy = !state.organizedFingerprint && !state.pendingSince;
+  const oldPolicy = !!state.organizedFingerprint && state.reviewPolicy !== MEMORY_REVIEW_POLICY;
+  const since = Date.parse(state.pendingSince ?? state.organizedAt ?? '');
   const organizationDue =
     memories.length > 0 &&
-    (state.reviewPolicy !== MEMORY_REVIEW_POLICY ||
-      !state.organizedFingerprint ||
-      state.organizedFingerprint !== fingerprint ||
-      !Number.isFinite(last) ||
-      Date.now() - last >= MEMORY_REVIEW_INTERVAL_MS);
+    (oldPolicy ||
+      (changed &&
+        (legacy ||
+          (pendingUpdates >= REVIEW_CHANGES &&
+            now - (Number.isFinite(last) ? last : since) >= REVIEW_COOLDOWN) ||
+          (Number.isFinite(since) && now - since >= SPARSE_REVIEW_DELAY))));
   return {
     organizationDue,
     fingerprint,
@@ -178,6 +194,9 @@ export function recordAgentMemoryChange(workspace: string, memories: AgentMemory
     ...state,
     observedFingerprint: status.fingerprint,
     pendingUpdates: status.pendingUpdates,
+    pendingSince: status.pendingUpdates
+      ? (state.pendingSince ?? new Date().toISOString())
+      : undefined,
   });
 }
 
@@ -198,7 +217,12 @@ export function completeAgentLearningReview(options: {
       'Both memoryDecision and skillDecision are required, including when no change is useful'
     );
   }
-  if (!options.organized && status.organizationDue && !input.deferReason?.trim()) {
+  if (
+    !options.organized &&
+    status.organizationDue &&
+    !input.deferReason?.trim() &&
+    !input.decisions
+  ) {
     throw new Error('请先检查本次记忆快照并逐项整理，未完成时说明 deferReason。');
   }
   const completedAt = options.now ?? new Date().toISOString();
@@ -208,6 +232,13 @@ export function completeAgentLearningReview(options: {
     state.organizedAt = completedAt;
   }
   state.pendingUpdates = options.organized ? 0 : status.pendingUpdates;
+  if (!state.pendingUpdates) delete state.pendingSince;
+  else if (
+    !state.pendingSince &&
+    (state.organizedFingerprint ||
+      (input.decisions && !input.deferReason && !input.consolidationReview))
+  )
+    state.pendingSince = completedAt;
   state.observedFingerprint = status.fingerprint;
   state.reviews = [
     ...state.reviews.filter((review) => review.taskId !== input.taskId),

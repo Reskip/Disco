@@ -374,8 +374,20 @@ export function registerTaskActions(
   // Reuses the scheduler's spawn code path so scheduled and manual triggers
   // produce indistinguishable sessions (beyond a triggered_manually marker).
   // Requires branch-level 'all' permission on the schedule's parent branch
-  // (same tier as editing the schedule); see §4.4 of the design doc.
+  // (same tier as editing the schedule); see `4.4 of the design doc.
   const scheduleRepository = new ScheduleRepository(db);
+  registerAuthenticatedRoute(
+    app,
+    '/schedules/system/status',
+    {
+      async find(params: RouteParams) {
+        if (params.user?.role !== ROLES.SUPERADMIN) throw new Forbidden('仅限系统管理员');
+        return (app.get('scheduler') as SchedulerService | undefined)?.background.status() ?? [];
+      },
+    },
+    { find: { role: ROLES.SUPERADMIN, action: 'view system schedules' } },
+    requireAuth
+  );
 
   app.use('/schedules/:id/run-now', {
     async create(_data: unknown, params: RouteParams) {

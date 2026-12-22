@@ -20,6 +20,7 @@ import type { Server, ServerOptions, Socket } from 'socket.io';
 import { isExecutorSessionTokenPayload } from '../auth/executor-session-token.js';
 import { RUNTIME_JWT_AUDIENCE, RUNTIME_JWT_ISSUER } from '../auth/runtime-tokens.js';
 import { tenantChannelName, tenantUserChannelName } from '../realtime/routing.js';
+import { backgroundSchedules } from '../services/background-schedules.js';
 import {
   executorTaskChannelName,
   joinExecutorTaskChannel,
@@ -289,18 +290,19 @@ export function createSocketIOConfig(
       }
     });
 
-    const metricsInterval = setInterval(
-      () => {
+    const stopMetrics = backgroundSchedules(app).register(
+      'ws-metrics',
+      '连接情况统计',
+      5 * 60 * 1000,
+      async () => {
         const disconnectedBeforeAuthentication = unauthenticatedDisconnects;
         unauthenticatedDisconnects = 0;
         console.log(
           `ws_active_connections=${activeConnections} ws_unauthenticated_disconnects=${disconnectedBeforeAuthentication}`
         );
-      },
-      5 * 60 * 1000
+      }
     );
-    metricsInterval.unref();
-    io.engine.once('close', () => clearInterval(metricsInterval));
+    io.engine.once('close', stopMetrics);
   };
 
   return {

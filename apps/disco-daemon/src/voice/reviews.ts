@@ -191,7 +191,6 @@ export async function configuredVoiceReviewModel(): Promise<VoiceReviewModel | u
 
 /** One bounded batch per minute. Retry/lease/CAS state lives durably on the NAS. */
 export class VoiceReviewService {
-  private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
   private stopped = false;
   constructor(
@@ -268,17 +267,8 @@ export class VoiceReviewService {
       }
     }
   }
-  start(): void {
-    if (this.timer || !this.model || !this.worker.config) return;
-    this.stopped = false;
-    this.timer = setInterval(() => void this.tick(), 60_000);
-    this.timer.unref();
-    void this.tick();
-  }
   async stop(): Promise<void> {
     this.stopped = true;
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
     await this.model?.stop();
     await this.running;
   }

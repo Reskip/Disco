@@ -32,6 +32,7 @@ import { registerMCPServices } from './register-mcp-services.js';
 import { createAgentCapabilitiesService } from './services/agent-capabilities.js';
 import { createAgenticToolPresetsService } from './services/agentic-tool-presets.js';
 import { AGENTS_SERVICE_TRANSPORT_METHODS, createAgentsService } from './services/agents.js';
+import { backgroundSchedules } from './services/background-schedules.js';
 import { createCheckAuthService } from './services/check-auth.js';
 import { createCodexAuthImportService } from './services/codex-auth-import.js';
 import { createCodexAuthLogoutService } from './services/codex-auth-logout.js';
@@ -114,11 +115,21 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
   const appRecord = app as unknown as Record<string, unknown>;
   appRecord.sessionTokenService = sessionTokenService;
 
-  app.use(
-    '/executor-transcripts',
-    new ExecutorTranscriptsService(sessionTokenService, () => app.service('messages')),
-    { methods: ['create'] }
+  const transcripts = new ExecutorTranscriptsService(sessionTokenService, () =>
+    app.service('messages')
   );
+  const jobs = backgroundSchedules(app);
+  jobs.register('session-tokens', '过期会话授权清理', 3_600_000, async () => {
+    await sessionTokenService.cleanupExpiredTokens();
+  });
+  jobs.register(
+    'transcripts',
+    '会话传输暂存清理',
+    3_600_000,
+    () => transcripts.cleanupExpired(),
+    0
+  );
+  app.use('/executor-transcripts', transcripts, { methods: ['create'] });
   app.service('/executor-transcripts').hooks({ before: { all: [ctx.requireAuth] } });
   app.service('/executor-transcripts').publish(() => []);
 
@@ -255,7 +266,7 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
     // biome-ignore lint/suspicious/noExplicitAny: feathers-swagger docs option not typed in FeathersJS
   } as any);
   // First-class schedules. RBAC hooks wired in register-hooks.ts.
-  // See docs/internal/schedules-first-class-design-2026-05-24.md §4.4.
+  // See docs/internal/schedules-first-class-design-2026-05-24.md `4.4.
   app.use('/schedules', createSchedulesService(db), {
     methods: [...SCHEDULES_SERVICE_TRANSPORT_METHODS],
   });

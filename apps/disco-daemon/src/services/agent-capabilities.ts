@@ -24,6 +24,7 @@ import {
   type AgentLearningReviewInput,
   type AgentLearningReviewRequest,
   type AgentLearningReviewResult,
+  agentMemoryFingerprint,
   type CapabilitySettings,
   capabilityKey,
   completeAgentLearningReview,
@@ -937,12 +938,21 @@ export class AgentCapabilitiesService {
     } else if (status.organizationDue && !input.deferReason?.trim()) {
       throw new BadRequest('请先检查本次记忆快照并逐项整理，未完成时说明 deferReason。');
     }
+    const updated = applied ? readDiscoAgentMemories(workspace) : memories;
+    const editorial = organized && input.consolidationReview === true;
     const result = completeAgentLearningReview({
       workspace,
-      memories: applied ? readDiscoAgentMemories(workspace) : memories,
+      memories: updated,
       sessionId,
-      input,
-      organized,
+      input:
+        editorial && skipped
+          ? {
+              ...input,
+              deferReason: '部分变更未通过校验',
+              fingerprint: agentMemoryFingerprint(updated),
+            }
+          : input,
+      organized: editorial && !skipped,
     });
     this.inspections.delete(task.task_id);
     return { ...result, reviewed: true, applied, skipped };

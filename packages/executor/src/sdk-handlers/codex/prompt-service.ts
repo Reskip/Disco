@@ -385,13 +385,29 @@ function methodFailureIdentity(toolUse: CompletedToolUse): { key: string; displa
     typeof methodInput === 'object' &&
     'taskId' in methodInput &&
     typeof methodInput.taskId === 'string' &&
-    'phase' in methodInput &&
-    (methodInput.phase === 'inspect' || methodInput.phase === 'complete')
+    methodInput.taskId
   ) {
-    return {
-      key: `${DISCO_MCP_METHOD_NAMES.agentLearningReview}\u0000${methodInput.taskId}\u0000${methodInput.phase}`,
-      displayName: DISCO_MCP_METHOD_NAMES.agentLearningReview,
-    };
+    // A rejected call may have used "action" instead of "phase". Recognize
+    // the correction only for reporting, never accept it in the tool schema.
+    const failed = toolUse.status === 'failed' || toolUse.status === 'error';
+    const phase =
+      'phase' in methodInput
+        ? methodInput.phase
+        : failed && 'action' in methodInput
+          ? methodInput.action
+          : undefined;
+    if (phase === 'inspect' || phase === 'complete') {
+      const cursor = phase === 'inspect' && 'cursor' in methodInput ? methodInput.cursor : 0;
+      return {
+        key: JSON.stringify([
+          DISCO_MCP_METHOD_NAMES.agentLearningReview,
+          methodInput.taskId,
+          phase,
+          cursor,
+        ]),
+        displayName: DISCO_MCP_METHOD_NAMES.agentLearningReview,
+      };
+    }
   }
   return {
     key: `${displayName}\u0000${JSON.stringify(methodInput)}`,
@@ -1702,7 +1718,7 @@ export class CodexPromptService {
           sessionWorkspace: workingDirectory,
         }).content;
         if (taskId)
-          agentRuntimeContext += `\n本轮 taskId：${taskId}。有学习价值或复杂任务结束前，通过 ${DISCO_MCP_METHOD_NAMES.agentLearningReview} 的 complete 记录记忆与技能评估；保存前或需要整理时先 inspect 全部页，按适用条件更新旧条目，提交 fingerprint、checkedIds 和 decisions。用户要求只读或不要记录时跳过。\n`;
+          agentRuntimeContext += `\n本轮 taskId：${taskId}。有学习价值或复杂任务结束前，通过 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="complete"）记录记忆与技能评估；保存前或需要整理时先以 phase="inspect" 读完所有页，按适用条件更新旧条目，提交 fingerprint、checkedIds 和 decisions。用户要求只读或不要记录时跳过。\n`;
       } catch (error) {
         try {
           writeDiscoAgentPreloadFailure(workingDirectory, error);

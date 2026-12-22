@@ -590,6 +590,29 @@ describe('Codex generated output discovery', () => {
     ).toEqual(['disco_agent_learning_review']);
   });
 
+  it('clears a rejected review argument only after the same task and inspection page succeed', () => {
+    const tool = 'disco_agent_learning_review';
+    const rejected = {
+      id: 'first',
+      name: 'disco.disco_execute_tool',
+      status: 'failed',
+      input: { tool_name: tool, arguments: { taskId: 'a', action: 'inspect' } },
+      output: 'Invalid arguments',
+    };
+    const retry = (taskId: string, phase: string, cursor = 0) => ({
+      ...rejected,
+      id: 'retry',
+      status: 'completed',
+      input: { tool_name: tool, arguments: { taskId, phase, cursor } },
+      output: '{}',
+    });
+    expect(unrecoveredMethodFailureNames([rejected])).toEqual([tool]);
+    expect(unrecoveredMethodFailureNames([rejected, retry('a', 'inspect')])).toEqual([]);
+    for (const other of [retry('b', 'inspect'), retry('a', 'complete'), retry('a', 'inspect', 2)]) {
+      expect(unrecoveredMethodFailureNames([rejected, other])).toEqual([tool]);
+    }
+  });
+
   it('does not use an earlier success to hide a later failed method call', () => {
     const use = {
       id: 'one',

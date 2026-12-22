@@ -104,13 +104,21 @@ const CATALOG = {
   },
 };
 
+// These jsdom tests exercise navigation and accessibility. Injecting the full Ant
+// stylesheet on mount makes each role query recalculate styles for the whole page.
+function TestApp({ children }: { children: React.ReactNode }) {
+  return (
+    <ConfigProvider theme={{ algorithm: theme.darkAlgorithm, zeroRuntime: true }}>
+      <AntApp>{children}</AntApp>
+    </ConfigProvider>
+  );
+}
+
 function renderPage(entryId?: string, mobile = true) {
   return render(
-    <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
-      <AntApp>
-        <KnowledgePage mobile={mobile} entryId={entryId} onGoHome={vi.fn()} />
-      </AntApp>
-    </ConfigProvider>
+    <TestApp>
+      <KnowledgePage mobile={mobile} entryId={entryId} onGoHome={vi.fn()} />
+    </TestApp>
   );
 }
 
@@ -118,7 +126,7 @@ function RoutedPage() {
   const location = useLocation();
   const navigate = useNavigate();
   return (
-    <AntApp>
+    <TestApp>
       <button type="button" onClick={() => navigate(-1)}>
         后退
       </button>
@@ -140,17 +148,15 @@ function RoutedPage() {
         }}
         onGoHome={vi.fn()}
       />
-    </AntApp>
+    </TestApp>
   );
 }
 
 function renderMaterials(entryId?: string) {
   return render(
-    <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
-      <AntApp>
-        <KnowledgeMaterials mobile entryId={entryId} onGoHome={vi.fn()} />
-      </AntApp>
-    </ConfigProvider>
+    <TestApp>
+      <KnowledgeMaterials mobile entryId={entryId} onGoHome={vi.fn()} />
+    </TestApp>
   );
 }
 
@@ -405,9 +411,9 @@ describe('knowledge library management', () => {
     });
     const goHome = vi.fn();
     render(
-      <AntApp>
+      <TestApp>
         <KnowledgePage onGoHome={goHome} />
-      </AntApp>
+      </TestApp>
     );
     const nav = within(screen.getByRole('navigation', { name: '百科导航' }));
     const main = within(screen.getByRole('region', { name: '百科内容' }));

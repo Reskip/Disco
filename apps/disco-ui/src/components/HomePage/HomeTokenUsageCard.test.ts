@@ -151,8 +151,17 @@ describe('token dashboard time series', () => {
     totalDurationMs: 0,
   });
 
+  it('renders each local calendar day once across midnight and DST changes', () => {
+    const cells = buildDailyTokenCells([entry('2026-12-23', 42)], 52, new Date(2026, 11, 23, 3, 4));
+    expect(cells.filter((day) => !day.future).at(-1)).toMatchObject({
+      dateKey: '2026-12-23',
+      tokens: 42,
+    });
+    expect(new Set(cells.map((day) => day.dateKey)).size).toBe(52 * 7);
+  });
+
   it('builds a Monday-aligned contribution grid and fills missing days', () => {
-    const now = new Date('2026-08-23T12:00:00.000Z');
+    const now = new Date(2026, 7, 23, 12);
     const cells = buildDailyTokenCells(
       [entry('2026-08-17T00:00:00.000Z', 100), entry('2026-08-23T00:00:00.000Z', 400)],
       2,
@@ -166,7 +175,7 @@ describe('token dashboard time series', () => {
   });
 
   it('marks the remainder of the current week as future so it can stay visually empty', () => {
-    const monday = new Date('2026-08-24T12:00:00.000Z');
+    const monday = new Date(2026, 7, 24, 12);
     const cells = buildDailyTokenCells([], 2, monday);
 
     expect(cells.slice(-7).map((cell) => cell.future)).toEqual([
@@ -269,20 +278,20 @@ describe('token dashboard time series', () => {
   });
 
   it('centers month names on their visible weeks and includes the month before its first Monday', () => {
-    const days = buildDailyTokenCells([], 44, new Date('2026-12-13T12:00:00Z'));
+    const days = buildDailyTokenCells([], 44, new Date(2026, 11, 13, 12));
     const labels = heatmapMonthLabels(days, 657);
-    expect(labels.map(({ date }) => date.getUTCMonth() + 1)).toEqual([
+    expect(labels.map(({ date }) => date.getMonth() + 1)).toEqual([
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
     ]);
     const december = labels[10];
-    expect(december.date.getUTCDate()).toBe(1);
+    expect(december.date.getDate()).toBe(1);
     expect(december.left + december.width).toBeLessThanOrEqual(657);
-    const january = buildDailyTokenCells([], 8, new Date('2027-01-01T12:00:00Z'));
+    const january = buildDailyTokenCells([], 8, new Date(2027, 0, 1, 12));
     const firstDay = heatmapMonthLabels(
       january.filter((cell) => !cell.future),
       117
     );
-    expect(firstDay.map(({ date }) => date.getUTCMonth() + 1)).toEqual([11, 12, 1]);
+    expect(firstDay.map(({ date }) => date.getMonth() + 1)).toEqual([11, 12, 1]);
     expect(firstDay[0].left).toBeGreaterThanOrEqual(0);
     expect(firstDay[1].left + firstDay[1].width).toBeLessThanOrEqual(firstDay[2].left);
     expect(firstDay[2].left + firstDay[2].width).toBeLessThanOrEqual(117);
@@ -298,6 +307,27 @@ describe('dashboard request plan', () => {
     date = monday
   ) => loadUsageRows({ service: () => ({ find }) } as never, 'owner', date, tiles, () => true);
 
+  it('requests local weeks just after midnight', async () => {
+    const now = new Date(2026, 11, 23, 3, 4);
+    const calls: Record<string, unknown>[] = [];
+    await query(
+      async ({ query }) => {
+        calls.push(query);
+        return { data: [] };
+      },
+      'history',
+      now
+    );
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(calls).toMatchObject([
+      {
+        bucket: 'day',
+        timeZone: zone,
+        startDate: new Date(2026, 11, 21 - 51 * 7).toISOString(),
+      },
+    ]);
+    expect(usageKey(now)).toContain(zone);
+  });
   it('only queries visible tiles and sums complete pages once per distinct period', async () => {
     const calls: Record<string, unknown>[] = [];
     async function find({ query }: { query: Record<string, unknown> }) {

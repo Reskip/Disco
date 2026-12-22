@@ -16,6 +16,7 @@ import {
   gte,
   inArray,
   isNull,
+  isSQLiteDatabase,
   jsonExtract,
   lte,
   or,
@@ -50,6 +51,22 @@ const MAX_LIMIT = 10_000;
 // Historical automatic approval checks remain auditable, but are not user usage.
 // NULL model names on older ordinary tasks must still contribute to the totals.
 const includedUsage = sql`coalesce(lower(${taskUsageLedger.model}), '') <> 'codex-auto-review'`;
+
+function dailyCalendar(timeZone: string) {
+  if (typeof timeZone === 'string' && timeZone && !/^[+-]/.test(timeZone)) {
+    try {
+      return new Intl.DateTimeFormat('sv-SE', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+    } catch {
+      // Report unsupported zones before reading usage rows.
+    }
+  }
+  throw new Error('Invalid timeZone. Expected an IANA time zone.');
+}
 
 function sampledBucketStart(date: Date, bucket: NonNullable<LeaderboardQuery['bucket']>): string {
   const milliseconds = date.getTime();
@@ -166,6 +183,7 @@ export class LeaderboardService {
     offset: number
   ): Promise<LeaderboardResult> {
     const start = parseOptionalDate(query.startDate, 'startDate');
+    const calendar = query.timeZone === undefined ? undefined : dailyCalendar(query.timeZone);
     const end = parseOptionalDate(query.endDate, 'endDate');
     const conditions: SQL[] = [includedUsage];
     const userFilter = stringFilter(
@@ -192,8 +210,16 @@ export class LeaderboardService {
       bucket !== 'minute' &&
       (!start || start.getTime() % 3_600_000 === 0) &&
       !end;
+    // A UTC hour can straddle a local midnight (including seasonal half-hour offsets).
+    // Only elide checkpoints if the entire host block belongs to the same calendar day.
+    const sameDay = !calendar
+      ? sql`TRUE`
+      : isSQLiteDatabase(this.db)
+        ? sql`FALSE`
+        : sql`DATE(timezone(${query.timeZone}, ${taskUsageLedger.task_created_at})) =
+              DATE(timezone(${query.timeZone}, ${taskUsageLedger.task_completed_at}))`;
     const usageSamples = wholeHours
-      ? sql`CASE WHEN ${taskUsageLedger.task_id} LIKE 'hc:%' THEN NULL ELSE ${taskUsageLedger.token_usage_samples} END`.mapWith(
+      ? sql`CASE WHEN ${taskUsageLedger.task_id} LIKE 'hc:%' AND ${sameDay} THEN NULL ELSE ${taskUsageLedger.token_usage_samples} END`.mapWith(
           taskUsageLedger.token_usage_samples
         )
       : taskUsageLedger.token_usage_samples;
@@ -258,7 +284,7 @@ export class LeaderboardService {
       if (start && observedAt < start) return;
       if (end && observedAt > end) return;
       if (input <= 0 && output <= 0 && total <= 0 && cacheRead <= 0 && cacheCreation <= 0) return;
-      const key = sampledBucketStart(observedAt, bucket);
+      const key = calendar ? calendar.format(observedAt) : sampledBucketStart(observedAt, bucket);
       const accumulator = buckets.get(key) ?? {
         knowledge: 0,
         input: 0,
@@ -389,6 +415,10 @@ export class LeaderboardService {
     }
     if (timeSource !== 'tasks' && timeSource !== 'samples') {
       throw new Error(`Invalid timeSource: "${String(timeSource)}". Expected tasks or samples.`);
+    }
+
+    if (query.timeZone !== undefined && (timeSource !== 'samples' || bucket !== 'day')) {
+      throw new Error('timeZone requires timeSource=samples and bucket=day.');
     }
 
     // Parse groupBy dimensions

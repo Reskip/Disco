@@ -27,6 +27,7 @@ export const TokenHeatmap: React.FC<{
   const [containerWidth, setContainerWidth] = useState(300);
   const weeks = weeksForHeatmapWidth(containerWidth);
   const cells = useMemo(() => buildDailyTokenCells(entries, weeks), [entries, weeks]);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const gridWidth = weeks * HEATMAP_CELL_SIZE + Math.max(0, weeks - 1) * HEATMAP_CELL_GAP;
   const days = useMemo(() => cells.filter((cell) => !cell.future), [cells]);
   // The keyboard entry point survives a blur. The transient preview never does.
@@ -45,16 +46,16 @@ export const TokenHeatmap: React.FC<{
         year: 'numeric',
         month: 'short',
         day: 'numeric',
-        timeZone: 'UTC',
+        timeZone,
       }),
-    [locale]
+    [locale, timeZone]
   );
   const dayLabel = (day: (typeof days)[number]) =>
     `${dateLabel.format(day.date)} · ${formatTokenCount(day.tokens)} Token`;
   const colors = tokenHeatmapPalette(token, isDark);
   const monthFormatter = useMemo(
-    () => new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' }),
-    [locale]
+    () => new Intl.DateTimeFormat(locale, { month: 'short', timeZone }),
+    [locale, timeZone]
   );
   const monthLabels = useMemo(() => heatmapMonthLabels(days, gridWidth), [days, gridWidth]);
 

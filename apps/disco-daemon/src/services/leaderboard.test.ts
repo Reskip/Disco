@@ -311,6 +311,70 @@ describe('LeaderboardService permanent accounting lifecycle', () => {
     }
   );
 
+  dbTest(
+    'splits cumulative usage at the requested local midnight, including DST and partial hours',
+    async ({ db }) => {
+      await seedUser(db, 'local', 'Local', 'local@example.test');
+      const service = new LeaderboardService(db);
+      const query = { timeSource: 'samples', groupBy: '', bucket: 'day', sortBy: 'tokens' };
+      const times = [
+        '2026-03-08T04:59:59Z',
+        '2026-03-08T05:00:00Z',
+        '2026-03-09T03:59:59Z',
+        '2026-03-09T04:00:00Z',
+        '2026-12-22T15:59:59Z',
+        '2026-12-22T16:00:00Z',
+        '2026-12-22T18:29:59Z',
+        '2026-12-22T18:30:00Z',
+      ];
+      for (let i = 0; i < times.length; i += 2) {
+        const start = new Date(times[i]);
+        await insert(db, taskUsageLedger)
+          .values({
+            task_id: i === 6 ? 'hc:india' : 'usage-' + i,
+            session_id: 'thread',
+            user_id: 'local',
+            agentic_tool: 'codex',
+            task_created_at: start,
+            task_completed_at: new Date(times[i + 1]),
+            recorded_at: start,
+            updated_at: start,
+            input_tokens: 10,
+            output_tokens: 0,
+            total_tokens: 10,
+            token_usage_samples: times.slice(i, i + 2).map((observedAt, j) => ({
+              observedAt,
+              inputTokens: j ? 10 : 3,
+              outputTokens: 0,
+              totalTokens: j ? 10 : 3,
+            })),
+          })
+          .run();
+      }
+      const buckets = async (timeZone?: string, startDate?: string) =>
+        (await service.find({ query: { ...query, timeZone, startDate } })).data.map((row) => [
+          row.bucket,
+          row.totalTokens,
+        ]);
+      expect((await buckets('Asia/Shanghai')).slice(-2)).toEqual([
+        ['2026-12-22', 3],
+        ['2026-12-23', 17],
+      ]);
+      expect(await buckets('Asia/Shanghai', times[5])).toEqual([['2026-12-23', 17]]);
+      expect((await buckets('Asia/Kolkata')).slice(-2)).toEqual([
+        ['2026-12-22', 13],
+        ['2026-12-23', 7],
+      ]);
+      expect((await buckets('America/New_York')).slice(0, 3)).toEqual([
+        ['2026-03-07', 3],
+        ['2026-03-08', 10],
+        ['2026-03-09', 7],
+      ]);
+      expect((await buckets()).at(-1)).toEqual(['2026-12-22T00:00:00.000Z', 20]);
+      await expect(buckets('Unknown/Timezone')).rejects.toThrow('Invalid timeZone');
+    }
+  );
+
   dbTest('counts host Codex usage without inventing Disco tasks or sessions', async ({ db }) => {
     const now = new Date(BASE_TS);
     await seedUser(db, 'local', 'Local', 'local@example.test');

@@ -1,10 +1,14 @@
 import type { DiscoClient, LeaderboardEntry, LeaderboardQuery } from '@disco-live/client';
 import { HOUR_MS } from './activity';
-import { HISTORY_MAX_WEEKS, mondayOfUtcWeek } from './heatmap';
+import { HISTORY_MAX_WEEKS, historyStart } from './heatmap';
 import { startOfLocalDay, startOfLocalWeek, type TokenDashboardData } from './tokenData';
 
+function usageTimeZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+}
+
 export function usageKey(now: Date) {
-  return `home:usage:v8:${startOfLocalDay(now).getTime()}`;
+  return `home:usage:v9:${usageTimeZone()}:${startOfLocalDay(now).getTime()}`;
 }
 
 export function discardLegacyUsage(userId: string) {
@@ -87,12 +91,11 @@ export async function loadUsageRows(
     sortOrder: 'asc',
   } as const;
   if (visible.has('history')) {
-    const start = mondayOfUtcWeek(now);
-    start.setUTCDate(start.getUTCDate() - (HISTORY_MAX_WEEKS - 1) * 7);
     request('daily', {
       ...timeline,
       bucket: 'day',
-      startDate: start.toISOString(),
+      timeZone: usageTimeZone(),
+      startDate: historyStart(now, HISTORY_MAX_WEEKS).toISOString(),
       limit: HISTORY_MAX_WEEKS * 7 + 7,
     });
   }

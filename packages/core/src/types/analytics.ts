@@ -22,6 +22,8 @@ export interface LeaderboardQuery {
   bucket?: '30s' | 'minute' | 'hour' | 'day' | 'week' | 'month';
   /** Use task-cumulative rollout checkpoints instead of task creation time. */
   timeSource?: 'tasks' | 'samples';
+  /** IANA time zone for sampled days. Returns local YYYY-MM-DD keys instead of UTC timestamps. */
+  timeZone?: string;
   sortBy?: 'tokens' | 'cost';
   sortOrder?: 'asc' | 'desc';
   limit?: number;

@@ -26,6 +26,7 @@ import { ScheduleModal } from '../ScheduleModal';
 import { ScheduleRunsPanel } from '../ScheduleRunsPanel';
 import { NextScheduledRun, nextExecution } from '../ScheduleRunsPanel/NextScheduledRun';
 
+const homeEditHint = '请在“编辑主页”中修改';
 const localTime = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
   day: '2-digit',
@@ -301,21 +302,14 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
                     <div className="disco-schedule-copy">
                       <div className="disco-schedule-title">
                         {origin ? (
-                          <Tooltip
-                            title={
-                              origin.hidden
-                                ? '已移出主页，计划已暂停'
-                                : '由主页控件管理，无法在此更改'
-                            }
-                            trigger={['hover', 'focus', 'click']}
-                          >
+                          <Tooltip title={homeEditHint} trigger={['hover', 'focus', 'click']}>
                             {/* biome-ignore lint/a11y/noNoninteractiveTabindex: native disabled controls cannot focus the explanatory tooltip. */}
                             <span className="disco-widget-schedule-lock" tabIndex={0}>
                               <Switch
                                 size="small"
                                 disabled
                                 checked={!paused}
-                                aria-label={`${name}，由主页控件管理`}
+                                aria-label={`${name}，${homeEditHint}`}
                               />
                               {/* The solid body puts the ink center at (7, 9.1). Center it on each round track end. */}
                               <svg aria-hidden="true" viewBox="-4 -1.9 22 22">

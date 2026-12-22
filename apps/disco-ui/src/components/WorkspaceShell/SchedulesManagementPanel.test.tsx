@@ -174,7 +174,7 @@ describe('SchedulesManagementPanel', () => {
       await screen.findByText('运动 · 同步');
       expect(screen.queryByText('hidden')).toBeNull();
       expect(screen.getByText(/每 10 分钟.*主页控件「运动」/)).toBeInTheDocument();
-      const locked = screen.getByRole('switch', { name: '运动 · 同步，由主页控件管理' });
+      const locked = screen.getByRole('switch', { name: '运动 · 同步，请在“编辑主页”中修改' });
       expect(locked).toBeDisabled();
       expect(locked).toHaveAttribute('aria-checked', String(!removed));
       fireEvent.click(locked);

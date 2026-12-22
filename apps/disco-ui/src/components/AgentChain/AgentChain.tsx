@@ -395,6 +395,9 @@ function contextualActionBefore(items: ChainItem[], index: number): string | und
 
 function toolActionLabel(toolUse: ToolUseBlock, contextualAction?: string): string {
   const normalizedName = toolUse.name.toLowerCase();
+  if (/^(?:disco\.|mcp__disco__|disco_)/u.test(toolUse.name)) {
+    return getToolDisplayName(toolUse.name, toolUse.input);
+  }
   const explicitAction = explicitToolAction(toolUse.input);
   if (explicitAction) return explicitAction;
   if (isWebSearchTool(toolUse)) return '检索资料';
@@ -472,6 +475,24 @@ function thinkingAfterToolLabel(toolUse: ToolUseBlock): string {
   if (toolUse.name === 'Bash') return '正在检查执行结果';
   if (toolUse.name === 'TodoWrite') return '正在规划下一步';
   return '正在思考下一步';
+}
+
+// Keep only the latest live activity per interval. The detailed log and the
+// final status always use the current data, with no backlog of stale actions.
+function useActivitySummary(label: string, completed: number, running: boolean) {
+  const [shown, setShown] = useState(() => ({ label, completed, at: performance.now() }));
+  useEffect(() => {
+    if (!running || (shown.label === label && shown.completed === completed)) return;
+    const update = () => setShown({ label, completed, at: performance.now() });
+    const delay = Math.ceil(shown.at + 500 - performance.now());
+    if (delay <= 0) {
+      update();
+      return;
+    }
+    const timer = window.setTimeout(update, delay);
+    return () => window.clearTimeout(timer);
+  }, [label, completed, running, shown]);
+  return running ? shown : { label, completed };
 }
 
 export const AgentChain = React.memo<AgentChainProps>(
@@ -975,6 +996,8 @@ export const AgentChain = React.memo<AgentChainProps>(
     });
     const summaryIsRunning = latestStatus === 'pending' || waitingForNextAction;
 
+    const summary = useActivitySummary(summaryLabel, counts.success, summaryIsRunning);
+
     // A live executor can briefly have an empty message batch while it is
     // thinking or preparing the next response. Never leave a blank running
     // turn: retain an understated activity indicator until content arrives.
@@ -1009,8 +1032,10 @@ export const AgentChain = React.memo<AgentChainProps>(
           ) : counts.intermediate > 0 && !counts.success ? null : (
             <CheckCircleOutlined aria-hidden style={{ color: token.colorTextTertiary }} />
           )}
-          <Typography.Text type="secondary">{summaryLabel}</Typography.Text>
-          {counts.success > 0 && <span style={{ flexShrink: 0 }}>已完成 {counts.success} 项</span>}
+          <Typography.Text type="secondary">{summary.label}</Typography.Text>
+          {summary.completed > 0 && (
+            <span style={{ flexShrink: 0 }}>已完成 {summary.completed} 项</span>
+          )}
           {counts.error > 0 && (
             <span style={{ flexShrink: 0, color: token.colorErrorText }}>
               {counts.error} 项失败

@@ -335,6 +335,32 @@ function AgentDocumentManager({
   );
 }
 
+// The same ornament works for any agent. It sits below the text, including long summaries.
+const foregroundWave = (i: number) =>
+  `M-10 ${76 - i * 4} C220 ${185 - i * 7} 313 ${12 + i * 3} 561 ${87 - i * 3} S838 ${38 + i * 10} 1010 ${2 + i * 5}`;
+
+const profileWaves = (
+  <svg
+    aria-hidden="true"
+    className="disco-profile-waves"
+    viewBox="0 0 1000 130"
+    preserveAspectRatio="none"
+    fill="none"
+    stroke="currentColor"
+  >
+    <path
+      opacity="0.1"
+      d={Array.from(
+        { length: 15 },
+        (_, i) =>
+          `M-10 ${12 + i * 4} C180 ${14 + i * 6} 255 ${106 + i * 3} 443 ${91 + i} S750 ${12 + i * 6} 1010 ${17 + i * 7}`
+      ).join(' ')}
+    />
+    <path opacity="0.12" d={Array.from({ length: 12 }, (_, i) => foregroundWave(i)).join(' ')} />
+    <path opacity="0.86" strokeWidth="1.45" d={foregroundWave(6)} />
+  </svg>
+);
+
 export function WorkspaceAgentEditModal({
   open,
   client,
@@ -601,7 +627,7 @@ export function WorkspaceAgentEditModal({
     <>
       <Modal
         getContainer={getDiscoPortalContainer}
-        title={`编辑智能体 · ${title}`}
+        title={<span title={title}>编辑智能体 · {title}</span>}
         open={open && Boolean(agent)}
         width="min(920px, calc(var(--disco-effective-vw, 100vw) - 32px))"
         footer={null}
@@ -645,7 +671,7 @@ export function WorkspaceAgentEditModal({
                       <Form.Item noStyle shouldUpdate>
                         {() => (
                           <div className="disco-basic-reader">
-                            <Avatar size={60} src={avatarUrl} className="disco-agent-avatar-circle">
+                            <Avatar src={avatarUrl} className="disco-agent-avatar-circle">
                               {!avatarUrl && emoji}
                             </Avatar>
                             <dl>
@@ -664,6 +690,7 @@ export function WorkspaceAgentEditModal({
                               <dt>职责摘要</dt>
                               <dd>{form.getFieldValue('description') || '尚未填写'}</dd>
                             </dl>
+                            {profileWaves}
                           </div>
                         )}
                       </Form.Item>
@@ -720,31 +747,26 @@ export function WorkspaceAgentEditModal({
                         <Form.Item name="description" label="职责摘要">
                           <Input.TextArea autoSize={{ minRows: 3, maxRows: 5 }} />
                         </Form.Item>
-                        <div
-                          className={`disco-agent-basic-actions${basicEditing ? ' is-editing' : ''}`}
-                          aria-hidden={!basicEditing}
-                        >
-                          {basicEditing && (
-                            <div>
-                              <Button
-                                aria-label="取消编辑基础资料"
-                                disabled={savingBasic}
-                                onClick={() => {
-                                  resetBasicDraft();
-                                  setBasicEditing(false);
-                                }}
-                              >
-                                取消
-                              </Button>
-                              <Button
-                                type="primary"
-                                loading={savingBasic}
-                                onClick={() => void saveBasic()}
-                              >
-                                保存基础资料
-                              </Button>
-                            </div>
-                          )}
+                        <div className="disco-agent-basic-actions">
+                          <div>
+                            <Button
+                              aria-label="取消编辑基础资料"
+                              disabled={savingBasic}
+                              onClick={() => {
+                                resetBasicDraft();
+                                setBasicEditing(false);
+                              }}
+                            >
+                              取消
+                            </Button>
+                            <Button
+                              type="primary"
+                              loading={savingBasic}
+                              onClick={() => void saveBasic()}
+                            >
+                              保存基础资料
+                            </Button>
+                          </div>
                         </div>
                       </>
                     )}
@@ -761,13 +783,26 @@ export function WorkspaceAgentEditModal({
               children: (
                 <div className="disco-agent-danger-panel">
                   <div className="disco-agent-danger-content">
-                    <Typography.Title level={4}>永久删除“{title}”</Typography.Title>
-                    <Typography.Paragraph>
-                      全部对话、长期记忆、核心设定、专属技能和工作区文件将一并删除，无法恢复。
-                    </Typography.Paragraph>
+                    <div className="disco-delete-heading">
+                      <Avatar
+                        src={agent?.avatar_url || undefined}
+                        className="disco-agent-avatar-circle"
+                      >
+                        {agent?.emoji || '🤖'}
+                      </Avatar>
+                      <div>
+                        <Typography.Title level={4}>
+                          <DeleteOutlined aria-hidden="true" />
+                          永久删除「{title}」
+                        </Typography.Title>
+                        <Typography.Paragraph className="disco-delete-warning">
+                          全部对话、长期记忆、核心设定、专属技能和工作区文件将一并删除，无法恢复。
+                        </Typography.Paragraph>
+                      </div>
+                    </div>
                     <div className="disco-delete-label">
                       <label htmlFor="agent-delete-confirmation">请输入以下文字确认删除</label>
-                      <Typography.Text code copyable>
+                      <Typography.Text copyable={{ text: requiredDeleteConfirmation }}>
                         {requiredDeleteConfirmation}
                       </Typography.Text>
                     </div>
@@ -794,7 +829,7 @@ export function WorkspaceAgentEditModal({
                       >
                         <Button
                           danger
-                          type="primary"
+                          aria-label="删除智能体"
                           icon={<DeleteOutlined />}
                           loading={deletingAgent}
                           disabled={!deleteConfirmationMatches || deletingAgent}

@@ -135,7 +135,11 @@ describe('WorkspaceAgentEditModal', () => {
     );
 
     fireEvent.click(screen.getByRole('tab', { name: '删除智能体' }));
+    expect(screen.getByRole('heading', { name: '永久删除「测试智能体」' })).toBeInTheDocument();
     const deleteButton = screen.getByRole('button', { name: /删除智能体/ });
+    fireEvent.change(screen.getByLabelText('请输入以下文字确认删除'), {
+      target: { value: '删除智能体 其他智能体' },
+    });
     expect(deleteButton).toBeDisabled();
 
     fireEvent.change(screen.getByPlaceholderText('删除智能体 测试智能体'), {

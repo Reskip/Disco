@@ -35,42 +35,100 @@
   overflow: hidden;
 }
 
+.disco-agent-edit-modal .ant-modal-title {
+  display: block;
+  margin-inline-end: 40px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .disco-agent-basic-panel,
 .disco-agent-danger-panel {
+  --profile-inset: clamp(16px, 3.5%, 32px);
+  --profile-divider: color-mix(in srgb, var(--ant-color-text) 21%, transparent);
   box-sizing: border-box;
-  padding: 8px 2px 6px;
+  container-type: inline-size;
   height: 100%;
-  overflow-y: auto;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 12px;
+  background: var(--ant-color-bg-container);
+}
+.disco-agent-basic-panel > form {
+  height: 100%;
+}
+.disco-agent-basic-panel > form:not(:has(.disco-basic-reader)),
+.disco-agent-danger-content {
+  box-sizing: border-box;
+  padding: var(--profile-inset);
+}
+.disco-delete-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+  padding-bottom: var(--profile-inset);
+  border-bottom: 1px solid var(--profile-divider);
+}
+.disco-delete-heading .ant-avatar {
+  width: 80px;
+  height: 80px;
+  font-size: 42px;
+  background: var(--ant-color-fill-secondary);
+}
+.disco-delete-heading h4.ant-typography {
+  margin: 0 0 7px;
+  font-size: 24px;
   overflow-wrap: anywhere;
 }
-.disco-agent-danger-content h4.ant-typography {
-  margin: 0 0 6px;
-  font-size: 17px;
+.disco-delete-heading .anticon {
+  margin-right: 12px;
+  color: var(--ant-color-error);
 }
-.disco-agent-danger-content .ant-typography + .ant-typography {
+.disco-delete-heading .disco-delete-warning.ant-typography {
+  margin: 0;
   color: var(--ant-color-text-secondary);
-  margin-bottom: 22px;
+  font-size: 15px;
+  line-height: 1.75;
 }
 .disco-delete-label,
 .disco-delete-controls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 12px 20px;
 }
 .disco-delete-label {
-  padding-block: 18px 10px;
-  border-top: 1px solid var(--ant-color-border-secondary);
+  padding-block: var(--profile-inset) 20px;
+  font-size: 15px;
 }
-.disco-delete-label code {
+.disco-delete-label .ant-typography {
+  padding: 7px 12px;
+  font-size: inherit;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 7px;
+  background: var(--ant-color-fill-tertiary);
   overflow-wrap: anywhere;
+}
+.disco-delete-label .ant-typography-copy {
+  margin-inline-start: 12px;
 }
 .disco-delete-controls .ant-input {
   flex: 1 1 260px;
   min-width: 0;
+  height: 44px;
+  background: var(--ant-color-bg-container);
 }
 .disco-delete-controls .ant-btn {
+  height: 44px;
+  font-size: 15px;
+  padding-inline: 20px;
   margin-inline-start: auto;
+}
+.disco-delete-controls .ant-btn:disabled {
+  border-color: color-mix(in srgb, var(--ant-color-error) 55%, transparent);
 }
 
 .disco-agent-edit-avatar-row {
@@ -84,6 +142,9 @@
   background: var(--ant-color-fill-quaternary);
 }
 
+.disco-agent-edit-avatar-row .ant-avatar {
+  font-size: 40px;
+}
 .disco-agent-edit-avatar-row > div {
   display: grid;
   min-width: 0;
@@ -267,22 +328,71 @@
   overflow-wrap: anywhere;
 }
 .disco-basic-reader {
+  box-sizing: border-box;
+  min-height: 100%;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 20px 16px;
+  grid-template-rows: auto 1fr auto;
   align-items: center;
+  column-gap: var(--profile-inset);
+  padding-top: var(--profile-inset);
+  grid-template-columns: 0 auto minmax(0, 1fr) auto 0;
 }
 .disco-basic-reader dl {
   margin: 0;
 }
+.disco-basic-reader dt {
+  font-size: 16px;
+  margin: 0 0 4px;
+  color: var(--ant-color-text-secondary);
+}
+.disco-basic-reader dd,
+.disco-document-summary {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
 .disco-basic-reader .disco-basic-summary {
-  grid-column: 1 / -1;
-  border-top: 1px solid var(--ant-color-border-secondary);
-  padding-top: 18px;
+  grid-column: 2 / -2;
+  align-self: start;
+  display: grid;
+  grid-template-columns: 20% minmax(0, 1fr);
+  margin-top: var(--profile-inset);
+  padding-block: var(--profile-inset) 12px;
+  border-top: 1px solid var(--profile-divider);
+}
+.disco-basic-reader .disco-basic-summary dt {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.8;
+  color: color-mix(in srgb, var(--ant-color-text) 65%, var(--ant-color-primary));
+}
+.disco-basic-reader .disco-basic-summary dd {
+  padding-inline-start: 5%;
+  border-inline-start: 1px solid var(--profile-divider);
+  font-size: 18px;
+}
+.disco-basic-reader .ant-btn {
+  font-size: 16px;
 }
 .disco-basic-reader .ant-avatar {
-  font-size: 34px;
+  grid-column: 2;
+  width: 108px;
+  height: 108px;
+  font-size: 58px;
+  background: var(--ant-color-fill-secondary);
 }
+.disco-profile-waves {
+  display: block;
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: 100%;
+  height: clamp(40px, calc(var(--disco-effective-vh, 100dvh) - 436px), 112px);
+  color: var(--ant-color-primary);
+  pointer-events: none;
+}
+
 .disco-agent-edit-modal
   :is(.disco-document-reader, .memory-scroll article)
   .markdown-content
@@ -297,22 +407,57 @@
   > :first-child {
   margin-top: 0;
 }
-.disco-basic-reader dt {
-  font-size: 13px;
-  margin: 0 0 4px;
-  color: var(--ant-color-text-secondary);
-}
-.disco-basic-reader dd,
-.disco-document-summary {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.8;
-  white-space: pre-wrap;
-}
 .disco-basic-reader dl:not(.disco-basic-summary) dd {
   font-weight: 600;
-  font-size: 18px;
-  line-height: 1.45;
+  font-size: 29px;
+  line-height: 1.4;
+}
+@container (max-width: 560px) {
+  .disco-basic-reader,
+  .disco-delete-heading {
+    column-gap: 12px;
+  }
+  .disco-basic-reader .ant-avatar,
+  .disco-delete-heading .ant-avatar {
+    width: 56px;
+    height: 56px;
+    font-size: 30px;
+  }
+  .disco-basic-reader dl:not(.disco-basic-summary) dd,
+  .disco-delete-heading h4.ant-typography {
+    font-size: 18px;
+  }
+  .disco-basic-reader dl:first-of-type dt {
+    font-size: 13px;
+  }
+  .disco-basic-reader .disco-basic-summary {
+    display: block;
+  }
+  .disco-basic-reader .disco-basic-summary dt {
+    font-size: 16px;
+  }
+  .disco-basic-reader .disco-basic-summary dd {
+    border: 0;
+    padding: 8px 0 0;
+    font-size: 15px;
+  }
+  .disco-delete-heading .disco-delete-warning.ant-typography,
+  .disco-delete-label,
+  .disco-basic-reader .ant-btn {
+    font-size: 14px;
+  }
+  .disco-basic-reader .ant-btn {
+    padding-inline: 4px;
+  }
+  .disco-delete-heading {
+    align-items: start;
+  }
+  .disco-delete-controls > .ant-btn {
+    width: 100%;
+  }
+  .disco-profile-waves {
+    height: 68px;
+  }
 }
 
 .disco-document-reader {

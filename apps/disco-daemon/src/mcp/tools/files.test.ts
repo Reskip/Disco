@@ -110,7 +110,7 @@ describe('Disco explicit file publication', () => {
       provenance: 'browser',
       expiresAt: null,
     });
-    expect(await readFile(source)).toEqual(image);
+    expect((await readFile(source)).equals(image)).toBe(true);
     expect(await store.cleanupExpired({ tenantId: owner.tenantId }, new Date('2100-01-01'))).toBe(
       0
     );

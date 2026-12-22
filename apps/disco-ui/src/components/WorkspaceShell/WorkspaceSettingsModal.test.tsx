@@ -213,15 +213,17 @@ describe('WorkspaceSettingsModal', () => {
       </AntApp>
     );
 
-    expect(screen.getByRole('tab', { name: /个人资料/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /模型与思考/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /界面/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /账号与安全/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Codex 连接/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /家庭账号/ })).toBeInTheDocument();
+    const tabs = screen.getAllByRole('tab');
+    const tab = (label: string) => {
+      const matching = tabs.filter((element) => element.textContent?.includes(label));
+      expect(matching).toHaveLength(1);
+      expect(matching[0]).toHaveAccessibleName(new RegExp(label));
+      return matching[0]!;
+    };
+    for (const label of ['个人资料', '界面', '家庭账号']) tab(label);
     expect(screen.getByRole('combobox', { name: '设置页面' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: /模型与思考/ }));
+    fireEvent.click(tab('模型与思考'));
     await waitFor(() =>
       expect(screen.getByTestId('default-model-value')).toHaveTextContent('gpt-5.6-sol')
     );
@@ -231,13 +233,13 @@ describe('WorkspaceSettingsModal', () => {
       screen.getByText('仅用于之后新建的对话。已有对话可在输入区单独调整。')
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: /账号与安全/ }));
+    fireEvent.click(tab('账号与安全'));
     expect(screen.getByLabelText('新密码')).toBeDisabled();
     expect(screen.queryByText('共享 Codex 连接')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '编辑登录密码' }));
     expect(screen.getByLabelText('新密码')).toBeEnabled();
 
-    fireEvent.click(screen.getByRole('tab', { name: /Codex 连接/ }));
+    fireEvent.click(tab('Codex 连接'));
     expect(await screen.findByText('共享 Codex 连接')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '设备码登录' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '导入 auth.json' })).toBeInTheDocument();

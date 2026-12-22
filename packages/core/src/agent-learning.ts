@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { MEMORY_CONTEXT_LIMIT, memoryBlock, parseMemory } from './agent-memory.js';
+import type { parseMemory } from './agent-memory.js';
 import type { MemoryDecision, ProfileSource } from './types/agent-capability.js';
 
 export const AGENT_LEARNING_PATH = '.disco/learning.json';
 // Recheck existing agents once when the admission and consolidation rules change.
-const MEMORY_REVIEW_POLICY = 2;
+const MEMORY_REVIEW_POLICY = 3;
 const MEMORY_REVIEW_INTERVAL_MS = 30 * 86400_000;
 
 export interface AgentMemoryDocument {
@@ -46,7 +46,6 @@ export type AgentLearningReviewResult = AgentLearningStatus & {
   reviewed?: boolean;
   nextCursor?: number;
   total?: number;
-  budget?: { used: number; limit: number; entryLimit: number };
   recall?: { topic: string; source: string; scope?: string; expiresAt?: string; content: string };
   topics?: { id: string; topic: string; scope: string }[];
   applied?: number;
@@ -77,6 +76,7 @@ interface LearningReview {
   memoryDecision: string;
   skillDecision: string;
   deferReason?: string;
+  deferredFingerprint?: string;
 }
 
 interface LearningState {
@@ -92,7 +92,6 @@ interface LearningState {
 export interface AgentLearningStatus {
   fingerprint: string;
   pendingUpdates: number;
-  memoryCharacters: number;
   organizationDue: boolean;
   reviews: LearningReview[];
 }
@@ -150,11 +149,6 @@ export function getAgentLearningStatus(
 
 function statusFor(state: LearningState, memories: AgentMemoryDocument[]): AgentLearningStatus {
   const fingerprint = agentMemoryFingerprint(memories);
-  // Match runtime titles, provenance and spacing. Reuse already parsed files.
-  const memoryCharacters = memories.reduce((total, memory, i) => {
-    const item = memory.record ?? parseMemory(memory.content, memory.relativePath);
-    return total + memoryBlock(item.topic, item).length + (i ? 2 : 0);
-  }, 0);
   // Old workspaces and direct file edits also participate, without needing migration.
   const pendingUpdates = state.observedFingerprint
     ? state.pendingUpdates + (state.observedFingerprint === fingerprint ? 0 : 1)
@@ -162,8 +156,7 @@ function statusFor(state: LearningState, memories: AgentMemoryDocument[]): Agent
   const last = Date.parse(state.organizedAt ?? '');
   const organizationDue =
     memories.length > 0 &&
-    (memoryCharacters > MEMORY_CONTEXT_LIMIT ||
-      state.reviewPolicy !== MEMORY_REVIEW_POLICY ||
+    (state.reviewPolicy !== MEMORY_REVIEW_POLICY ||
       !state.organizedFingerprint ||
       state.organizedFingerprint !== fingerprint ||
       !Number.isFinite(last) ||
@@ -172,7 +165,6 @@ function statusFor(state: LearningState, memories: AgentMemoryDocument[]): Agent
     organizationDue,
     fingerprint,
     pendingUpdates,
-    memoryCharacters,
     reviews: state.reviews,
   };
 }
@@ -225,7 +217,14 @@ export function completeAgentLearningReview(options: {
       completedAt,
       memoryDecision: input.memoryDecision.trim(),
       skillDecision: input.skillDecision.trim(),
-      ...(input.deferReason?.trim() ? { deferReason: input.deferReason.trim() } : {}),
+      ...(input.deferReason?.trim()
+        ? {
+            deferReason: input.deferReason.trim(),
+            ...(input.fingerprint === status.fingerprint
+              ? { deferredFingerprint: status.fingerprint }
+              : {}),
+          }
+        : {}),
     },
   ].slice(-64);
   writeState(workspace, state);

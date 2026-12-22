@@ -1,5 +1,5 @@
 import { DISCO_MCP_METHOD_NAMES } from '@disco/core';
-import { type AgentLearningStatus, MEMORY_CONTEXT_LIMIT } from '@disco/core/agent-runtime';
+import type { AgentLearningStatus } from '@disco/core/agent-runtime';
 import type { TokenUsage } from '../../types/token-usage.js';
 import type { CodexStreamEvent } from './prompt-service.js';
 
@@ -7,7 +7,7 @@ export function buildAgentLearningInstruction(taskId?: string): string {
   return `## 主动学习
 
 先判断这条信息能否改变以后的选择或行动。不会就不记。角色、长期分工和行为边界归核心设定。只有稳定偏好、持续约定和必要的个人事实归记忆。临时行程、交接材料、附件和文件索引、操作史、教程、版本日志留在原会话，追溯细节时主动检索本账号原会话。
-普通问答直接作答，不主动翻阅旧库或提交空复盘。用户明确表达的稳定偏好、约定、设定、纠正或撤回应当轮处理。仅在有这类变化时用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="inspect"）读完所有页。按对象、适用任务、时间和证据比较语义，合并同义项，用自己的话直接写现行做法，分段写例外。持续约定保留完整触发条件、动作、目标、核验及例外。不转述历史，不追加。对照预算先精简，旧条优先 decisions，确有新主题才用 ${DISCO_MCP_METHOD_NAMES.agentMemorySave} 新建。纠正携带 expectedUpdatedAt 更新，引用本轮完整原句。尊重停用和删除，推断不能覆盖明确要求，权限和冲突标 sensitive。profileDecisions 提完整设定，原约束保留，旧记忆迁入标 fromMemories，混合时 remaining 保留其余内容。
+普通问答直接作答，不主动翻阅旧库或提交空复盘。用户明确表达的稳定偏好、约定、设定、纠正或撤回应当轮处理。仅在有这类变化时用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="inspect"）读完所有页。按对象、适用任务、时间和证据比较语义，合并同义项，用自己的话直接写现行做法，分段写例外。持续约定保留完整触发条件、动作、目标、核验及例外。不转述历史，不追加。旧条优先 decisions，确有新主题才用 ${DISCO_MCP_METHOD_NAMES.agentMemorySave} 新建。纠正携带 expectedUpdatedAt 更新，引用本轮完整原句。尊重停用和删除，推断不能覆盖明确要求，权限和冲突标 sensitive。profileDecisions 提完整设定，原约束保留，旧记忆迁入标 fromMemories，混合时 remaining 保留其余内容。
 
 复杂任务、排错或重复流程中，可复用方法得到实际验证后，用 ${DISCO_MCP_METHOD_NAMES.skillsInstall} 保存或更新技能，优先完善已有技能，勿启用停用项。generatedByAgent=true，默认仅当前智能体。写明条件、步骤、验证、常见失败和边界。排除普通问答、流水账、私人事实和未验证方法。
 ${taskId ? `本轮 taskId：${taskId}。有学习价值或复杂任务结束前，调用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="complete"），分别说明记忆与技能的评估结果。` : ''}
@@ -15,6 +15,10 @@ ${taskId ? `本轮 taskId：${taskId}。有学习价值或复杂任务结束前�
 
 只读、不要记录或暂停学习时不持久化。无需交付文件仅限制交付。学习不得触发外部操作、凑数或重复汇报日志。`;
 }
+
+// A rejected rewrite must not cost a full reread on every ordinary turn.
+// New or corrected memories automatically change the fingerprint.
+const RETRY_DELAY_MS = 60 * 60_000;
 
 export function shouldSupplementAgentReview(
   prompt: string,
@@ -26,6 +30,15 @@ export function shouldSupplementAgentReview(
   if (
     /(只读|read[- ]only|不要.{0,12}(记录|保存|记住)|别.{0,8}(记录|保存|记住)|do not (remember|save))/iu.test(
       prompt
+    )
+  )
+    return false;
+  if (
+    status.organizationDue &&
+    status.reviews.some(
+      (review) =>
+        review.deferredFingerprint === status.fingerprint &&
+        Date.now() - Date.parse(review.completedAt) < RETRY_DELAY_MS
     )
   )
     return false;
@@ -72,6 +85,7 @@ export async function* withAgentLearningReview(options: {
     signal: AbortSignal,
     account: (usage: TokenUsage) => void
   ) => Promise<void>;
+  deferConsolidation?: (taskId: string, fingerprint: string) => Promise<void>;
   stopped: () => boolean;
   onReviewStart?: () => void;
   onReviewEnd?: () => void;
@@ -110,10 +124,7 @@ export async function* withAgentLearningReview(options: {
       return;
     if (options.stopped() || options.abortController?.signal.aborted) return;
     options.abortController?.signal.addEventListener('abort', abort, { once: true });
-    const isolated =
-      status.organizationDue &&
-      status.memoryCharacters > MEMORY_CONTEXT_LIMIT &&
-      options.consolidate;
+    const isolated = status.organizationDue && options.consolidate;
     options.onReviewStart?.();
     timeout = setTimeout(
       () => {
@@ -135,6 +146,15 @@ export async function* withAgentLearningReview(options: {
         await isolated(options.taskId, status.fingerprint, controller.signal, (stats) => {
           spent = combinedUsage(spent, stats);
         });
+      } catch (error) {
+        if (
+          !options.stopped() &&
+          !options.abortController?.signal.aborted &&
+          !options.wasReviewSteered?.()
+        ) {
+          await options.deferConsolidation?.(options.taskId, status.fingerprint);
+        }
+        throw error;
       } finally {
         if (spent)
           yield { type: 'complete', threadId, content: [], usage: combinedUsage(usage, spent) };

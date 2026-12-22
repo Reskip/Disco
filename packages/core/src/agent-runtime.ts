@@ -11,13 +11,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { type AgentLearningStatus, getAgentLearningStatus } from './agent-learning.js';
-import {
-  MEMORY_CONTEXT_LIMIT,
-  memoryAvailable,
-  memoryBlock,
-  parseMemory,
-  preferenceBlock,
-} from './agent-memory.js';
+import { memoryAvailable, memoryBlock, parseMemory, preferenceBlock } from './agent-memory.js';
 import {
   type DiscoAgentProfile,
   normalizeDiscoAgentProfile,
@@ -271,33 +265,9 @@ function renderMemoryContext(
   preferences: string,
   memories: ReturnType<typeof readDiscoAgentMemories>
 ) {
-  // Small, explicit standing instructions come first even in a legacy workspace
-  // full of imported notes. Never slice through a condition or an exception.
-  const candidates = memories.map(({ record }) => {
-    const explicit = record.source === 'user-explicit';
-    const recurring =
-      /每次|每当|每逢|一律|务必|每(?:日|周|月)|之后|完成后|whenever|every time|always/iu.test(
-        record.body
-      );
-    return {
-      text: memoryBlock(record.topic, record),
-      priority: explicit ? (recurring ? 0 : 1) : 2,
-    };
-  });
-  if (preferences) candidates.push({ text: preferenceBlock(preferences), priority: 1 });
-  candidates.sort((a, b) => a.priority - b.priority || a.text.length - b.text.length);
-  const note =
-    '部分旧记忆超出预算。仅在具体任务涉及个人约定时，用 disco_agent_learning_review 的 recall 查目录，按 targetId 读取相关条件和例外。';
-  const overflow = candidates.reduce((n, x) => n + x.text.length + 2, -2) > MEMORY_CONTEXT_LIMIT;
-  const parts: string[] = [];
-  let remaining = MEMORY_CONTEXT_LIMIT - (overflow ? note.length + 2 : 0);
-  for (const { text } of candidates) {
-    const cost = text.length + (parts.length ? 2 : 0);
-    if (cost > remaining) continue;
-    parts.push(text);
-    remaining -= cost;
-  }
-  if (overflow) parts.push(note);
+  // Eligibility is decided by state, never by document size or a cached brief.
+  const parts = memories.map(({ record }) => memoryBlock(record.topic, record));
+  if (preferences) parts.unshift(preferenceBlock(preferences));
   return parts.join('\n\n') || '尚未记录。';
 }
 
@@ -420,7 +390,7 @@ export function prepareDiscoAgentRuntimeContext(options: {
   // Clock transitions invalidate preload even if files did not change.
   const cacheKey = createHash('sha256')
     .update(
-      'memory-v6-' +
+      'memory-v7-' +
         sourceFingerprint +
         '-' +
         learning.fingerprint +

@@ -156,8 +156,6 @@ describe('agent learning lifecycle', () => {
       `# 长期记录\n${'甲'.repeat(12_001)}`
     );
     expect(readDiscoAgentLearningStatus(root).organizationDue).toBe(true);
-    // Older versions could mark an untouched oversized collection as complete.
-    expect(review(root).organizationDue).toBe(true);
     const result = completeAgentLearningReview({
       workspace: root,
       memories: readDiscoAgentMemories(root),
@@ -168,9 +166,15 @@ describe('agent learning lifecycle', () => {
         memoryDecision: '待核对',
         skillDecision: '无',
         deferReason: '来源冲突需要核实',
+        fingerprint: readDiscoAgentLearningStatus(root).fingerprint,
       },
     });
     expect(result.organizationDue).toBe(true);
+    expect(readDiscoAgentLearningStatus(root).reviews.at(-1)?.deferredFingerprint).toEqual(
+      result.fingerprint
+    );
     expect(result.reviews.find((x) => x.taskId === 't')?.deferReason).toContain('冲突');
+    expect(review(root).organizationDue).toBe(false);
+    expect(readDiscoAgentLearningStatus(root).organizationDue).toBe(false);
   });
 });

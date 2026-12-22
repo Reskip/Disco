@@ -1642,6 +1642,23 @@ export class CodexPromptService {
           controller,
           onActivity
         ),
+      deferConsolidation: async (taskId, fingerprint) => {
+        const session = await this.sessionsRepo.findById(sessionId);
+        if (!session?.agent_id || !session.mcp_token) return;
+        const review = sessionReview(
+          await getDaemonUrl(),
+          session.mcp_token,
+          AbortSignal.timeout(3000)
+        );
+        await review({
+          phase: 'complete',
+          taskId,
+          fingerprint,
+          memoryDecision: '本次未完成旧记忆整理，原文保留。',
+          skillDecision: '此次未新增技能。',
+          deferReason: '整理未能通过检查或完成，稍后重试。',
+        });
+      },
       consolidate: async (id, fingerprint, signal, account) => {
         const session = await this.sessionsRepo.findById(sessionId);
         if (!session?.agent_id || !session.mcp_token || !session.working_directory)

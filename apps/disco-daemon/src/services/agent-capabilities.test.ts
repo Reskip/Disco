@@ -740,7 +740,7 @@ describe('按证据整理记忆', () => {
         },
         mcp
       );
-    expect(context()).not.toContain('先先先');
+    expect(context()).toContain(rule);
     const catalog = await recall();
     expect(catalog.topics?.map((x) => x.id)).toContain(a.id);
     const head = await recall(a.id, catalog.fingerprint);
@@ -753,14 +753,11 @@ describe('按证据整理记忆', () => {
     await expect(recall(a.id, (await recall()).fingerprint)).rejects.toThrow(/不可用/);
   });
 
-  it('budgets the proposed batch and rejects logs without truncating previous rules', async () => {
+  it('allows long new and updated rules while rejecting duplicate text and dialogue logs', async () => {
     const { add, inspect, service, mcp, complete, items } = await setup();
     const legacy = await add('旧规则', '旧'.repeat(2600));
     const snap = await inspect();
-    expect(snap.budget?.used).toBeGreaterThan(2400);
-    await expect(complete(snap.fingerprint, [legacy.id], [])).rejects.toThrow(/合计/);
-    expect((await inspect()).organizationDue).toBe(true);
-    const save = (content: string) =>
+    const save = (content: string, fingerprint = snap.fingerprint) =>
       service.create(
         {
           kind: 'memory',
@@ -769,12 +766,10 @@ describe('按证据整理记忆', () => {
           topic: '交付',
           reason: '独立的交付偏好',
           content,
-          fingerprint: snap.fingerprint,
+          fingerprint,
         },
         mcp
       );
-    await expect(save('使用 PDF。')).rejects.toThrow(/合计/);
-    await expect(save('长'.repeat(601))).rejects.toThrow(/600/);
     await expect(save('用户说要纯文本。用户又说要保留页码。')).rejects.toThrow(/现行做法/);
     await expect(
       save('文稿校对以后始终保留交付版本的页码。\n\n文稿校对以后始终保留交付版本的页码。')
@@ -788,7 +783,9 @@ describe('按证据整理记忆', () => {
       )
     ).toMatchObject({ applied: 1 });
     const fresh = await inspect();
-    expect(fresh.budget?.used).toBeLessThan(600);
+    const body = '长'.repeat(3000) + '交付前检查页码。';
+    await save(body, fresh.fingerprint);
+    expect((await items()).some((x) => x.memory?.body === body)).toBe(true);
     expect(fresh.memories?.[0]?.content).toBe('打印时保留页码。');
   });
   it('does not turn a fragment of a correction or a negated brief into a rule', async () => {
@@ -861,9 +858,11 @@ describe('按证据整理记忆', () => {
     );
     expect(result.applied).toBe(2);
     expect(context()).not.toContain('课程笔记');
-    expect(context()).not.toMatch(/三栏图表|八月课程|使用了七列/);
+    expect(context()).not.toMatch(/三栏图表|八月课程/);
+    expect(context()).toContain('先检查字段。旧版使用了七列。');
     await add('周末', '不安排会议。');
-    expect(context()).not.toMatch(/三栏图表|八月课程|使用了七列/);
+    expect(context()).not.toMatch(/三栏图表|八月课程/);
+    expect(context()).toContain('先检查字段。旧版使用了七列。');
     await service.patch(b.id, { enabled: false }, p);
     expect(context()).not.toContain('课程笔记');
     await service.remove(c.id, p);
@@ -941,15 +940,8 @@ describe('按证据整理记忆', () => {
         mcp
       )
     ).rejects.toThrow(/不能覆盖/);
-    await expect(service.create(data, mcp)).rejects.toThrow(/合计/);
-    await complete(
-      first.fingerprint,
-      [a.id, b.id],
-      [{ id: b.id, action: 'revise', content: '先核验。', reason: '提炼' }]
-    );
-    const compact = { ...data, fingerprint: (await inspect()).fingerprint };
-    await service.create(compact, mcp);
-    await expect(service.create(compact, mcp)).rejects.toThrow(/变化/);
+    await service.create(data, mcp);
+    await expect(service.create(data, mcp)).rejects.toThrow(/变化/);
     expect(await items()).toHaveLength(3);
     await service.patch(b.id, { enabled: false }, p);
     const last = await inspect();

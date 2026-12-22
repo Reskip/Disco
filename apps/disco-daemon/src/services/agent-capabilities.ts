@@ -61,12 +61,10 @@ import type {
 import { evidenceBatch, evidenceHash } from '../knowledge/evidence-plan.js';
 import {
   type Change,
-  checkMemoryBudget,
   decorate,
   type Journal,
   key,
   manual,
-  memoryBudget,
   memoryItems,
   planDecisions,
   planProfileMoves,
@@ -277,8 +275,6 @@ function upsertAgentMemory(
   const entries = currentAgentEntries(agent, log);
   const items = memoryItems(entries);
   const plan = planWrite(items, input, log, automated, prompt);
-  if (automated)
-    checkMemoryBudget(entries, plan.edit ? [plan.edit] : [], { created: plan.newText });
   if (plan.item) {
     if (plan.edit) {
       if (automated && log.dismissed.includes(plan.edit.id))
@@ -701,7 +697,6 @@ export function applyLearning(
       after: profileDocument(profile, entry.profile.field, content),
     });
   }
-  checkMemoryBudget(entries, [...automatic, ...moves], { complete: true });
   // Transfers depend on their new profile, so don't offer a partial memory-only undo.
   if (automatic.length || writes.length)
     commit(agent, log, [...automatic, ...moves], writes, automatic);
@@ -894,7 +889,6 @@ export class AgentCapabilitiesService {
       return {
         ...status,
         reviews: [],
-        budget: memoryBudget(entries),
         memories: page,
         inventory,
         profiles:

@@ -154,14 +154,16 @@ describe('Disco agent runtime preload', () => {
     expect(snapshot.content).not.toContain('耐心、简洁');
   });
 
-  it('budgets complete rules, favors standing obligations over bulky legacy data, and drops reference indexes', () => {
+  it('loads all enabled rules including long documents and exceptions, without reference indexes', () => {
     const { agentWorkspace, sessionWorkspace } = fixture();
     const save = (name: string, body: string, status = 'active') =>
       writeFileSync(
         path.join(agentWorkspace, '.disco', 'memory', name + '.md'),
         `---\ntopic: ${name}\nsource: user-explicit\nstatus: ${status}\n---\n${body}`
       );
-    save('old', '旧记录'.repeat(5000) + '结尾条件');
+    const whole =
+      '起始条件' + '旧记录'.repeat(5000) + '中间例外' + '记录'.repeat(6500) + '结尾条件';
+    save('old', whole);
     save('材料索引', '附件清单', 'reference');
     const rule = '每次核对文稿后更新目录。草稿除外。保存后复查。';
     save('约定', rule);
@@ -170,12 +172,12 @@ describe('Disco agent runtime preload', () => {
       prepareDiscoAgentRuntimeContext({ agentWorkspace, sessionWorkspace }).content;
     for (const content of [preload(), preload()]) {
       const memory = content.split('## 已启用长期记忆')[1]?.split('## 已启用技能')[0]?.trim();
-      expect(memory?.length).toBeLessThanOrEqual(2400);
+      expect(memory).toContain(whole);
       expect(memory).toContain(rule);
-      expect(memory).toContain('recall');
+      expect(memory?.match(/### other\d+\n/gu)).toHaveLength(100);
       expect(content).toContain('旧记忆由系统在回复后另行整理');
       expect(content).not.toContain('本轮结束前核对全部有效记忆');
-      expect(memory).not.toMatch(/旧记录|材料索引|附件清单|结尾条件/);
+      expect(memory).not.toMatch(/材料索引|附件清单|超出预算/);
     }
     save('约定', rule, 'archived');
     expect(preload()).not.toContain(rule);

@@ -1,14 +1,4 @@
-import {
-  MEMORY_CONTEXT_LIMIT,
-  MEMORY_ENTRY_LIMIT,
-  memoryAvailable,
-  memoryBlock,
-  memoryField,
-  memoryHash,
-  memoryProvenance,
-  parseMemory,
-  preferenceBlock,
-} from '@disco/core/agent-runtime';
+import { memoryField, memoryHash, memoryProvenance, parseMemory } from '@disco/core/agent-runtime';
 import { BadRequest } from '@disco/core/feathers';
 import type {
   AgentCapabilityEntry,
@@ -59,8 +49,7 @@ function directStatement(prompt: string, quote: string | undefined) {
   );
 }
 function title(value: string) {
-  if (!value.trim() || /[\r\n]/u.test(value) || value.length > 120)
-    throw new BadRequest('请填写简短的单行标题');
+  if (!value.trim() || /[\r\n]/u.test(value)) throw new BadRequest('请填写简短的单行标题');
   return value.trim();
 }
 function date(value?: string | null) {
@@ -94,8 +83,7 @@ export function formatRecord(options: {
   const topic = title(options.topic);
   const body = comparable(options.body);
   if (!body || body === '尚未记录。') throw new BadRequest('记忆正文不能为空');
-  if (options.scope.length > 500 || /[\r\n]/u.test(options.scope))
-    throw new BadRequest('请简要填写适用范围');
+  if (/[\r\n]/u.test(options.scope)) throw new BadRequest('请简要填写适用范围');
   const expiresAt = date(options.expiresAt);
   const confidence =
     options.confidence ??
@@ -147,7 +135,6 @@ export function formatRecord(options: {
     body,
     '',
   ].join('\n');
-  if (Buffer.byteLength(text) > 512 * 1024) throw new BadRequest('记忆过长，请精简正文或拆分资料');
   return text;
 }
 export function change(reason: string, edits: Change['edits']): Change {
@@ -163,50 +150,7 @@ export function change(reason: string, edits: Change['edits']): Change {
 export function memoryItems(entries: AgentCapabilityEntry[]): Item[] {
   return entries.filter((item): item is Item => item.kind === 'memory' && Boolean(item.memory));
 }
-// Validate the final batch, so merging can make room before another rule grows.
-// Only a complete review must fit in full. An individual correction can still reduce legacy excess.
-export function memoryBudget(
-  entries: AgentCapabilityEntry[],
-  edits: Change[] = [],
-  created?: string
-) {
-  const changes = new Map(edits.flatMap((c) => c.edits.map((x) => [x.id, x.after] as const)));
-  const costs: number[] = [];
-  const add = (text: string) => {
-    const record = parseMemory(text, '');
-    if (memoryAvailable(record)) costs.push(memoryBlock(record.topic, record).length);
-  };
-  const pref = entries.find((e) => e.enabled && e.profile?.field === 'user_preferences')?.profile
-    ?.body;
-  if (pref) costs.push(preferenceBlock(pref).length);
-  for (const x of memoryItems(entries)) {
-    if (!x.enabled) continue;
-    const next = changes.get(x.id);
-    if (next) add(next);
-    else if (memoryAvailable(x.memory)) costs.push(memoryBlock(x.name, x.memory).length);
-  }
-  if (created) add(created);
-  const used = costs.reduce((n, cost) => n + cost, 0) + Math.max(0, costs.length - 1) * 2;
-  return { used, limit: MEMORY_CONTEXT_LIMIT, entryLimit: MEMORY_ENTRY_LIMIT };
-}
-
-export function checkMemoryBudget(
-  entries: AgentCapabilityEntry[],
-  edits: Change[],
-  { created, complete }: { created?: string; complete?: boolean } = {}
-) {
-  const { used, limit } = memoryBudget(entries, edits, created);
-  if (used > limit && (complete || used > memoryBudget(entries).used))
-    throw new BadRequest(
-      `常驻记忆合计 ${used} 字符，上限 ${limit}。先归并旧条目或精简正文，保留适用条件和例外。未写入。`
-    );
-}
-
-function checkSummary(text: string, previous = '') {
-  if (text.length > MEMORY_ENTRY_LIMIT && text.length >= previous.length)
-    throw new BadRequest(
-      `自动记忆每条最多 ${MEMORY_ENTRY_LIMIT} 字符。只写影响以后做法的规则，细节留在原会话。`
-    );
+function checkSummary(text: string) {
   const paragraphs = text
     .split(/\n+/u)
     .map(key)
@@ -325,7 +269,7 @@ export function planProfileMoves(
     const body = remaining?.trim();
     if (remaining !== undefined && (!body || body === m.body))
       throw new BadRequest('请提供拆分后的独立记忆，整条转入时省略剩余正文。');
-    if (body) checkSummary(body, m.body);
+    if (body) checkSummary(body);
     const name = body && topic ? topic.trim() : item.name;
     const after = formatRecord({
       item,
@@ -422,7 +366,7 @@ export function planDecisions(
       skipped++;
       continue;
     }
-    if (use === 'active' && body !== m.body) checkSummary(body, m.body);
+    if (use === 'active' && body !== m.body) checkSummary(body);
     const base = { task: task.id, session: task.session, operation: d.action, quote };
     const after = formatRecord({
       ...base,

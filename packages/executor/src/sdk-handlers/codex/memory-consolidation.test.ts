@@ -8,11 +8,9 @@ import {
 
 const meta = {
   organizationDue: true,
-  memoryCharacters: 12000,
   pendingUpdates: 1,
   fingerprint: 'old',
   reviews: [],
-  budget: { used: 60, limit: 2400, entryLimit: 600 },
   total: 2,
 };
 const item = {
@@ -61,51 +59,55 @@ describe('one-pass reading of imported memories', () => {
       ],
     });
   });
-  it('keeps incomplete, repeated, cross-source or oversized plans out of the live library', async () => {
+  it('keeps incomplete, repeated, cross-source plans out of the live library', async () => {
     const snap = await get();
     for (const groups of [
       [retire],
       [retire, retire],
       [retire, { ...retire, sources: [2] }],
       [{ ...decision, action: 'merge', sources: [1, 2] }],
-      [{ ...decision, body: 'x'.repeat(601) }, retire],
+      [{ ...decision, body: '' }, retire],
     ])
       expect(() => reviewedPlan(snap, JSON.stringify({ groups }))).toThrow();
     await expect(readReview(async () => pages[0]!, 'task', 'new')).rejects.toThrow();
     await expect(readReview(async () => pages[0]!, 'task', 'old')).rejects.toThrow();
   });
-  it('checks the actual formatted cost of keep, including fixed preferences, before writing', async () => {
-    const snap = await get();
-    const keep = { ...retire, action: 'keep', sources: [2] };
-    const output = JSON.stringify({ groups: [retire, keep] });
-    const min = '（用户明确）\n### 材料\n\n原有规则'.length;
-    snap.budget.limit = min;
-    snap.budget.used = 0;
-    expect(reviewedPlan(snap, output).decisions).toHaveLength(1);
-    snap.budget.limit--;
-    expect(() => reviewedPlan(snap, output)).toThrow(/budget/);
-    snap.budget.limit = 80;
-    snap.budget.used = 160;
-    expect(() => reviewedPlan(snap, output)).toThrow(/budget/);
-  });
-  it('proofreads large revisions without repeating the archive and rejects a second oversized result', async () => {
-    const snap = await get();
-    snap.entries[0]!.body = '历史资料'.repeat(3000) + '\n核验字段 planned_timezone。';
-    snap.budget.used = 12060;
-    const big = JSON.stringify({ groups: [{ ...retire, action: 'keep' }, decision] });
-    const edited = JSON.stringify({ groups: [retire, decision] });
-    const edit = vi.fn(async (text: string) => (text.includes('这是终审') ? edited : big));
+  it('passes every source and the complete draft through the final review without clipping', async () => {
+    const long =
+      '开头保留。' + '甲'.repeat(90000) + '中间例外。' + '乙'.repeat(87000) + '末尾撤回。';
+    const final = '归纳后保留。' + '新'.repeat(3800) + '末尾只供核对。';
+    const snap = await readReview(
+      async ({ cursor }) =>
+        cursor
+          ? {
+              ...pages[1]!,
+              memories: [chunk(long.slice(170000)), chunk('原有规则')],
+            }
+          : { ...pages[0]!, memories: [chunk(long.slice(0, 170000))], nextCursor: 170000 },
+      'task',
+      'old'
+    );
+    const edited = JSON.stringify({ groups: [retire, { ...decision, body: final }] });
+    const edit = vi.fn(async (text: string) => {
+      expect(text).toContain(long);
+      expect(text).toContain('原有规则');
+      return edited;
+    });
     const result = await consolidateSnapshot(snap, edit);
-    expect(result.decisions).toHaveLength(2);
     expect(edit).toHaveBeenCalledTimes(2);
-    expect(edit.mock.calls[1]![0]).toContain('原有规则');
-    expect(edit.mock.calls[1]![0]).toContain('targetChars');
-    expect(edit.mock.calls[1]![0]).toContain('planned_timezone');
-    expect(edit.mock.calls[1]![0]).toContain('初稿超出上限');
-    expect(edit.mock.calls[1]![0]).not.toContain('历史资料'.repeat(200));
-    await expect(consolidateSnapshot(snap, async () => big)).rejects.toThrow(/budget/);
-    const small = vi.fn(async () => edited);
-    await consolidateSnapshot(await get(), small);
-    expect(small).toHaveBeenCalledOnce();
+    expect(edit.mock.calls[1]![0]).toContain(final);
+    expect(result.decisions?.[1]?.content).toBe(final);
+    expect(result.decisions).toHaveLength(2);
+    await expect(
+      consolidateSnapshot(
+        snap,
+        vi.fn().mockResolvedValueOnce(edited).mockResolvedValueOnce('{"groups":[]}')
+      )
+    ).rejects.toThrow(/Incomplete/);
+    const keep = vi.fn(async () =>
+      JSON.stringify({ groups: [1, 2].map((n) => ({ ...retire, action: 'keep', sources: [n] })) })
+    );
+    expect((await consolidateSnapshot(snap, keep)).decisions).toHaveLength(0);
+    expect(keep).toHaveBeenCalledOnce();
   });
 });

@@ -59,8 +59,7 @@ const preview = ({ name, memory: m }: Entry) =>
   (m.scope || readingText(name, m.brief || m.body))
     .replace(/^(?:#+|[-*>])\s*/gmu, '')
     .replace(/[*`]/gu, '')
-    .replace(/\s+/gu, ' ')
-    .slice(0, 90);
+    .replace(/\s+/gu, ' ');
 
 function Reader({
   entry,
@@ -177,7 +176,6 @@ function Reader({
                 id="memory-topic"
                 aria-label="记忆标题"
                 value={topic}
-                maxLength={120}
                 onChange={(e) => setTopic(e.target.value)}
               />
             </label>
@@ -187,7 +185,6 @@ function Reader({
                 id="memory-scope"
                 aria-label="适用范围"
                 value={scope}
-                maxLength={500}
                 placeholder="在哪些任务或条件下适用"
                 onChange={(e) => setScope(e.target.value)}
               />

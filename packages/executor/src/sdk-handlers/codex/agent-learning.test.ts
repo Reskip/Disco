@@ -6,7 +6,7 @@ import type { CodexStreamEvent } from './prompt-service.js';
 const status: AgentLearningStatus = {
   fingerprint: 'f',
   pendingUpdates: 0,
-  memoryCharacters: 0,
+
   organizationDue: false,
   reviews: [],
 };
@@ -109,7 +109,7 @@ describe('bounded end-of-task learning', () => {
 
   it('isolates an oversized backlog and bills the review even if nothing could be written', async () => {
     const { calls, config } = fixture({
-      learningStatus: { ...status, organizationDue: true, memoryCharacters: 47000 },
+      learningStatus: { ...status, organizationDue: true },
     });
     const isolate = vi.fn(
       async (
@@ -124,9 +124,16 @@ describe('bounded end-of-task learning', () => {
         throw new Error('invalid plan');
       }
     );
+    const deferConsolidation = vi.fn(async () => {});
     const result = await collect(
-      withAgentLearningReview({ ...config, prompt: '1+2', consolidate: isolate })
+      withAgentLearningReview({
+        ...config,
+        prompt: '1+2',
+        consolidate: isolate,
+        deferConsolidation,
+      })
     );
+    expect(deferConsolidation).toHaveBeenCalledWith('task-1', 'f');
     expect(result.at(-1)).toMatchObject({
       type: 'complete',
       threadId: 'thread-1',
@@ -136,6 +143,36 @@ describe('bounded end-of-task learning', () => {
     expect(calls).toHaveLength(1);
     await collect(withAgentLearningReview({ ...config, prompt: '只读', consolidate: isolate }));
     expect(isolate).toHaveBeenCalledOnce();
+  });
+
+  it('backs off unchanged failed rewrites but retries changed or older snapshots', async () => {
+    const attempt = {
+      taskId: 'previous',
+      sessionId: 's',
+      completedAt: new Date().toISOString(),
+      memoryDecision: '',
+      skillDecision: '',
+      deferReason: 'failed',
+      deferredFingerprint: 'f',
+    };
+    const pending = {
+      ...status,
+      organizationDue: true,
+
+      reviews: [attempt],
+    };
+    const isolate = vi.fn(async () => {});
+    for (const [fingerprint, ageMinutes] of [
+      ['f', 1],
+      ['new', 1],
+      ['f', 61],
+    ] as const) {
+      attempt.completedAt = new Date(Date.now() - ageMinutes * 60000).toISOString();
+      const { config } = fixture({ learningStatus: { ...pending, fingerprint } });
+      await collect(withAgentLearningReview({ ...config, prompt: '1+2', consolidate: isolate }));
+    }
+    expect(isolate.mock.calls).toHaveLength(2);
+    expect(isolate.mock.calls.map((call: unknown[]) => call[1])).toEqual(['new', 'f']);
   });
 
   it('does not learn after a failed or stopped turn', async () => {

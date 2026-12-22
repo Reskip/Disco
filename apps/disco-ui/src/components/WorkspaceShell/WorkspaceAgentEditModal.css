@@ -78,9 +78,14 @@
   font-size: 42px;
   background: var(--ant-color-fill-secondary);
 }
+.disco-basic-reader :where(dl:not(.disco-basic-summary)) dd,
+.disco-delete-heading h4.ant-typography {
+  font-size: var(--ant-font-size-heading-4);
+  font-weight: var(--ant-font-weight-strong);
+  line-height: 1.4;
+}
 .disco-delete-heading h4.ant-typography {
   margin: 0 0 7px;
-  font-size: 24px;
   overflow-wrap: anywhere;
 }
 .disco-delete-heading .anticon {
@@ -90,8 +95,8 @@
 .disco-delete-heading .disco-delete-warning.ant-typography {
   margin: 0;
   color: var(--ant-color-text-secondary);
-  font-size: 15px;
-  line-height: 1.75;
+  font-size: var(--ant-font-size);
+  line-height: var(--ant-line-height);
 }
 .disco-delete-label,
 .disco-delete-controls {
@@ -102,7 +107,6 @@
 }
 .disco-delete-label {
   padding-block: var(--profile-inset) 20px;
-  font-size: 15px;
 }
 .disco-delete-label .ant-typography {
   padding: 7px 12px;
@@ -118,13 +122,9 @@
 .disco-delete-controls .ant-input {
   flex: 1 1 260px;
   min-width: 0;
-  height: 44px;
   background: var(--ant-color-bg-container);
 }
 .disco-delete-controls .ant-btn {
-  height: 44px;
-  font-size: 15px;
-  padding-inline: 20px;
   margin-inline-start: auto;
 }
 .disco-delete-controls .ant-btn:disabled {
@@ -341,15 +341,13 @@
   margin: 0;
 }
 .disco-basic-reader dt {
-  font-size: 16px;
+  font-size: calc(var(--ant-font-size) - 1px);
   margin: 0 0 4px;
   color: var(--ant-color-text-secondary);
 }
 .disco-basic-reader dd,
 .disco-document-summary {
   margin: 0;
-  font-size: 15px;
-  line-height: 1.8;
   white-space: pre-wrap;
 }
 .disco-basic-reader .disco-basic-summary {
@@ -363,18 +361,16 @@
 }
 .disco-basic-reader .disco-basic-summary dt {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--ant-font-size-lg);
   font-weight: 500;
-  line-height: 1.8;
+  line-height: var(--ant-line-height);
   color: color-mix(in srgb, var(--ant-color-text) 65%, var(--ant-color-primary));
 }
 .disco-basic-reader .disco-basic-summary dd {
   padding-inline-start: 5%;
   border-inline-start: 1px solid var(--profile-divider);
-  font-size: 18px;
-}
-.disco-basic-reader .ant-btn {
-  font-size: 16px;
+  font-size: calc(var(--ant-font-size) + 1px);
+  line-height: 1.6;
 }
 .disco-basic-reader .ant-avatar {
   grid-column: 2;
@@ -407,11 +403,6 @@
   > :first-child {
   margin-top: 0;
 }
-.disco-basic-reader dl:not(.disco-basic-summary) dd {
-  font-weight: 600;
-  font-size: 29px;
-  line-height: 1.4;
-}
 @container (max-width: 560px) {
   .disco-basic-reader,
   .disco-delete-heading {
@@ -423,28 +414,19 @@
     height: 56px;
     font-size: 30px;
   }
-  .disco-basic-reader dl:not(.disco-basic-summary) dd,
-  .disco-delete-heading h4.ant-typography {
-    font-size: 18px;
-  }
-  .disco-basic-reader dl:first-of-type dt {
-    font-size: 13px;
-  }
   .disco-basic-reader .disco-basic-summary {
     display: block;
-  }
-  .disco-basic-reader .disco-basic-summary dt {
-    font-size: 16px;
   }
   .disco-basic-reader .disco-basic-summary dd {
     border: 0;
     padding: 8px 0 0;
-    font-size: 15px;
+    font-size: var(--ant-font-size-lg);
+    line-height: 1.5625;
   }
-  .disco-delete-heading .disco-delete-warning.ant-typography,
-  .disco-delete-label,
-  .disco-basic-reader .ant-btn {
-    font-size: 14px;
+  .disco-basic-reader .ant-btn,
+  .disco-delete-controls .ant-input,
+  .disco-delete-controls .ant-btn {
+    min-height: 44px;
   }
   .disco-basic-reader .ant-btn {
     padding-inline: 4px;
@@ -473,6 +455,8 @@
 }
 .disco-document-summary {
   margin-bottom: 14px;
+  font-size: calc(var(--ant-font-size) + 1px);
+  line-height: 1.8;
 }
 .disco-skill-summary {
   font-size: 13px;

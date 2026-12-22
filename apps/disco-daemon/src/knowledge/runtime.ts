@@ -206,6 +206,7 @@ export class KnowledgeRuntime {
   readonly engine?: OpenVikingClient;
   private managed = false;
   private readonly plans = new Map<string, Schedule>();
+  private readonly loadingPlans = new Map<string, Promise<Schedule>>();
   private readonly directoryDue = new Map<string, number>();
   private archiveReady = new Set<string>();
   private recoveredSummaryOwners = new Set<string>();
@@ -854,7 +855,38 @@ export class KnowledgeRuntime {
     if (cancel.status === 'rejected') throw cancel.reason;
   }
 
+  // The first authenticated visit and the background archive pass may race.
+  // Registration is cheap. Admission still waits for the owner's archive to be ready.
+  async ensureSchedule(owner: KnowledgeOwner): Promise<void> {
+    const key = ownerKey(owner);
+    if (
+      !this.managed ||
+      this.stopped ||
+      !this.settings.openviking?.summary ||
+      !this.engine ||
+      this.plans.has(key)
+    )
+      return;
+    await this.assertWritable(owner);
+    if (this.stopped) return;
+    await this.planFor(owner);
+    this.knownOwners.set(key, owner);
+  }
+
   private async planFor(owner: KnowledgeOwner) {
+    const key = ownerKey(owner);
+    const inflight = this.loadingPlans.get(key);
+    if (inflight) return inflight;
+    const pending = this.loadPlan(owner);
+    this.loadingPlans.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      this.loadingPlans.delete(key);
+    }
+  }
+
+  private async loadPlan(owner: KnowledgeOwner) {
     const key = ownerKey(owner);
     const known = this.plans.get(key);
     const row = await runWithTenantDatabaseScope(this.db, owner.tenantId, async (db) => {
@@ -943,7 +975,14 @@ export class KnowledgeRuntime {
       for (const owner of owners)
         this.observe({ tenantId: tenancy.static_tenant_id, userId: owner.id });
     }
+    // Register all owners before doing potentially lengthy per-owner imports.
     // required_from_auth mode discovers owners only through authenticated requests.
+    for (const owner of this.knownOwners.values()) {
+      if (this.stopped) break;
+      await this.ensureSchedule(owner).catch(() => {
+        // Deleted or temporarily read-only owners are handled by the sync pass.
+      });
+    }
     for (const owner of this.knownOwners.values()) {
       if (this.stopped) break;
       const state: NonNullable<KnowledgeLibraryStatus['sync']> = {
@@ -1327,8 +1366,7 @@ export class KnowledgeRuntime {
         this.dispatchingOwner = key;
         await this.checkingOwners.get(key);
         if (this.managed) {
-          // Only the archive pass provisions plans, after a successful sync.
-          if (!this.plans.has(key)) break;
+          if (!this.plans.has(key) || !this.archiveReady.has(key)) break;
           await this.planFor(owner);
           if (this.pausedFor(key) && !this.requestedOwners.has(key)) break;
         }

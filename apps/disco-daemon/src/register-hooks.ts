@@ -71,6 +71,7 @@ import {
   isTaskScopedExecutorRequest,
   requireExecutorRuntimeToken,
 } from './auth/executor-runtime-scope.js';
+import { isExecutorSessionTokenPayload } from './auth/executor-session-token.js';
 import type { MessagesServiceImpl, SessionsServiceImpl, TasksServiceImpl } from './declarations.js';
 import { rejectInConstrainedHa } from './ha-support.js';
 import {
@@ -78,6 +79,7 @@ import {
   protectExternalProviderFailureMetadata,
 } from './hooks/classify-missing-credential.js';
 import { validateMessageCreate } from './hooks/validate-message-create.js';
+import type { KnowledgeRuntime } from './knowledge/runtime.js';
 import { resolveForUserIdWithGate } from './oauth-auth-helpers.js';
 import { protectExternalPermissionMessageWrites } from './permissions/permission-message-boundary.js';
 import type { RedisRealtimeRuntime } from './realtime/redis-realtime.js';
@@ -1300,7 +1302,26 @@ export function registerHooks(ctx: RegisterHooksContext): void {
   app.service('schedules').hooks({
     before: {
       all: [requireAuth],
-      find: [scopeSchedulesToCaller()],
+      find: [
+        scopeSchedulesToCaller(),
+        async (context: HookContext) => {
+          const { provider, user, tenant, authentication } = context.params;
+          if (
+            !provider ||
+            !user?.user_id ||
+            user._isServiceAccount ||
+            !tenant?.tenant_id ||
+            isExecutorSessionTokenPayload(authentication?.payload)
+          )
+            return context;
+          const knowledge = app.get('knowledgeRuntime') as KnowledgeRuntime | undefined;
+          // A missing library must never make the user's other schedules unavailable.
+          await knowledge
+            ?.ensureSchedule({ tenantId: tenant.tenant_id, userId: user.user_id })
+            .catch(() => console.warn('[scheduler] 知识百科计划尚未就绪，将在下次同步时重试'));
+          return context;
+        },
+      ],
       get: [ensureScheduleLoaded(scheduleRepository), ensureScheduleRunsAsCaller()],
       create: [
         requireMinimumRole(ROLES.MEMBER, 'create schedules'),

@@ -1037,6 +1037,12 @@ describe('knowledge background synchronization', () => {
         value: { summarizeContent: ingest, index: vi.fn(), delete: vi.fn() },
       });
       runtime.start(new BackgroundSchedules());
+      await Promise.all([runtime.ensureSchedule(owner), runtime.ensureSchedule(owner)]);
+      const early = await repo.findAll({ created_by: primary.user_id });
+      expect(early).toHaveLength(1);
+      await runtime.runScheduledCheck(owner, early[0]!.schedule_id);
+      expect((await repo.findById(early[0]!.schedule_id))?.last_run_at).toBe(early[0]!.last_run_at);
+      expect(ingest).not.toHaveBeenCalled();
       await runtime.runOnce(false);
     };
     await append(await createSession(primary, '计划核验'), 0, '待整理会话');

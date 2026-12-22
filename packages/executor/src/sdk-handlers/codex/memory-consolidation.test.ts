@@ -35,13 +35,21 @@ const pages = [
 const get = () =>
   readReview(async ({ cursor }) => structuredClone(pages[cursor ? 1 : 0]!), 'task', 'old');
 const decision = {
+  personalBasis: 'standing_agreement',
   action: 'revise',
   sources: [2],
   reason: '归纳',
   title: '交付',
   body: '周末除外。',
 };
-const retire = { action: 'archive', sources: [1], reason: '资料', title: '', body: '' };
+const retire = {
+  personalBasis: 'reference',
+  action: 'archive',
+  sources: [1],
+  reason: '资料',
+  title: '',
+  body: '',
+};
 
 describe('one-pass reading of imported memories', () => {
   it('joins split sources once and submits only known IDs to the existing review', async () => {
@@ -70,6 +78,7 @@ describe('one-pass reading of imported memories', () => {
       [retire, { ...retire, sources: [2] }],
       [{ ...decision, action: 'merge', sources: [1, 2] }],
       [{ ...decision, body: '' }, retire],
+      [retire, { ...decision, personalBasis: 'reference' }],
     ])
       await expect(
         consolidateSnapshot(snap, async () => JSON.stringify({ groups }))
@@ -146,7 +155,14 @@ describe('one-pass reading of imported memories', () => {
       )
     ).rejects.toThrow(/复核未通过/);
     const keep = vi.fn(async () =>
-      JSON.stringify({ groups: [1, 2].map((n) => ({ ...retire, action: 'keep', sources: [n] })) })
+      JSON.stringify({
+        groups: [1, 2].map((n) => ({
+          ...retire,
+          personalBasis: 'preference',
+          action: 'keep',
+          sources: [n],
+        })),
+      })
     );
     expect((await consolidateSnapshot(snap, keep)).decisions).toHaveLength(0);
     expect(keep).toHaveBeenCalledOnce();

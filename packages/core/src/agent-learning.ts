@@ -6,7 +6,7 @@ import type { MemoryDecision, ProfileSource } from './types/agent-capability.js'
 
 export const AGENT_LEARNING_PATH = '.disco/learning.json';
 // Recheck existing agents once when the admission and consolidation rules change.
-const MEMORY_REVIEW_POLICY = 3;
+const MEMORY_REVIEW_POLICY = 4;
 const MEMORY_REVIEW_INTERVAL_MS = 30 * 86400_000;
 
 export interface AgentMemoryDocument {

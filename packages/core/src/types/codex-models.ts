@@ -19,3 +19,25 @@ export interface CodexModelCatalog {
   source: 'dynamic' | 'cached' | 'static';
   fetchedAt?: string;
 }
+
+export type BackgroundModelJob =
+  | 'command'
+  | 'title'
+  | 'pricing'
+  | 'memory'
+  | 'wikiDecision'
+  | 'wikiWriting'
+  | 'widget';
+export interface BackgroundModelPlan {
+  models: string[];
+  revision: string;
+}
+export interface BackgroundModelNotice {
+  job: BackgroundModelJob;
+  label: string;
+  effort: string;
+  revision: string;
+  failed: string[];
+  active: string | null;
+  options: string[];
+}

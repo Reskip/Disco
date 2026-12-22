@@ -8,6 +8,7 @@ import type {
   KnowledgeOwner,
   KnowledgeSummaryProgress,
 } from '@disco/core/types';
+import { modelEnvironment, receiveModelReport } from '../services/background-models.js';
 import type { EditorialJob } from './editorial.js';
 
 /** Provision one OpenViking account per authenticated Disco owner. */
@@ -952,6 +953,7 @@ export class OpenVikingClient {
           stdio: ['pipe', 'pipe', 'pipe'],
           env: {
             ...process.env,
+            ...modelEnvironment('wikiDecision', 'wikiWriting'),
             PYTHONIOENCODING: 'utf-8',
             NO_PROXY: '127.0.0.1,localhost,::1',
             ...(settings.codexAuthFile
@@ -1069,6 +1071,8 @@ export class OpenVikingClient {
             if (!discardingProgressLine) {
               try {
                 const event = record(JSON.parse(progressBuffer));
+                if (event?.type === 'background_model')
+                  receiveModelReport(event, 'wikiDecision', 'wikiWriting');
                 if (event?.type === 'summary_usage_ready') document.onUsage?.();
                 if (event?.type === 'summary_usage_unavailable')
                   console.warn('[knowledge] 本次知识整理用量未能写入');

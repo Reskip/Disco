@@ -1,3 +1,4 @@
+import { backgroundRequest, backgroundStream } from './background-request.js';
 /**
  * Codex Prompt Service
  *
@@ -147,7 +148,6 @@ import {
   subtractCodexTokenUsage,
 } from './usage.js';
 
-const REVIEW_MODEL = 'gpt-6.3-astra';
 const REVIEW_EFFORT = 'max' as CodexSdkReasoningEffort;
 
 type CodexSdkReasoningEffort = NonNullable<
@@ -847,32 +847,34 @@ export class CodexPromptService {
         },
       })
     );
-    const thread = client.startThread({
-      model: 'gpt-5.6-luna',
-      modelReasoningEffort: 'low',
-      sandboxMode: 'read-only',
-      workingDirectory: os.tmpdir(),
-      skipGitRepoCheck: true,
-      approvalPolicy: 'never',
-      networkAccessEnabled: false,
-      webSearchMode: 'disabled',
-    });
     const abortController = new AbortController();
     const timeout = setTimeout(() => abortController.abort(), 12_000);
     try {
-      const result = await thread.run(
-        [
-          '把下面的命令概括成一个 4 到 16 个汉字的用户可见动作短语。',
-          '概括整条复合命令的主要目的，不要只写 PowerShell、Python、Get-Item 等执行器或偶然出现的子命令。',
-          '不要使用“正在”“已经”“已”等状态前缀，不要输出路径、随机 ID、引号或解释。',
-          `本地初步判断：${request.localLabel}`,
-          request.context ? `邻近上下文：${request.context}` : '',
-          `命令：${request.command}`,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-        { outputSchema: COMMAND_PURPOSE_OUTPUT_SCHEMA, signal: abortController.signal }
-      );
+      const result = await backgroundRequest('command', abortController.signal, (model) => {
+        const thread = client.startThread({
+          model,
+          modelReasoningEffort: 'low',
+          sandboxMode: 'read-only',
+          workingDirectory: os.tmpdir(),
+          skipGitRepoCheck: true,
+          approvalPolicy: 'never',
+          networkAccessEnabled: false,
+          webSearchMode: 'disabled',
+        });
+        return thread.run(
+          [
+            '把下面的命令概括成一个 4 到 16 个汉字的用户可见动作短语。',
+            '概括整条复合命令的主要目的，不要只写 PowerShell、Python、Get-Item 等执行器或偶然出现的子命令。',
+            '不要使用“正在”“已经”“已”等状态前缀，不要输出路径、随机 ID、引号或解释。',
+            `本地初步判断：${request.localLabel}`,
+            request.context ? `邻近上下文：${request.context}` : '',
+            `命令：${request.command}`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          { outputSchema: COMMAND_PURPOSE_OUTPUT_SCHEMA, signal: abortController.signal }
+        );
+      });
       const parsed = JSON.parse(result.finalResponse) as {
         label?: unknown;
         confidence?: unknown;
@@ -1662,15 +1664,28 @@ export class CodexPromptService {
         this.steeredLearningReviews.delete(sessionId);
       },
       wasReviewSteered: () => this.steeredLearningReviews.has(sessionId),
-      run: (text, controller) =>
-        this.promptSessionTurnStreaming(
-          sessionId,
-          text,
-          taskId,
-          permissionMode,
-          controller,
-          onActivity
-        ),
+      run: (text, controller) => {
+        const turn = (reviewModel?: string) =>
+          this.promptSessionTurnStreaming(
+            sessionId,
+            text,
+            taskId,
+            permissionMode,
+            controller,
+            onActivity,
+            reviewModel
+          );
+        return this.activeLearningReviews.has(sessionId)
+          ? backgroundStream(
+              'memory',
+              turn,
+              () =>
+                !!controller?.signal.aborted ||
+                this.stopRequested.has(sessionId) ||
+                this.steeredLearningReviews.has(sessionId)
+            )
+          : turn();
+      },
       deferConsolidation: async (taskId, fingerprint, reason) => {
         const session = await this.sessionsRepo.findById(sessionId);
         if (!session?.agent_id || !session.mcp_token) return;
@@ -1707,33 +1722,39 @@ export class CodexPromptService {
         const usageByStage: string[] = [];
         const input = await consolidateSnapshot(snapshot, async (text, stage) => {
           signal.throwIfAborted();
-          const editor = new CodexAppServerThread({
-            ephemeral: true,
-            config: opts?.config ?? {},
-            threadOptions: {
-              workingDirectory: directory,
-              model: REVIEW_MODEL,
-              modelReasoningEffort: REVIEW_EFFORT,
-              sandboxMode: 'read-only',
-              networkAccessEnabled: false,
-              approvalPolicy: 'never',
-            },
-            clientOptions: { env: this.buildAppServerEnvironment() },
+          return backgroundRequest('memory', signal, async (model) => {
+            const editor = new CodexAppServerThread({
+              ephemeral: true,
+              config: opts?.config ?? {},
+              threadOptions: {
+                workingDirectory: directory,
+                model,
+                modelReasoningEffort: REVIEW_EFFORT,
+                sandboxMode: 'read-only',
+                networkAccessEnabled: false,
+                approvalPolicy: 'never',
+              },
+              clientOptions: { env: this.buildAppServerEnvironment() },
+            });
+            const { events } = await editor.runStreamed(text, {
+              outputSchema: consolidationSchema,
+              signal,
+            });
+            const output = await completeEdit(
+              events,
+              (usage) => {
+                account(usage);
+                usageByStage.push(model + ' / ' + REVIEW_EFFORT + '。' + reviewUsage(stage, usage));
+              },
+              model
+            );
+            signal.throwIfAborted();
+            if (this.stopRequested.has(sessionId)) throw new Error('Stopped');
+            return output;
           });
-          const { events } = await editor.runStreamed(text, {
-            outputSchema: consolidationSchema,
-            signal,
-          });
-          const output = await completeEdit(events, (usage) => {
-            account(usage);
-            usageByStage.push(reviewUsage(stage, usage));
-          });
-          signal.throwIfAborted();
-          if (this.stopRequested.has(sessionId)) throw new Error('Stopped');
-          return output;
         });
         signal.throwIfAborted();
-        input.memoryDecision += `${REVIEW_MODEL} / ${REVIEW_EFFORT}。${usageByStage.join('')}`;
+        input.memoryDecision += usageByStage.join('');
         const result = await review(input).catch(() => {
           throw new ReviewFailure('未收到记忆写回确认，请核对最新版本');
         });
@@ -1769,7 +1790,8 @@ export class CodexPromptService {
     taskId?: TaskID,
     permissionMode?: PermissionMode,
     abortController?: AbortController,
-    onActivity?: SdkActivityCallback
+    onActivity?: SdkActivityCallback,
+    reviewModel?: string
   ): AsyncGenerator<CodexStreamEvent> {
     // Get session to check for existing thread ID and working directory
     const session = await this.sessionsRepo.findById(sessionId);
@@ -2007,7 +2029,7 @@ export class CodexPromptService {
     // model + modelReasoningEffort are passed through from session.model_config
     // so the UI's per-session model picker actually controls what Codex runs.
     const reviewing = this.activeLearningReviews.has(sessionId);
-    const sessionModel = reviewing ? REVIEW_MODEL : session.model_config?.model;
+    const sessionModel = reviewing ? reviewModel : session.model_config?.model;
     const sessionEffort = reviewing ? REVIEW_EFFORT : session.model_config?.effort;
     const threadOptions = {
       workingDirectory,

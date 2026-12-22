@@ -3,6 +3,7 @@ import type {
   AgentLearningReviewInput,
   AgentLearningReviewResult,
 } from '@disco/core/agent-runtime';
+import { modelUnavailable } from '@disco/core/models';
 import { z } from 'zod';
 import type { TokenUsage } from '../../types/token-usage.js';
 import type { CodexAppServerThreadEvent } from './app-server-thread.js';
@@ -199,12 +200,16 @@ export function reviewUsage(stage: '初稿' | '复核', usage: TokenUsage) {
 
 export async function completeEdit(
   events: AsyncIterable<CodexAppServerThreadEvent>,
-  account: (usage: TokenUsage) => void
+  account: (usage: TokenUsage) => void,
+  model = ''
 ) {
   let output = '',
     completed = false,
     compacted = false;
   for await (const event of events) {
+    if (event.type === 'turn.failed') throw new Error(event.error.message);
+    if (event.type === 'error' && modelUnavailable(event.message, model))
+      throw new Error(event.message);
     if (event.type === 'context.compacted') compacted = true;
     if (event.type === 'item.completed' && event.item.type === 'agent_message')
       output = event.item.text;

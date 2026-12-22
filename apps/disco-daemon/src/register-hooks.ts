@@ -276,6 +276,7 @@ export const TENANT_IDENTITY_ONLY_SERVICE_PATHS = [
   'codex-auth/import',
   'codex-auth/logout',
   'codex-models',
+  'background-models',
   'terminals',
   // These OAuth/discovery endpoints perform provider network I/O or wait for
   // a browser callback. Their durable one-shot claim must commit before any

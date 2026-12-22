@@ -46,6 +46,7 @@ import {
   type WorkspaceTeammateCreateInput,
 } from '../WorkspaceShell';
 import { WorkspaceAccount } from '../WorkspaceShell/WorkspaceAccount';
+import { BackgroundModelDialog } from './BackgroundModelDialog';
 import './WorkspaceApp.css';
 
 export interface AppProps {
@@ -740,6 +741,9 @@ export const App: React.FC<AppProps> = ({
     !voiceRoute;
   return (
     <AppActionsProvider value={appActions}>
+      {connected && client && user?.role === 'superadmin' && !user.must_change_password && (
+        <BackgroundModelDialog key={user.user_id} client={client} />
+      )}
       <Layout
         className="disco-workspace-app"
         style={{ width: '100%', height: '100%', background: token.colorBgBase }}

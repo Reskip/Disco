@@ -431,7 +431,7 @@ export class HomeWidgetService {
     return {
       ...sample,
       modelEstimate: {
-        model: widgetModel,
+        model: widgetModel(),
         partial: sample.partial,
         sourceBytes: bytes,
         basis:

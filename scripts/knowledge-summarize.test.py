@@ -18,6 +18,23 @@ spec.loader.exec_module(module)
 
 
 class SummaryProviderTests(unittest.TestCase):
+    def test_only_unavailable_models_switch_and_the_next_stage_keeps_the_route(self):
+        plans = {'wikiWriting': dict(models=['retired', 'next'], revision='v1')}
+        reports, calls = [], []
+        def run(model):
+            calls.append(model)
+            if model == 'retired':
+                list(module.checked_events(iter([dict(type='error', code='model_not_found')]), None))
+            return model
+        for _ in range(2):
+            self.assertEqual(module.routed_request(plans, 'wikiWriting', run, reports.append), 'next')
+        self.assertEqual(calls, ['retired', 'next', 'next'])
+        self.assertEqual(reports, [dict(type='background_model', job='wikiWriting', revision='v1', failed=['retired'])])
+        for code in ['SUMMARY_AUTH_REQUIRED','SUMMARY_TIMEOUT','SUMMARY_RATE_LIMITED','SUMMARY_FIELDS_INVALID']:
+            with self.assertRaises(module.SummaryFailure):
+                module.routed_request(plans, 'wikiWriting', lambda model: (_ for _ in ()).throw(module.SummaryFailure(code)), reports.append)
+        self.assertEqual(len(reports), 1)
+
     def test_terminal_usage_receipt_is_private_and_idempotent_on_stream_replay(self):
         class Responses:
             def create(self, **kwargs):

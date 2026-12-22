@@ -10,6 +10,7 @@ import type {
   AgentCapabilityPatch,
   AgenticToolPreset,
   AuthenticationResult,
+  BackgroundModelNotice,
   CodexModelCatalog,
   CodexSkillCatalogEntry,
   CodexSkillSettingsPatch,
@@ -433,6 +434,13 @@ export interface DiscoClient extends Omit<Application<ServiceTypes>, 'service'> 
   service(path: 'runtime-capabilities'): RuntimeCapabilitiesService;
   service(path: 'agents'): AgentsService;
   service(path: 'leaderboard'): LeaderboardService;
+  service(path: 'background-models'): {
+    find(): Promise<BackgroundModelNotice[]>;
+    patch(
+      job: BackgroundModelNotice['job'],
+      data: { revision: string; model: string }
+    ): Promise<{ saved: boolean }>;
+  };
   service(path: 'codex-models'): { find(params?: Params): Promise<CodexModelCatalog> };
   service(path: 'codex-quota'): { find(params?: Params): Promise<CodexWeeklyQuota> };
   service(path: 'session-search'): SessionSearchService;

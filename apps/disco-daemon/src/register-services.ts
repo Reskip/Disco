@@ -32,10 +32,12 @@ import { registerMCPServices } from './register-mcp-services.js';
 import { createAgentCapabilitiesService } from './services/agent-capabilities.js';
 import { createAgenticToolPresetsService } from './services/agentic-tool-presets.js';
 import { AGENTS_SERVICE_TRANSPORT_METHODS, createAgentsService } from './services/agents.js';
+import { backgroundModelsService, configureModelRoutes } from './services/background-models.js';
 import { backgroundSchedules } from './services/background-schedules.js';
 import { createCheckAuthService } from './services/check-auth.js';
 import { createCodexAuthImportService } from './services/codex-auth-import.js';
 import { createCodexAuthLogoutService } from './services/codex-auth-logout.js';
+import { usesServerSharedCodexAuth } from './services/codex-auth-shared.js';
 import { createCodexDeviceAuthService } from './services/codex-device-auth.js';
 import { createCodexModelsService } from './services/codex-models.js';
 import { CodexQuotaService } from './services/codex-quota.js';
@@ -380,7 +382,22 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
     .service('/codex-auth/logout')
     .hooks({ before: { create: [ctx.requireAuth, requireSharedCodexSuperadmin] } });
 
-  app.use('/codex-models', createCodexModelsService(app, db), { methods: ['find'] });
+  const catalog = createCodexModelsService(app, db);
+  app.use('/codex-models', catalog, { methods: ['find'] });
+  const tenancy = resolveMultiTenancyConfig(config);
+  await configureModelRoutes(
+    db,
+    usesServerSharedCodexAuth(config) && tenancy.mode === 'static'
+      ? tenancy.static_tenant_id
+      : undefined
+  );
+  app.use(
+    '/background-models',
+    backgroundModelsService((params) => catalog.find({ user: params.user })),
+    { methods: ['find', 'patch'] }
+  );
+  app.service('/background-models').hooks({ before: { all: [ctx.requireAuth] } });
+  app.service('/background-models').publish(() => []);
   app.service('/codex-models').hooks({ before: { find: [ctx.requireAuth] } });
 
   const usersRepository = new UsersRepository(db);

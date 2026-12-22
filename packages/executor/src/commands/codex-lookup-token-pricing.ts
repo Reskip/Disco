@@ -2,6 +2,7 @@ import os from 'node:os';
 import { loadManagedAgenticToolSdk } from '@disco/core/agentic-integrations';
 import type * as CodexSdk from '@openai/codex-sdk';
 import type { CodexLookupTokenPricingPayload, ExecutorResult } from '../payload-types.js';
+import { backgroundRequest } from '../sdk-handlers/codex/background-request.js';
 import { buildCodexHttpsTransportConfig } from '../sdk-handlers/codex/https-transport.js';
 
 const PRICING_OUTPUT_SCHEMA = {
@@ -45,29 +46,30 @@ export async function handleCodexLookupTokenPricing(
   const client = new Codex.Codex({
     config: buildCodexHttpsTransportConfig({ useNativeAuth: true }),
   });
-  const thread = client.startThread({
-    model: 'gpt-5.6-luna',
-    modelReasoningEffort: 'low',
-    sandboxMode: 'read-only',
-    workingDirectory: os.tmpdir(),
-    skipGitRepoCheck: true,
-    approvalPolicy: 'never',
-    networkAccessEnabled: true,
-    webSearchMode: 'live',
-  });
-
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), 45_000);
   try {
-    const result = await thread.run(
-      [
-        `查找模型 ${payload.params.model} 的官方 OpenAI API 标价。`,
-        '只能使用 developers.openai.com 或 openai.com 官方资料。',
-        '返回每 100 万 Token 的美元价格，分别为普通输入、缓存输入和输出。',
-        '如果官方资料没有这个模型，found=false；不要猜测，不要使用第三方报价。',
-      ].join('\n'),
-      { outputSchema: PRICING_OUTPUT_SCHEMA, signal: abortController.signal }
-    );
+    const result = await backgroundRequest('pricing', abortController.signal, (model) => {
+      const thread = client.startThread({
+        model,
+        modelReasoningEffort: 'low',
+        sandboxMode: 'read-only',
+        workingDirectory: os.tmpdir(),
+        skipGitRepoCheck: true,
+        approvalPolicy: 'never',
+        networkAccessEnabled: true,
+        webSearchMode: 'live',
+      });
+      return thread.run(
+        [
+          `查找模型 ${payload.params.model} 的官方 OpenAI API 标价。`,
+          '只能使用 developers.openai.com 或 openai.com 官方资料。',
+          '返回每 100 万 Token 的美元价格，分别为普通输入、缓存输入和输出。',
+          '如果官方资料没有这个模型，found=false；不要猜测，不要使用第三方报价。',
+        ].join('\n'),
+        { outputSchema: PRICING_OUTPUT_SCHEMA, signal: abortController.signal }
+      );
+    });
 
     let parsed: PricingResult;
     try {

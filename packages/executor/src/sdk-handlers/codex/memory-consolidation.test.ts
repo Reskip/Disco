@@ -137,6 +137,7 @@ describe('one-pass reading of imported memories', () => {
     const snap = await get();
     const output = JSON.stringify({ groups: [decision, retire] });
     async function* compacted() {
+      yield { type: 'error', message: 'Reconnecting…' } as const;
       yield { type: 'context.compacted' } as const;
       yield {
         type: 'item.completed',

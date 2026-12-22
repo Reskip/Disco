@@ -48,6 +48,7 @@ import {
 import { createPortal } from 'react-dom';
 import { WorkspaceBrandRow } from '../WorkspaceShell/WorkspaceBrandRow';
 import { ExtraCard, PrivateCard } from './HomeCards';
+import { HomeGuide } from './HomeGuide';
 import { HomeTokenUsageCard } from './HomeTokenUsageCard';
 import {
   blankCard,
@@ -101,10 +102,12 @@ function rollbackCard(d: Workspace, id: string) {
 }
 export function HomeDesktopView({
   page,
+  creatingAgent,
   children,
   footer,
 }: {
   page: HomePageProps;
+  creatingAgent?: boolean;
   children: ReactNode;
   footer: ReactNode;
 }) {
@@ -745,6 +748,7 @@ export function HomeDesktopView({
             <Button
               type="text"
               icon={<AppstoreOutlined />}
+              data-home-guide="edit"
               onClick={() => onEditHome?.(true)}
               style={{ alignSelf: 'center', marginTop: 22, color: token.colorTextSecondary }}
             >
@@ -754,6 +758,12 @@ export function HomeDesktopView({
           {footer}
         </div>
       </Layout.Content>
+      <HomeGuide
+        key={user}
+        user={user}
+        mobile={!!mobile}
+        active={!!(page.guideAvailable && ready && connected && !editing && !creatingAgent)}
+      />
     </>
   );
 }

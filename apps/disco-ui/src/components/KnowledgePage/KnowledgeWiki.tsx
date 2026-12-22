@@ -67,6 +67,7 @@ function Directory({
   searching,
   mobile,
   goHome,
+  accountMenu,
   showIndex,
   read,
   visible,
@@ -77,6 +78,7 @@ function Directory({
   mobile: boolean;
   visible: boolean;
   goHome: () => void;
+  accountMenu?: ReactNode;
   showIndex: () => void;
   read: (id: string) => void;
 }) {
@@ -176,6 +178,7 @@ function Directory({
       <div className="kw-domains" ref={pane}>
         {[...directory.roots.values()].map((node) => branch(node, 0))}
       </div>
+      {accountMenu}
     </nav>
   );
 }
@@ -247,6 +250,7 @@ export function KnowledgeWiki({
   readerId,
   position,
   goHome,
+  accountMenu,
   notice,
   emptyState,
 }: {
@@ -269,6 +273,7 @@ export function KnowledgeWiki({
   readerId?: string;
   position?: ReadingPosition;
   goHome: () => void;
+  accountMenu?: ReactNode;
   notice?: ReactNode;
   emptyState?: ReactNode;
 }) {
@@ -370,6 +375,7 @@ export function KnowledgeWiki({
       mobile={mobile}
       visible={!mobile || menu}
       goHome={goHome}
+      accountMenu={accountMenu}
       showIndex={home}
       read={(id) => {
         setMenu(false);

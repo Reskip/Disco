@@ -31,6 +31,9 @@ export function widgetProposalText(plan: WidgetProposal) {
   ].join('\n');
 }
 
+// Change only when the home walkthrough itself changes, not on every build.
+export const HOME_GUIDE_VERSION = 'knowledge-memory-home-v1';
+
 /** Dashboard tiles are separate from in-conversation WidgetMessageMetadata. */
 // Label, default width, minimum width, minimum rows, initial rows.
 // Widths are twelfths of the content area. One row is the compact quota card.

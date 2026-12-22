@@ -31,6 +31,7 @@ export const HomePage = memo(function HomePage(props: HomePageProps) {
       <Layout style={{ height: '100%', background: 'transparent' }}>
         <HomeDesktopView
           page={props}
+          creatingAgent={agentCreateOpen}
           footer={
             <>
               {!props.editingHome && !props.mobileMinimal && (
@@ -45,6 +46,7 @@ export const HomePage = memo(function HomePage(props: HomePageProps) {
                     <Button
                       type="text"
                       aria-label="编辑主页"
+                      data-home-guide="edit"
                       icon={<EditOutlined aria-hidden />}
                       onClick={() => props.onEditHome?.(true)}
                       disabled={!workspaceReady}
@@ -103,6 +105,7 @@ export const HomePage = memo(function HomePage(props: HomePageProps) {
               {props.onOpenKnowledge && (
                 <Button
                   className="disco-home-action-button"
+                  data-home-guide="knowledge"
                   icon={<BookOutlined />}
                   onClick={props.onOpenKnowledge}
                 >
@@ -113,6 +116,7 @@ export const HomePage = memo(function HomePage(props: HomePageProps) {
                 <Button
                   className="disco-home-action-button"
                   size="middle"
+                  data-home-guide="agents"
                   icon={<RobotOutlined />}
                   disabled={!workspaceReady || !props.onCreateTeammate}
                   onClick={() => setAgentCreateOpen(true)}

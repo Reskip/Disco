@@ -45,6 +45,7 @@ import {
   WorkspaceSidebar,
   type WorkspaceTeammateCreateInput,
 } from '../WorkspaceShell';
+import { WorkspaceAccount } from '../WorkspaceShell/WorkspaceAccount';
 import './WorkspaceApp.css';
 
 export interface AppProps {
@@ -808,6 +809,7 @@ export const App: React.FC<AppProps> = ({
           {!knowledgeRoute && !homeEditing && (
             <Button
               className="disco-workspace-mobile-menu"
+              data-home-guide="navigation"
               type="text"
               shape="circle"
               size="large"
@@ -902,6 +904,14 @@ export const App: React.FC<AppProps> = ({
             knowledgeRoute && (
               <KnowledgePage
                 key={user?.user_id}
+                accountMenu={
+                  <WorkspaceAccount
+                    currentUser={user}
+                    mobile={mobileLayout}
+                    onOpenSettings={openSettings}
+                    onLogout={onLogout}
+                  />
+                }
                 mobile={mobileLayout}
                 entryId={new URLSearchParams(location.search).get('entry')}
                 route={{
@@ -940,6 +950,15 @@ export const App: React.FC<AppProps> = ({
           >
             <HomePage
               key={homeOwner}
+              guideAvailable={
+                location.pathname === '/' &&
+                !openingStudio &&
+                !panelSession &&
+                !mobileSidebarOpen &&
+                !editingAgentId &&
+                !settingsOpen &&
+                !searchOpen
+              }
               editingHome={homeEditing}
               shelfHost={shelfHost}
               openStudio={openStudio}

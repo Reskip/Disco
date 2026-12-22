@@ -863,6 +863,8 @@ describe('private home widgets', () => {
         for (const [method, path] of [
           ['GET', ''],
           ['PUT', ''],
+          ['GET', '/guide'],
+          ['POST', '/guide/complete'],
           ['POST', '/assistant'],
           ['POST', '/preview'],
         ]) {
@@ -870,6 +872,20 @@ describe('private home widgets', () => {
           expect((await request('first', creator.user_id, method, path, 'wrong')).status).toBe(409);
           expect((await request('executor', creator.user_id, method, path)).status).toBe(401);
         }
+        const status = async (user = creator) =>
+          (
+            await request(user === creator ? 'first' : 'second', user.user_id, 'GET', '/guide')
+          ).json();
+        const complete = (version: string) =>
+          request('first', creator.user_id, 'POST', '/guide/complete', 'default', { version });
+        const initial = await status();
+        expect(initial).toMatchObject({ completed: false, version: expect.any(String) });
+        expect((await complete('old-guide')).status).toBe(400);
+        expect(await status()).toEqual(initial);
+        expect((await complete(initial.version)).status).toBe(200);
+        expect(await status()).toEqual({ ...initial, completed: true });
+        expect((await complete(initial.version)).status).toBe(200);
+        expect(await status(second)).toEqual(initial);
         const retired = await request('second', second.user_id, 'POST', '/assistant');
         expect(retired.status).toBe(410);
         expect(await retired.json()).toMatchObject({
@@ -894,6 +910,16 @@ describe('private home widgets', () => {
         expect((await (await request('first', creator.user_id)).json()).widgets[0].view.value).toBe(
           20
         );
+        await users.update(second.user_id, { role: 'viewer' });
+        expect((await request('second', second.user_id, 'PUT')).status).toBe(403);
+        expect(
+          (
+            await request('second', second.user_id, 'POST', '/guide/complete', 'default', {
+              version: initial.version,
+            })
+          ).status
+        ).toBe(200);
+        expect(await status(second)).toEqual({ ...initial, completed: true });
       } finally {
         await new Promise<void>((done) => {
           server.close(() => done());

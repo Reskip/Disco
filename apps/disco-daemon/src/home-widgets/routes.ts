@@ -1,12 +1,21 @@
-import type { TenantScopeAwareDatabase } from '@disco/core/db';
+import {
+  AppVariableRepository,
+  assertTenantWritable,
+  runWithTenantDatabaseScope,
+  type TenantScopeAwareDatabase,
+} from '@disco/core/db';
 import type { Application } from '@disco/core/feathers';
-import type { AuthenticatedParams, KnowledgeOwner } from '@disco/core/types';
+import {
+  type AuthenticatedParams,
+  HOME_GUIDE_VERSION,
+  type KnowledgeOwner,
+} from '@disco/core/types';
 import { type ErrorRequestHandler, type Request, type RequestHandler, Router } from 'express';
 import { z } from 'zod';
 import { isExecutorSessionTokenPayload } from '../auth/executor-session-token.js';
 import type { KnowledgeRuntime } from '../knowledge/runtime.js';
-import { checkSize, draft, WidgetError, widget, widgetId } from './schema.js';
-import { HomeWidgetService } from './service.js';
+import { checkSize, digest, draft, WidgetError, widget, widgetId } from './schema.js';
+import { checkOwner, HomeWidgetService } from './service.js';
 import { presentation, ref, WidgetStudio } from './studio.js';
 
 export function browserOwner(params?: AuthenticatedParams): KnowledgeOwner {
@@ -52,6 +61,29 @@ export function registerHomeWidgets(
       throw new WidgetError('当前账号已变化，请重新打开主页', 409);
     if (req.body) checkSize(req.body, 2 * 1024 * 1024);
     next();
+  });
+  const guide = (req: Request, finish: boolean) => {
+    const account = owner(req);
+    return runWithTenantDatabaseScope(db, account.tenantId, async (tx) => {
+      // Marking a guide read is a personal preference, including for viewers.
+      await checkOwner(tx, account, false);
+      if (finish) await assertTenantWritable(tx, account.tenantId);
+      const variables = new AppVariableRepository(tx);
+      const key = digest([account.tenantId, account.userId, HOME_GUIDE_VERSION]);
+      const namespace = 'home-guide';
+      if (finish) await variables.setIfAbsent({ namespace, key, value: 'done' });
+      return {
+        version: HOME_GUIDE_VERSION,
+        completed: finish || !!(await variables.find(namespace, key)),
+      };
+    });
+  };
+  router.get('/guide', async (req, res) => res.json(await guide(req, false)));
+  router.post('/guide/complete', async (req, res) => {
+    z.object({ version: z.literal(HOME_GUIDE_VERSION) })
+      .strict()
+      .parse(req.body);
+    res.json(await guide(req, true));
   });
   const studio = new WidgetStudio(db, service);
   router.get('/studio', async (req, res) => {

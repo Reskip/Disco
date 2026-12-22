@@ -2143,6 +2143,39 @@
   gap: 3px;
 }
 
+.disco-widget-schedule-lock {
+  display: inline-flex;
+  width: max-content;
+  vertical-align: middle;
+  position: relative;
+  align-items: center;
+  border-radius: 100px;
+  cursor: not-allowed;
+}
+
+.disco-widget-schedule-lock .ant-switch-disabled {
+  opacity: 1;
+  pointer-events: none;
+}
+
+.disco-widget-schedule-lock .ant-switch-handle {
+  display: none;
+}
+
+.disco-widget-schedule-lock > svg {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  height: 100%;
+  width: auto;
+  color: var(--ant-color-text-light-solid);
+  pointer-events: none;
+}
+
+.disco-widget-schedule-lock > .ant-switch-checked + svg {
+  inset-inline: auto 0;
+}
+
 .disco-settings-panel-heading {
   display: flex;
   align-items: flex-start;

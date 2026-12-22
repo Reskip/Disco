@@ -639,6 +639,7 @@ function KnowledgeWorkspace({
           position={route ? history.page.position : undefined}
           mobile={mobile}
           items={overview?.directory ?? []}
+          domainIcons={overview?.domainIcons}
           showIndex={showIndex}
           emptyState={status && <EmptyKnowledgeDirectory status={status} />}
           progress={

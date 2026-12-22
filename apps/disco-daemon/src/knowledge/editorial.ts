@@ -30,6 +30,7 @@ type Fact = {
   caption?: string;
 };
 export type EditorialJob = { pipeline?: 'wiki-v3'; retryKey?: string } & (
+  | import('./directory-icons.js').IconJob
   | { kind: 'directory'; articles: import('./reading-topics.js').ArticleCard[] }
   | {
       kind: 'case';

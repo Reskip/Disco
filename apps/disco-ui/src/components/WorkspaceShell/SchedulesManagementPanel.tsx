@@ -19,6 +19,7 @@ import {
   Spin,
   Switch,
   Table,
+  Tooltip,
   Typography,
   theme,
 } from 'antd';
@@ -222,9 +223,34 @@ export const SchedulesManagementPanel: React.FC<SchedulesManagementPanelProps> =
       width: 68,
       render: (_, schedule) =>
         schedule.agentic_tool_config.widget ? (
-          <Typography.Text type="secondary">
-            {schedule.enabled ? '已启用' : '已暂停'}
-          </Typography.Text>
+          <Tooltip
+            title={
+              schedule.agentic_tool_config.widget.hidden
+                ? '已移出主页，计划已暂停'
+                : '由主页控件管理，无法在此更改'
+            }
+            trigger={['hover', 'focus', 'click']}
+          >
+            {/* biome-ignore lint/a11y/noNoninteractiveTabindex: native disabled controls cannot focus the explanatory tooltip. */}
+            <span className="disco-widget-schedule-lock" tabIndex={0}>
+              <Switch
+                size="small"
+                disabled
+                checked={schedule.enabled && !schedule.agentic_tool_config.widget.hidden}
+                aria-label={`${schedule.name}，由主页控件管理`}
+              />
+              {/* The solid body puts the ink center at (7, 9.1). Center it on each round track end. */}
+              <svg aria-hidden="true" viewBox="-4 -1.9 22 22">
+                <path
+                  d="M3.5 7V5a3.5 3.5 0 0 1 7 0v2"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                />
+                <rect x="1" y="6" width="12" height="9.5" rx="2.5" fill="currentColor" />
+              </svg>
+            </span>
+          </Tooltip>
         ) : (
           <Switch
             size="small"

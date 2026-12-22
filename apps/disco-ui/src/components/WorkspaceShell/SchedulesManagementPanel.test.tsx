@@ -1,5 +1,5 @@
 import type { Agent, DiscoClient, Schedule, User } from '@disco-live/client';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import { nextExecution } from '../ScheduleRunsPanel/NextScheduledRun';
@@ -141,7 +141,7 @@ function renderPanel(client: DiscoClient, currentUser = user) {
 
 describe('SchedulesManagementPanel', () => {
   it.each([true, false])(
-    'shows only history for owner widget schedules (removed=%s)',
+    'locks the switch and shows history for owner widget schedules (removed=%s)',
     async (removed) => {
       const target = {
         id: 'w-a',
@@ -166,7 +166,7 @@ describe('SchedulesManagementPanel', () => {
         enabled: !removed,
         agentic_tool_config: { agentic_tool: 'codex', widget: target },
       });
-      const { client } = makeClient([
+      const { client, schedulePatch } = makeClient([
         schedule,
         makeSchedule({ name: 'hidden', created_by: 'someone' as Schedule['created_by'] }),
       ]);
@@ -174,7 +174,11 @@ describe('SchedulesManagementPanel', () => {
       await screen.findByText('运动 · 同步');
       expect(screen.queryByText('hidden')).toBeNull();
       expect(screen.getByText(/每 10 分钟.*主页控件「运动」/)).toBeInTheDocument();
-      expect(screen.queryByRole('switch')).toBeNull();
+      const locked = screen.getByRole('switch', { name: '运动 · 同步，由主页控件管理' });
+      expect(locked).toBeDisabled();
+      expect(locked).toHaveAttribute('aria-checked', String(!removed));
+      fireEvent.click(locked);
+      expect(schedulePatch).not.toHaveBeenCalled();
       expect(screen.queryByRole('button', { name: /立即运行|编辑 |删除 / })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: '查看运行记录 运动 · 同步' }));
       fireEvent.click(await screen.findByText(/已完成/));
@@ -183,7 +187,9 @@ describe('SchedulesManagementPanel', () => {
       expect(screen.getByText(/100 .*15 Token/)).toBeInTheDocument();
       expect(screen.getByText('预计下次运行')).toBeInTheDocument();
       if (removed) {
-        expect(screen.getByText('已移出主页，计划已暂停')).toBeInTheDocument();
+        expect(
+          within(screen.getByRole('dialog')).getByText('已移出主页，计划已暂停')
+        ).toBeInTheDocument();
         expect(document.querySelector('time')).toBeNull();
       } else {
         expect(document.querySelector('time')).toBeInTheDocument();

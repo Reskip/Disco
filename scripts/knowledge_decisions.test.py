@@ -18,6 +18,22 @@ SOURCE = dict(title='测试数据', markdown='🗃 附件\n测量值经过核对
 
 
 class DirectoryTest(unittest.TestCase):
+    def test_draw_only_missing_root_icons(self):
+        job = dict(kind='icons', pipeline='wiki-v3', domains=['新学科','同类名称'],
+                   examples=[dict(domain='旧学科', path='M3 3V21H21')], articles=['not an input'])
+        def run(data):
+            def complete(payload, *args, system, validate):
+                self.assertEqual(system, decisions.ICONS)
+                self.assertEqual(payload, {'examples':job['examples'], 'domains':[
+                    {'n':1,'domain':'新学科'}, {'n':2,'domain':'同类名称'}]})
+                return validate(data)
+            return editorial.generate(job, [], None, None, complete, None, 100)
+        valid = [dict(n=1, path='M4 6H20V18'),dict(n=2,reuse='旧学科')]
+        invalid = [dict(n=True,path='M1 5H20'), dict(n=1,path='<svg/>'),dict(n=2,reuse='没有'),dict(n=3,path='M4 6V20')]
+        self.assertEqual(run(dict(icons=valid+invalid)),dict(icons=valid))
+        with self.assertRaises(ValueError):
+            run(dict(icons=invalid))
+
     def test_reading_index_projects_deep_paths_without_relaxing_coverage(self):
         rows = [dict(n=i, path=PATH if i < 19 else [*PATH, '位置']) for i in range(1, 52)]
         def project(*groups, **extra):

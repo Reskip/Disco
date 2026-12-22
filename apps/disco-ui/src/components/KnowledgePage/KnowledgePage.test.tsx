@@ -368,6 +368,42 @@ describe('knowledge library management', () => {
     vi.mocked(knowledgeApi.remove).mockResolvedValue(undefined);
   });
 
+  it('renders generated domain paths without markup, keeping unknown categories available', async () => {
+    const path = 'M3 4H21V20H3Z';
+    const domains = ['新领域', '数学', '新分类', '未生成'];
+    vi.mocked(knowledgeApi.catalog).mockResolvedValue({
+      ...CATALOG,
+      overview: {
+        ...CATALOG.overview,
+        domainIcons: [
+          { domain: '新领域', path },
+          { domain: '数学', path },
+          { domain: '新分类', path: '<svg><image href="file:///test" /></svg>' },
+        ],
+        directory: domains.map((domain, i) => ({
+          domain,
+          section: '细项',
+          articles: 1,
+          cases: 0,
+          links: [{ kind: 'article' as const, id: 'art' + i, title: domain + '资料' }],
+        })),
+      },
+    });
+    render(
+      <TestApp>
+        <KnowledgePage onGoHome={vi.fn()} />
+      </TestApp>
+    );
+    const main = within(screen.getByRole('region', { name: '百科内容' }));
+    await main.findByRole('heading', { name: '新领域' });
+    const icon = (name: string) =>
+      main.getByRole('heading', { name }).querySelector('path')?.getAttribute('d');
+    expect(icon('新领域')).toBe(path);
+    expect(icon('数学')).not.toBe(path);
+    expect(icon('新分类')).toBe(icon('未生成'));
+    expect(icon('未生成')).toMatch(/^M/);
+  });
+
   it('keeps desktop subfields under a single domain and reaches titles beyond the first page', async () => {
     const links = Array.from({ length: 21 }, (_, index) => ({
       kind: 'article' as const,

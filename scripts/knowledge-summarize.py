@@ -283,7 +283,8 @@ class SummaryYield(Exception):
 def wiki_stage(system, raw_html=False):
     # Match only prompts defined by our worker, never content or model names
     # in transcripts. Unknown prompts stay on Sol.
-    if system in (getattr(knowledge_editorial, 'DECIDE', None), getattr(knowledge_editorial, 'DIRECTORY', None)):
+    if system in (getattr(knowledge_editorial, 'DECIDE', None), getattr(knowledge_editorial, 'DIRECTORY', None),
+                  getattr(knowledge_editorial, 'ICONS', None)):
         return 'decide'
     if system == knowledge_editorial.GROUPING:
         return 'group'
@@ -428,7 +429,8 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
             cache_payload = (dict(original, vocabulary=[]) if system == knowledge_editorial.EXTRACT
                              else original)
         key = summary_cache_key(cache_payload, settings, instructions + (prompt if wiki or validate else ''))
-        cache_file = cache_dir / (key + ".json") if cache_dir else None
+        # The daemon persists accepted paths. Do not replay a path that failed geometry validation.
+        cache_file = cache_dir / (key + ".json") if cache_dir and (not wiki or editorial.get('kind') != 'icons') else None
         if cache_file and cache_file.is_file():
             try:
                 value = (parse_object if validate else parse_summary)(cache_file.read_text("utf-8"))
@@ -452,8 +454,8 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
         counters = dict(stage=route, model=settings['model'], effort=settings['reasoning_effort'],
                         promptHash=hashlib.sha256(prompt.encode('utf-8')).hexdigest(),
                         requestKey=key) if wiki else None
-        if wiki and editorial.get('kind') == 'directory':
-            counters['operation'] = 'directory'
+        if wiki and editorial.get('kind') in ('directory', 'icons'):
+            counters['operation'] = editorial['kind']
         meter = metered_request(counters, cache_dir, tombstone) if wiki else contextlib.nullcontext()
         with meter, checked_codex_responses(counters, cache_dir=cache_dir):
             response = client.get_completion(messages=[

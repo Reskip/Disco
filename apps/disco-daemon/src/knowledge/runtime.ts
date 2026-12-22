@@ -2065,12 +2065,17 @@ export class KnowledgeRuntime {
     }
     if (this.stopped || this.paused) return;
     this.lastSummaryAt = Date.now();
-    this.activeSummary.set(key, '整理知识目录');
+    const icons = data.job.kind === 'icons';
+    this.activeSummary.set(key, icons ? '绘制知识目录图标' : '整理知识目录');
     this.lastSummaryRun.set(key, new Date(this.lastSummaryAt).toISOString());
     try {
       const result = await this.engine.summarizeContent(owner, {
-        id: this.library.entryId(owner, 'manual', 'reading-topics-v1'),
-        editorial: { kind: 'directory', pipeline: 'wiki-v3', articles: data.articles },
+        id: this.library.entryId(
+          owner,
+          'manual',
+          icons ? 'directory-icons-v1' : 'reading-topics-v1'
+        ),
+        editorial: { ...data.job, pipeline: 'wiki-v3' },
         content: '',
         forceSynthesis: true,
         onUsage: () => {
@@ -2080,7 +2085,14 @@ export class KnowledgeRuntime {
       });
       if (this.stopped || this.paused || 'pending' in result) return;
       await this.assertWritable(owner);
-      await this.library.applyTopics(owner, data.signature, result.editorial);
+      if (icons) {
+        if (!(await this.library.applyIcons(owner, data.signature, result.editorial))) {
+          this.directoryDue.set(key, Date.now() + 30 * 60_000);
+          return;
+        }
+      } else {
+        await this.library.applyTopics(owner, data.signature, result.editorial);
+      }
       this.directoryDue.delete(key);
     } catch (error) {
       if (!this.stopped) {
@@ -2089,7 +2101,11 @@ export class KnowledgeRuntime {
           Date.now() +
             Math.max(30 * 60_000, error instanceof OpenVikingError ? (error.retryAfterMs ?? 0) : 0)
         );
-        console.warn('[knowledge] 目录整理未完成，保留现有入口并稍后重试');
+        console.warn(
+          icons
+            ? '[knowledge] 目录图标未生成，稍后重试'
+            : '[knowledge] 目录整理未完成，保留现有入口并稍后重试'
+        );
       }
     } finally {
       this.activeSummary.delete(key);

@@ -31,8 +31,10 @@ import type {
   KnowledgeSourceInput,
   KnowledgeSummaryProgress,
 } from '@disco/core/types';
+import { iconDomain } from '@disco/core/types';
 import { category, classified } from './categories.js';
 import { activityFor, compareTurns, rebaseEdition } from './conversation-delta.js';
+import { iconRequest, readIcons, resolveIcons } from './directory-icons.js';
 import { planArticles } from './editorial.js';
 import { knowledgeExportGuide } from './export-catalog.js';
 import { articleVersion, parseBatch, type StoredBatch } from './hourly-batch.js';
@@ -1251,8 +1253,29 @@ export class KnowledgeLibrary {
     return this.exclusive(owner, async (base) => {
       const prior = await this.readingPlan(base);
       const { signature, cards } = readingInventory(entries, prior);
-      if (!cards.length || signature === prior?.signature) return;
-      return { signature, articles: cards };
+      if (cards.length && signature !== prior?.signature)
+        return { signature, job: { kind: 'directory' as const, articles: cards } };
+      return iconRequest(entries, prior, await this.directoryIcons(base));
+    });
+  }
+
+  private async directoryIcons(base: string) {
+    return readIcons(await this.read(base, '.library/directory-icons.json'));
+  }
+
+  async applyIcons(owner: KnowledgeOwner, signature: string, output: unknown) {
+    return this.exclusive(owner, async (base) => {
+      const { entries } = await this.state(base);
+      const saved = await this.directoryIcons(base);
+      const current = iconRequest(entries, await this.readingPlan(base), saved);
+      if (!current || current.signature !== signature) throw new KnowledgeConflictError();
+      const icons = resolveIcons(current.job, output);
+      await this.atomicWrite(
+        base,
+        '.library/directory-icons.json',
+        JSON.stringify([...saved, ...icons])
+      );
+      return icons.length === current.job.domains.length;
     });
   }
 
@@ -1479,6 +1502,13 @@ export class KnowledgeLibrary {
         wiki,
         options.noteType === 'personal'
       );
+      if (wiki && overview.directory?.length) {
+        const visible = new Set(overview.directory.map((row) => iconDomain(row.domain)));
+        const icons = (await this.directoryIcons(base)).filter((x) =>
+          visible.has(iconDomain(x.domain))
+        );
+        if (icons.length) overview.domainIcons = icons;
+      }
       return {
         ...(await this.listFromState(base, state, options, topics)),
         status: summarizeLibrary(state, owner, this.options.previewQueue),

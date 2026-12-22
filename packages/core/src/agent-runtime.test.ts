@@ -154,6 +154,31 @@ describe('Disco agent runtime preload', () => {
     expect(snapshot.content).not.toContain('耐心、简洁');
   });
 
+  it('budgets complete rules, favors standing obligations over bulky legacy data, and drops reference indexes', () => {
+    const { agentWorkspace, sessionWorkspace } = fixture();
+    const save = (name: string, body: string, status = 'active') =>
+      writeFileSync(
+        path.join(agentWorkspace, '.disco', 'memory', name + '.md'),
+        `---\ntopic: ${name}\nsource: user-explicit\nstatus: ${status}\n---\n${body}`
+      );
+    save('old', '旧记录'.repeat(5000) + '结尾条件');
+    save('材料索引', '附件清单', 'reference');
+    const rule = '每次核对文稿后更新目录。草稿除外。保存后复查。';
+    save('约定', rule);
+    for (let i = 0; i < 100; i++) save('other' + i, '其他内容'.repeat(10));
+    const preload = () =>
+      prepareDiscoAgentRuntimeContext({ agentWorkspace, sessionWorkspace }).content;
+    for (const content of [preload(), preload()]) {
+      const memory = content.split('## 已启用长期记忆')[1]?.split('## 已启用技能')[0]?.trim();
+      expect(memory?.length).toBeLessThanOrEqual(2400);
+      expect(memory).toContain(rule);
+      expect(memory).toContain('recall');
+      expect(memory).not.toMatch(/旧记录|材料索引|附件清单|结尾条件/);
+    }
+    save('约定', rule, 'archived');
+    expect(preload()).not.toContain(rule);
+  });
+
   it('does not load an empty placeholder as long-term memory', () => {
     const { agentWorkspace, sessionWorkspace } = fixture();
     writeFileSync(

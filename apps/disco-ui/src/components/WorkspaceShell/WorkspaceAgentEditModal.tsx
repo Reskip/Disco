@@ -539,7 +539,6 @@ export function WorkspaceAgentEditModal({
   }, [agent, client, pendingSkillUninstall, showError, showSuccess, skillUninstallConfirmation]);
 
   const profileTab = '核心设定';
-  const compact = activeTab === 'danger' || activeTab === 'basic';
   const legacy = entries.find((e) => e.profile?.field === 'user_preferences' && e.profile.body);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const documentPanel = (kind: AgentCapabilityKind) =>
@@ -608,12 +607,10 @@ export function WorkspaceAgentEditModal({
         footer={null}
         onCancel={onClose}
         destroyOnHidden
-        className={compact ? 'disco-agent-edit-modal is-compact' : 'disco-agent-edit-modal'}
+        className="disco-agent-edit-modal"
         styles={{
           body: {
-            height: compact
-              ? 'auto'
-              : 'min(540px, calc(var(--disco-effective-vh, 100dvh) - 112px))',
+            height: 'min(540px, calc(var(--disco-effective-vh, 100dvh) - 112px))',
             minHeight: 0,
             overflow: 'hidden',
           },

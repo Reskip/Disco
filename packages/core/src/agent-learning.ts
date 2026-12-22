@@ -4,6 +4,8 @@ import path from 'node:path';
 import type { MemoryDecision, ProfileSource } from './types/agent-capability.js';
 
 export const AGENT_LEARNING_PATH = '.disco/learning.json';
+// Recheck existing agents once when the admission and consolidation rules change.
+const MEMORY_REVIEW_POLICY = 2;
 const MEMORY_REVIEW_INTERVAL_MS = 30 * 86400_000;
 
 export interface AgentMemoryDocument {
@@ -13,7 +15,8 @@ export interface AgentMemoryDocument {
 
 export interface AgentLearningReviewInput {
   taskId: string;
-  phase: 'inspect' | 'complete';
+  phase: 'inspect' | 'complete' | 'recall';
+  targetId?: string;
   cursor?: number;
   fingerprint?: string;
   decisions?: MemoryDecision[];
@@ -41,6 +44,9 @@ export type AgentLearningReviewResult = AgentLearningStatus & {
   reviewed?: boolean;
   nextCursor?: number;
   total?: number;
+  budget?: { used: number; limit: number; entryLimit: number };
+  recall?: { topic: string; source: string; scope?: string; expiresAt?: string; content: string };
+  topics?: { id: string; topic: string; scope: string }[];
   applied?: number;
   skipped?: number;
   profiles?: {
@@ -76,7 +82,7 @@ interface LearningState {
   pendingUpdates: number;
   observedFingerprint?: string;
   organizedFingerprint?: string;
-  automaticReview?: boolean;
+  reviewPolicy?: number;
   organizedAt?: string;
   reviews: LearningReview[];
 }
@@ -154,7 +160,7 @@ function statusFor(state: LearningState, memories: AgentMemoryDocument[]): Agent
   const last = Date.parse(state.organizedAt ?? '');
   const organizationDue =
     memories.length > 0 &&
-    (!state.automaticReview ||
+    (state.reviewPolicy !== MEMORY_REVIEW_POLICY ||
       !state.organizedFingerprint ||
       state.organizedFingerprint !== fingerprint ||
       !Number.isFinite(last) ||
@@ -202,7 +208,7 @@ export function completeAgentLearningReview(options: {
   }
   const completedAt = options.now ?? new Date().toISOString();
   if (options.organized) {
-    state.automaticReview = true;
+    state.reviewPolicy = MEMORY_REVIEW_POLICY;
     state.organizedFingerprint = status.fingerprint;
     state.organizedAt = completedAt;
   }

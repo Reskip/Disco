@@ -82,8 +82,30 @@ export function parseMemory(
 
 export function memoryAvailable(record: AgentMemoryView) {
   return (
-    record.use !== 'archived' &&
+    record.use === 'active' &&
     Boolean(record.body.replace(/^#+[ \t]+.*$/gmu, '').trim()) &&
     record.body !== '尚未记录。'
   );
+}
+
+// Count the rendered text (including labels), not YAML, evidence or file size.
+// The runtime and the writer must agree on the cost of a complete rule.
+export const MEMORY_CONTEXT_LIMIT = 2400;
+export const MEMORY_ENTRY_LIMIT = 600;
+
+export function preferenceBlock(preferences: string) {
+  return preferences ? `### 用户偏好\n\n${preferences}` : '';
+}
+
+export function memoryBlock(topic: string, item: AgentMemoryView) {
+  const source =
+    item.source === 'agent-inference'
+      ? '智能体推断，不构成授权'
+      : item.source === 'user-explicit'
+        ? '用户明确'
+        : '来源待核实';
+  const until = item.expiresAt ? `，有效至${item.expiresAt}` : '';
+  const scope = item.scope ? ` · ${item.scope}` : '';
+  const text = item.source === 'agent-inference' && item.brief ? item.brief : item.body;
+  return `（${source}${until}）\n### ${topic}${scope}\n\n${text}`;
 }

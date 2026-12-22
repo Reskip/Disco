@@ -1,4 +1,14 @@
-import { memoryField, memoryHash, memoryProvenance, parseMemory } from '@disco/core/agent-runtime';
+import {
+  MEMORY_CONTEXT_LIMIT,
+  MEMORY_ENTRY_LIMIT,
+  memoryAvailable,
+  memoryBlock,
+  memoryField,
+  memoryHash,
+  memoryProvenance,
+  parseMemory,
+  preferenceBlock,
+} from '@disco/core/agent-runtime';
 import { BadRequest } from '@disco/core/feathers';
 import type {
   AgentCapabilityEntry,
@@ -153,6 +163,63 @@ export function change(reason: string, edits: Change['edits']): Change {
 export function memoryItems(entries: AgentCapabilityEntry[]): Item[] {
   return entries.filter((item): item is Item => item.kind === 'memory' && Boolean(item.memory));
 }
+// Validate the final batch, so merging can make room before another rule grows.
+// Old oversized or manually written entries can always be shortened.
+export function memoryBudget(
+  entries: AgentCapabilityEntry[],
+  edits: Change[] = [],
+  created?: string
+) {
+  const changes = new Map(edits.flatMap((c) => c.edits.map((x) => [x.id, x.after] as const)));
+  const costs: number[] = [];
+  const add = (text: string) => {
+    const record = parseMemory(text, '');
+    if (memoryAvailable(record)) costs.push(memoryBlock(record.topic, record).length);
+  };
+  const pref = entries.find((e) => e.enabled && e.profile?.field === 'user_preferences')?.profile
+    ?.body;
+  if (pref) costs.push(preferenceBlock(pref).length);
+  for (const x of memoryItems(entries)) {
+    if (!x.enabled) continue;
+    const next = changes.get(x.id);
+    if (next) add(next);
+    else if (memoryAvailable(x.memory)) costs.push(memoryBlock(x.name, x.memory).length);
+  }
+  if (created) add(created);
+  const used = costs.reduce((n, cost) => n + cost, 0) + Math.max(0, costs.length - 1) * 2;
+  return { used, limit: MEMORY_CONTEXT_LIMIT, entryLimit: MEMORY_ENTRY_LIMIT };
+}
+
+export function checkMemoryBudget(
+  entries: AgentCapabilityEntry[],
+  edits: Change[],
+  created?: string
+) {
+  const { used, limit } = memoryBudget(entries, edits, created);
+  if (used > limit && used > memoryBudget(entries).used)
+    throw new BadRequest(
+      `常驻记忆合计 ${used} 字符，上限 ${limit}。先归并旧条目或精简正文，保留适用条件和例外。未写入。`
+    );
+}
+
+function checkSummary(text: string, previous = '') {
+  if (text.length > MEMORY_ENTRY_LIMIT && text.length >= previous.length)
+    throw new BadRequest(
+      `自动记忆每条最多 ${MEMORY_ENTRY_LIMIT} 字符。只写影响以后做法的规则，细节留在原会话。`
+    );
+  const paragraphs = text
+    .split(/\n+/u)
+    .map(key)
+    .filter((x) => x.length >= 12);
+  if (
+    new Set(paragraphs).size < paragraphs.length ||
+    (text.match(
+      /(?:^|[。！？\n])\s*(?:[-*·]\s*)?用户(?:又|还|曾|随后|再次)?(?:说|表示|提出|指出|要求|反馈|强调|明确)/gu
+    )?.length ?? 0) >= 2
+  )
+    throw new BadRequest('请合并重复表述，直接写现行做法、适用条件和例外。');
+}
+
 export function checkEntries(change: Change, entries: Item[], undo = false) {
   for (const edit of change.edits) {
     const item = entries.find((i) => i.id === edit.id);
@@ -258,6 +325,7 @@ export function planProfileMoves(
     const body = remaining?.trim();
     if (remaining !== undefined && (!body || body === m.body))
       throw new BadRequest('请提供拆分后的独立记忆，整条转入时省略剩余正文。');
+    if (body) checkSummary(body, m.body);
     const name = body && topic ? topic.trim() : item.name;
     const after = formatRecord({
       item,
@@ -293,9 +361,9 @@ export function planDecisions(
     const m = primary.memory;
     const other = (d.absorb ?? []).map(take);
     if (
-      !['merge', 'revise', 'archive', 'withdraw', 'reference'].includes(d.action) ||
+      !['merge', 'revise', 'archive', 'withdraw'].includes(d.action) ||
       (d.action === 'merge' && !other.length) ||
-      (other.length && d.action !== 'merge' && d.action !== 'reference')
+      (other.length && d.action !== 'merge')
     )
       throw new BadRequest('请检查整理类型及归并对象');
     const quote = d.quote?.trim();
@@ -304,19 +372,9 @@ export function planDecisions(
     if (withdrawal && !quote) throw new BadRequest('撤回须提供本轮用户原话。');
     if (other.some((x) => x.memory.body !== m.body) && !d.content?.trim())
       throw new BadRequest('不同正文归并时，请提供保留条件和例外的完整新正文。');
-    if (
-      other.some(
-        (x) =>
-          x.memory.expiresAt !== m.expiresAt || (d.action !== 'reference' && x.memory.use !== m.use)
-      )
-    )
+    if (other.some((x) => x.memory.expiresAt !== m.expiresAt || x.memory.use !== m.use))
       throw new BadRequest('用途或有效期不同的记忆需要分开保留。');
-    const use =
-      d.action === 'archive' || withdrawal
-        ? 'archived'
-        : d.action === 'reference'
-          ? 'reference'
-          : m.use;
+    const use = d.action === 'archive' || withdrawal ? 'archived' : m.use;
     const body = comparable(d.content ?? m.body);
     const topic = d.topic?.trim() ?? primary.name;
     const scope = d.scope?.trim() ?? m.scope;
@@ -364,6 +422,7 @@ export function planDecisions(
       skipped++;
       continue;
     }
+    if (use === 'active' && body !== m.body) checkSummary(body, m.body);
     const base = { task: task.id, session: task.session, operation: d.action, quote };
     const after = formatRecord({
       ...base,
@@ -421,6 +480,8 @@ export function planWrite(
     (input.use && !['active', 'reference'].includes(input.use))
   )
     throw new BadRequest('请核实记忆内容、来源和用途');
+  if (automated && input.use === 'reference')
+    throw new BadRequest('资料留在原会话，需要时检索。请只保留长期有效的偏好、事实或约定。');
   const quote = input.quote?.trim();
   if (automated && ((source === 'user-explicit' && !quote) || (quote && !prompt.includes(quote))))
     throw new BadRequest('请引用本轮用户消息中的明确要求。');
@@ -450,9 +511,11 @@ export function planWrite(
     quote,
     confidence: input.confidence,
   };
+  if (automated && selected?.memory.use === 'reference') throw new BadRequest('请保留原资料。');
   if (!selected) {
     if (automated && source === 'user-explicit' && !directStatement(prompt, quote))
       throw new BadRequest('请完整引用本轮用户表达偏好的原句，缺少上下文时暂不保存。');
+    if (automated) checkSummary(incoming);
     if (automated && input.sensitive) throw new BadRequest('涉及权限或有歧义的新记忆未保存。');
     if (
       log.deleted.includes(memoryHash(key(topic))) ||

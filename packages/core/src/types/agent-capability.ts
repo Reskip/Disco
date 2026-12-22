@@ -28,7 +28,7 @@ export interface MemoryDecision {
   /** Stable capability id, never a path supplied by the model. */
   id: string;
   brief?: string;
-  action: 'revise' | 'merge' | 'reference' | 'archive' | 'withdraw';
+  action: 'revise' | 'merge' | 'archive' | 'withdraw';
   absorb?: string[];
   content?: string;
   topic?: string;

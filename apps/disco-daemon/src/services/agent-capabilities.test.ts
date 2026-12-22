@@ -690,36 +690,104 @@ describe('按证据整理记忆', () => {
       applied: 0,
     });
   });
-  it('consolidates old instructions and dated notes into an on-demand guide', async () => {
-    const { p, service, add, context, inspect, complete, root } = await setup();
-    const a = await add('安装笔记', '先配置路径。');
-    const b = await add('配置步骤', '再检查输出。', { use: 'reference' });
-    const file = path.join(root, a.relative_path);
-    await writeFile(file, (await readFile(file, 'utf8')).replace(/\r?\n/gu, '\r\n'));
+  it('keeps manually retained reference material out of startup and automatic review', async () => {
+    const { p, service, mcp, add, context, inspect, complete } = await setup();
+    const a = await add('安装偏好', '先配置路径。');
+    const b = await add('安装资料', '大量附件'.repeat(8000), { use: 'reference' });
     const snap = await inspect();
-    const result = await complete(
-      snap.fingerprint,
-      [a.id, b.id],
-      [
+    expect(snap.total).toBe(1);
+    expect(snap.nextCursor).toBeUndefined();
+    expect(JSON.stringify(snap)).not.toContain('大量附件');
+    expect(context()).not.toMatch(/大量附件|安装资料/);
+    await expect(
+      service.create(
         {
-          id: a.id,
-          action: 'reference',
-          absorb: [b.id],
-          topic: '安装手册',
-          content: '先配置路径，再检查输出。',
-          reason: '仅安装时查阅',
+          kind: 'memory',
+          use: 'reference',
+          taskId: 't',
+          source_session_id: 's',
+          topic: '新资料',
+          content: '文件清单',
+          fingerprint: snap.fingerprint,
         },
-      ]
-    );
-    expect(result).toMatchObject({ applied: 1, skipped: 0 });
-    const saved = await service.get(a.id, p);
-    expect(saved.memory?.body).toBe('先配置路径，再检查输出。');
-    expect(context()).toContain('安装手册');
-    expect(context()).not.toMatch(/先配置路径|再检查输出|配置步骤/u);
-    await service.patch(a.id, { action: 'undo', changeId: saved.memory?.undo?.id }, p);
-    expect(context()).toContain('先配置路径');
-    expect(context()).toContain('配置步骤');
-    expect(context()).not.toContain('再检查输出');
+        mcp
+      )
+    ).rejects.toThrow(/原会话/);
+    await expect(
+      complete(
+        snap.fingerprint,
+        [a.id],
+        [{ id: b.id, action: 'revise', reason: '改写', content: '其他' }]
+      )
+    ).rejects.toThrow(/有效记忆/);
+    expect((await service.get(b.id, p)).memory?.body).toHaveLength(32000);
+  });
+
+  it('pages a selected live rule without accepting a recall as an inspection or revealing disabled content', async () => {
+    const { p, mcp, add, service, complete, context } = await setup();
+    const rule = '先'.repeat(1599) + '🌙' + '后'.repeat(880);
+    const a = await add('工作偏好', rule);
+    const recall = (targetId?: string, fingerprint?: string, cursor?: number) =>
+      service.create(
+        {
+          kind: 'learning-review',
+          phase: 'recall',
+          taskId: 't',
+          source_session_id: 's',
+          targetId,
+          fingerprint,
+          cursor,
+        },
+        mcp
+      );
+    expect(context()).not.toContain('先先先');
+    const catalog = await recall();
+    expect(catalog.topics?.map((x) => x.id)).toContain(a.id);
+    const head = await recall(a.id, catalog.fingerprint);
+    expect(head.nextCursor).toBe(1599);
+    const tail = await recall(a.id, catalog.fingerprint, head.nextCursor);
+    expect([head.recall?.content, tail.recall?.content].join('')).toBe(rule);
+    await expect(complete(catalog.fingerprint, [a.id], [])).rejects.toThrow(/完整读取/);
+    await service.patch(a.id, { enabled: false }, p);
+    await expect(recall(a.id, catalog.fingerprint)).rejects.toThrow(/变化/);
+    await expect(recall(a.id, (await recall()).fingerprint)).rejects.toThrow(/不可用/);
+  });
+
+  it('budgets the proposed batch and rejects logs without truncating previous rules', async () => {
+    const { add, inspect, service, mcp, complete, items } = await setup();
+    const legacy = await add('旧规则', '旧'.repeat(2600));
+    const snap = await inspect();
+    expect(snap.budget?.used).toBeGreaterThan(2400);
+    const save = (content: string) =>
+      service.create(
+        {
+          kind: 'memory',
+          taskId: 't',
+          source_session_id: 's',
+          topic: '交付',
+          reason: '独立的交付偏好',
+          content,
+          fingerprint: snap.fingerprint,
+        },
+        mcp
+      );
+    await expect(save('使用 PDF。')).rejects.toThrow(/合计/);
+    await expect(save('长'.repeat(601))).rejects.toThrow(/600/);
+    await expect(save('用户说要纯文本。用户又说要保留页码。')).rejects.toThrow(/现行做法/);
+    await expect(
+      save('文稿校对以后始终保留交付版本的页码。\n\n文稿校对以后始终保留交付版本的页码。')
+    ).rejects.toThrow(/重复/);
+    expect((await items())[0]?.memory?.body).toHaveLength(2600);
+    expect(
+      await complete(
+        snap.fingerprint,
+        [legacy.id],
+        [{ id: legacy.id, action: 'revise', content: '打印时保留页码。', reason: '归纳' }]
+      )
+    ).toMatchObject({ applied: 1 });
+    const fresh = await inspect();
+    expect(fresh.budget?.used).toBeLessThan(600);
+    expect(fresh.memories?.[0]?.content).toBe('打印时保留页码。');
   });
   it('does not turn a fragment of a correction or a negated brief into a rule', async () => {
     const { add, context, inspect, complete } = await setup();
@@ -782,15 +850,15 @@ describe('按证据整理记忆', () => {
       quote: '撤回周报排版规则。',
     };
     await expect(
-      complete(snap.fingerprint, [a.id, c.id, b.id], [{ ...retire, quote: '用户没有说过' }])
+      complete(snap.fingerprint, [a.id, c.id], [{ ...retire, quote: '用户没有说过' }])
     ).rejects.toThrow(/原文/);
     const result = await complete(
       snap.fingerprint,
-      [a.id, c.id, b.id],
+      [a.id, c.id],
       [retire, { id: c.id, action: 'revise', brief: '先检查字段。', reason: '精简' }]
     );
     expect(result.applied).toBe(2);
-    expect(context()).toContain('课程笔记');
+    expect(context()).not.toContain('课程笔记');
     expect(context()).not.toMatch(/三栏图表|八月课程|使用了七列/);
     await add('周末', '不安排会议。');
     expect(context()).not.toMatch(/三栏图表|八月课程|使用了七列/);
@@ -835,7 +903,7 @@ describe('按证据整理记忆', () => {
   it('requires a complete inspected snapshot before an automated save, detects changed inputs and preserves other scopes', async () => {
     const { p, mcp, service, add, inspect, complete, items } = await setup();
     const a = await add('行程', '照旧');
-    const b = await add('长资料', '开头' + '甲'.repeat(17500) + '末尾', { use: 'reference' });
+    const b = await add('长规则', '开头' + '甲'.repeat(17500) + '末尾');
     const first = await inspect();
     const data = {
       kind: 'memory' as const,
@@ -871,8 +939,15 @@ describe('按证据整理记忆', () => {
         mcp
       )
     ).rejects.toThrow(/不能覆盖/);
-    await service.create(data, mcp);
-    await expect(service.create(data, mcp)).rejects.toThrow(/变化/);
+    await expect(service.create(data, mcp)).rejects.toThrow(/合计/);
+    await complete(
+      first.fingerprint,
+      [a.id, b.id],
+      [{ id: b.id, action: 'revise', content: '先核验。', reason: '提炼' }]
+    );
+    const compact = { ...data, fingerprint: (await inspect()).fingerprint };
+    await service.create(compact, mcp);
+    await expect(service.create(compact, mcp)).rejects.toThrow(/变化/);
     expect(await items()).toHaveLength(3);
     await service.patch(b.id, { enabled: false }, p);
     const last = await inspect();

@@ -61,10 +61,12 @@ import type {
 import { evidenceBatch, evidenceHash } from '../knowledge/evidence-plan.js';
 import {
   type Change,
+  checkMemoryBudget,
   decorate,
   type Journal,
   key,
   manual,
+  memoryBudget,
   memoryItems,
   planDecisions,
   planProfileMoves,
@@ -272,8 +274,10 @@ function upsertAgentMemory(
 ): AgentCapabilityEntry {
   const root = agent.workspace_path;
   const log = readJournal(root);
-  const items = memoryItems(currentAgentEntries(agent, log));
+  const entries = currentAgentEntries(agent, log);
+  const items = memoryItems(entries);
   const plan = planWrite(items, input, log, automated, prompt);
+  if (automated) checkMemoryBudget(entries, plan.edit ? [plan.edit] : [], plan.newText);
   if (plan.item) {
     if (plan.edit) {
       if (automated && log.dismissed.includes(plan.edit.id))
@@ -301,9 +305,8 @@ function renderMemoryIndex(
   memories = readDiscoAgentMemories(workspacePath)
 ): void {
   const lines = memories.map(({ relativePath, record: item }) => {
-    const heading = (item.use === 'reference' ? '按需资料 · ' : '') + item.topic;
     const indexTarget = relativePath.slice('.disco/'.length);
-    return `- [${heading}](${indexTarget})`;
+    return `- [${item.topic}](${indexTarget})`;
   });
   writeManagedWorkspaceFile(
     path.join(workspacePath, '.disco', 'MEMORY.md'),
@@ -697,6 +700,7 @@ export function applyLearning(
       after: profileDocument(profile, entry.profile.field, content),
     });
   }
+  checkMemoryBudget(entries, [...automatic, ...moves]);
   // Transfers depend on their new profile, so don't offer a partial memory-only undo.
   if (automatic.length || writes.length)
     commit(agent, log, [...automatic, ...moves], writes, automatic);
@@ -779,6 +783,57 @@ export class AgentCapabilitiesService {
     const active = activeMemories(entries);
     const memories = active.map((x) => ({ relativePath: x.relative_path, content: x.content }));
     const status = getAgentLearningStatus(workspace, memories);
+    // Recall must never grant the inspection needed for an edit.
+    if (input.phase === 'recall') {
+      const cursor = input.cursor ?? 0;
+      const view = {
+        ...status,
+        reviews: [],
+        fingerprint: evidenceHash([status.fingerprint, profiles]),
+      };
+      if (
+        !Number.isSafeInteger(cursor) ||
+        cursor < 0 ||
+        ((cursor || input.targetId || input.fingerprint) && input.fingerprint !== view.fingerprint)
+      )
+        throw new BadRequest('记忆发生变化，请重新读取目录。');
+      const available = entries.filter(
+        (x) =>
+          x.enabled &&
+          (x.memory
+            ? memoryAvailable(x.memory)
+            : x.profile?.field === 'user_preferences' && x.profile.body)
+      );
+      if (!input.targetId) {
+        return {
+          ...view,
+          topics: available.slice(cursor, cursor + 20).map((x) => ({
+            id: x.id,
+            topic: x.name,
+            scope: x.memory?.scope ?? '',
+          })),
+          nextCursor: cursor + 20 < available.length ? cursor + 20 : undefined,
+        };
+      }
+      const x = available.find((entry) => entry.id === input.targetId);
+      if (!x) throw new NotFound('记忆不可用');
+      const text = x.memory?.body ?? x.profile?.body ?? '';
+      if (cursor >= text.length || /[\uDC00-\uDFFF]/u.test(text.charAt(cursor)))
+        throw new BadRequest('无效的记忆位置。');
+      let end = cursor + 1600;
+      if (/[\uD800-\uDBFF]/u.test(text.charAt(end - 1))) end--;
+      return {
+        ...view,
+        recall: {
+          topic: x.name,
+          source: x.memory?.source ?? 'user-explicit',
+          scope: x.memory?.scope,
+          expiresAt: x.memory?.expiresAt,
+          content: text.slice(cursor, end),
+        },
+        nextCursor: end < text.length ? end : undefined,
+      };
+    }
     if (input.phase === 'inspect') {
       const cursor = input.cursor ?? 0;
       const last = this.inspections.get(input.taskId);
@@ -815,7 +870,10 @@ export class AgentCapabilitiesService {
           use: m.use,
           source: m.source,
           expiresAt: m.expiresAt,
-          evidence: m.evidence.map((x) => x.task ?? x.session ?? x.at).filter(Boolean),
+          evidence: m.evidence
+            .slice(-3)
+            .map((x) => x.task ?? x.session ?? x.at)
+            .filter(Boolean),
         });
         page.push({ relativePath: entry.relative_path, content });
         remaining -= content.length;
@@ -835,6 +893,7 @@ export class AgentCapabilitiesService {
       return {
         ...status,
         reviews: [],
+        budget: memoryBudget(entries),
         memories: page,
         inventory,
         profiles:

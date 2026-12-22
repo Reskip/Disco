@@ -73,6 +73,7 @@ describe('bounded end-of-task learning', () => {
 
   it.each([
     { prompt: '你好', learningStatus: status },
+    { prompt: '随附本次背景'.repeat(200), learningStatus: status },
     { prompt: '只读排查', learningStatus: status },
     { prompt: '排查', learningStatus: null },
     {

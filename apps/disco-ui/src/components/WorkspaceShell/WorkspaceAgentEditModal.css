@@ -35,22 +35,11 @@
   overflow: hidden;
 }
 
-.disco-agent-edit-modal.is-compact
-  :is(
-    .ant-tabs,
-    .ant-tabs-body-holder,
-    .ant-tabs-body,
-    .ant-tabs-content-holder,
-    .ant-tabs-content,
-    .ant-tabs-tabpane
-  ) {
-  height: auto;
-}
 .disco-agent-basic-panel,
 .disco-agent-danger-panel {
   box-sizing: border-box;
   padding: 8px 2px 6px;
-  max-height: calc(var(--disco-effective-vh, 100dvh) - 192px);
+  height: 100%;
   overflow-y: auto;
   overflow-wrap: anywhere;
 }

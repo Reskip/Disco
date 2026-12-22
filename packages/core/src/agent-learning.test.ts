@@ -73,6 +73,23 @@ describe('agent learning lifecycle', () => {
     expect(review(root).reviews).toHaveLength(1);
   });
 
+  it('checks a recently organized old library once under the new policy', () => {
+    const root = fixture();
+    update(root, 1);
+    const { fingerprint } = review(root);
+    const file = path.join(root, '.disco', 'learning.json');
+    const prior = JSON.parse(readFileSync(file, 'utf8'));
+    delete prior.reviewPolicy;
+    writeFileSync(file, JSON.stringify({ ...prior, automaticReview: true }));
+    expect(readDiscoAgentLearningStatus(root)).toMatchObject({
+      fingerprint,
+      pendingUpdates: 0,
+      organizationDue: true,
+    });
+    expect(review(root).organizationDue).toBe(false);
+    expect(readDiscoAgentLearningStatus(root).organizationDue).toBe(false);
+  });
+
   it('rechecks unchanged memories after a month, without retiring a valid rule', () => {
     const root = fixture();
     update(root, 1);

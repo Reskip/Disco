@@ -97,7 +97,10 @@ export function preferenceBlock(preferences: string) {
   return preferences ? `### 用户偏好\n\n${preferences}` : '';
 }
 
-export function memoryBlock(topic: string, item: AgentMemoryView) {
+export function memoryBlock(
+  topic: string,
+  item: Pick<AgentMemoryView, 'source' | 'expiresAt' | 'scope' | 'body' | 'brief'>
+) {
   const source =
     item.source === 'agent-inference'
       ? '智能体推断，不构成授权'

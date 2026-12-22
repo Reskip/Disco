@@ -156,6 +156,8 @@ describe('agent learning lifecycle', () => {
       `# 长期记录\n${'甲'.repeat(12_001)}`
     );
     expect(readDiscoAgentLearningStatus(root).organizationDue).toBe(true);
+    // Older versions could mark an untouched oversized collection as complete.
+    expect(review(root).organizationDue).toBe(true);
     const result = completeAgentLearningReview({
       workspace: root,
       memories: readDiscoAgentMemories(root),
@@ -169,6 +171,6 @@ describe('agent learning lifecycle', () => {
       },
     });
     expect(result.organizationDue).toBe(true);
-    expect(result.reviews[0]?.deferReason).toContain('冲突');
+    expect(result.reviews.find((x) => x.taskId === 't')?.deferReason).toContain('冲突');
   });
 });

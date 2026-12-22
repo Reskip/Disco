@@ -287,7 +287,7 @@ function renderMemoryContext(
   if (preferences) candidates.push({ text: preferenceBlock(preferences), priority: 1 });
   candidates.sort((a, b) => a.priority - b.priority || a.text.length - b.text.length);
   const note =
-    '部分旧记忆超出预算。执行前用 disco_agent_learning_review 的 recall 查看目录，按 targetId 读完适用的约定和例外。';
+    '部分旧记忆超出预算。仅在具体任务涉及个人约定时，用 disco_agent_learning_review 的 recall 查目录，按 targetId 读取相关条件和例外。';
   const overflow = candidates.reduce((n, x) => n + x.text.length + 2, -2) > MEMORY_CONTEXT_LIMIT;
   const parts: string[] = [];
   let remaining = MEMORY_CONTEXT_LIMIT - (overflow ? note.length + 2 : 0);
@@ -335,7 +335,7 @@ ${skillContent}
 
 ## 记忆整理状态
 
-${options.learning.organizationDue ? '已达到记忆整理条件。本轮结束前核对全部有效记忆，逐项提交整理决定或说明未完成的原因。' : '仅当新信息会改变以后做法时才更新记忆。'}
+${options.learning.organizationDue ? '旧记忆由系统在回复后另行整理，不要为了整理旧库调用 inspect 或 complete。' : ''}仅当本轮信息会改变以后做法时才更新。普通问答直接作答，不读取全库。
 `;
 }
 
@@ -420,7 +420,7 @@ export function prepareDiscoAgentRuntimeContext(options: {
   // Clock transitions invalidate preload even if files did not change.
   const cacheKey = createHash('sha256')
     .update(
-      'memory-v5-' +
+      'memory-v6-' +
         sourceFingerprint +
         '-' +
         learning.fingerprint +

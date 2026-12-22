@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { MEMORY_CONTEXT_LIMIT, memoryBlock, parseMemory } from './agent-memory.js';
 import type { MemoryDecision, ProfileSource } from './types/agent-capability.js';
 
 export const AGENT_LEARNING_PATH = '.disco/learning.json';
@@ -9,6 +10,7 @@ const MEMORY_REVIEW_POLICY = 2;
 const MEMORY_REVIEW_INTERVAL_MS = 30 * 86400_000;
 
 export interface AgentMemoryDocument {
+  record?: ReturnType<typeof parseMemory>;
   relativePath: string;
   content: string;
 }
@@ -148,11 +150,11 @@ export function getAgentLearningStatus(
 
 function statusFor(state: LearningState, memories: AgentMemoryDocument[]): AgentLearningStatus {
   const fingerprint = agentMemoryFingerprint(memories);
-  const memoryCharacters = memories.reduce(
-    (total, memory) =>
-      total + memory.content.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---/u, '').length,
-    0
-  );
+  // Match runtime titles, provenance and spacing. Reuse already parsed files.
+  const memoryCharacters = memories.reduce((total, memory, i) => {
+    const item = memory.record ?? parseMemory(memory.content, memory.relativePath);
+    return total + memoryBlock(item.topic, item).length + (i ? 2 : 0);
+  }, 0);
   // Old workspaces and direct file edits also participate, without needing migration.
   const pendingUpdates = state.observedFingerprint
     ? state.pendingUpdates + (state.observedFingerprint === fingerprint ? 0 : 1)
@@ -160,7 +162,8 @@ function statusFor(state: LearningState, memories: AgentMemoryDocument[]): Agent
   const last = Date.parse(state.organizedAt ?? '');
   const organizationDue =
     memories.length > 0 &&
-    (state.reviewPolicy !== MEMORY_REVIEW_POLICY ||
+    (memoryCharacters > MEMORY_CONTEXT_LIMIT ||
+      state.reviewPolicy !== MEMORY_REVIEW_POLICY ||
       !state.organizedFingerprint ||
       state.organizedFingerprint !== fingerprint ||
       !Number.isFinite(last) ||

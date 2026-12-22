@@ -1777,7 +1777,7 @@ export class CodexPromptService {
           sessionWorkspace: workingDirectory,
         }).content;
         if (taskId)
-          agentRuntimeContext += `\n本轮 taskId：${taskId}。有学习价值或复杂任务结束前，通过 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}（phase="complete"）记录记忆与技能评估；保存前或需要整理时先以 phase="inspect" 读完所有页，按适用条件更新旧条目，提交 fingerprint、checkedIds 和 decisions。用户要求只读或不要记录时跳过。\n`;
+          agentRuntimeContext += `\n本轮 taskId：${taskId}。只在本轮需要保存新约定、纠正、撤回或已验证技能时使用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}。修改前以 phase="inspect" 读取完整快照，用 phase="complete" 提交 fingerprint、checkedIds 和 decisions。普通问答不调用，系统收尾独立执行。只读或不要记录时跳过。\n`;
       } catch (error) {
         try {
           writeDiscoAgentPreloadFailure(workingDirectory, error);

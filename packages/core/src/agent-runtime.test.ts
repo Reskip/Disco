@@ -173,6 +173,8 @@ describe('Disco agent runtime preload', () => {
       expect(memory?.length).toBeLessThanOrEqual(2400);
       expect(memory).toContain(rule);
       expect(memory).toContain('recall');
+      expect(content).toContain('旧记忆由系统在回复后另行整理');
+      expect(content).not.toContain('本轮结束前核对全部有效记忆');
       expect(memory).not.toMatch(/旧记录|材料索引|附件清单|结尾条件/);
     }
     save('约定', rule, 'archived');

@@ -87,18 +87,7 @@ function cost(entry: Entry, title = entry.topic, body = entry.body) {
   const { source, scope, expiresAt } = entry;
   if (source !== 'user-explicit' && source !== 'agent-inference' && source !== 'unknown')
     throw new Error('Invalid provenance');
-  return (
-    memoryBlock(title, {
-      source,
-      scope,
-      expiresAt,
-      body,
-      use: 'active',
-      expired: false,
-      revision: '',
-      evidence: [],
-    }).length + 2
-  );
+  return memoryBlock(title, { source, scope, expiresAt, body }).length + 2;
 }
 
 function available({ entries, budget }: Snapshot) {

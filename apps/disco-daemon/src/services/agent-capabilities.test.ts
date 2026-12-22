@@ -758,6 +758,8 @@ describe('按证据整理记忆', () => {
     const legacy = await add('旧规则', '旧'.repeat(2600));
     const snap = await inspect();
     expect(snap.budget?.used).toBeGreaterThan(2400);
+    await expect(complete(snap.fingerprint, [legacy.id], [])).rejects.toThrow(/合计/);
+    expect((await inspect()).organizationDue).toBe(true);
     const save = (content: string) =>
       service.create(
         {

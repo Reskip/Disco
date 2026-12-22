@@ -164,7 +164,7 @@ export function memoryItems(entries: AgentCapabilityEntry[]): Item[] {
   return entries.filter((item): item is Item => item.kind === 'memory' && Boolean(item.memory));
 }
 // Validate the final batch, so merging can make room before another rule grows.
-// Old oversized or manually written entries can always be shortened.
+// Only a complete review must fit in full. An individual correction can still reduce legacy excess.
 export function memoryBudget(
   entries: AgentCapabilityEntry[],
   edits: Change[] = [],
@@ -193,10 +193,10 @@ export function memoryBudget(
 export function checkMemoryBudget(
   entries: AgentCapabilityEntry[],
   edits: Change[],
-  created?: string
+  { created, complete }: { created?: string; complete?: boolean } = {}
 ) {
   const { used, limit } = memoryBudget(entries, edits, created);
-  if (used > limit && used > memoryBudget(entries).used)
+  if (used > limit && (complete || used > memoryBudget(entries).used))
     throw new BadRequest(
       `常驻记忆合计 ${used} 字符，上限 ${limit}。先归并旧条目或精简正文，保留适用条件和例外。未写入。`
     );

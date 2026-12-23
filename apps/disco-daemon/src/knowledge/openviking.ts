@@ -1030,7 +1030,7 @@ export class OpenVikingClient {
         reject(new OpenVikingError('资料摘要未生成，原文与索引保持可用', code));
       };
       // Long wiki requests can run through extended reasoning. Only explicit
-      // budgets can end them. The voice and legacy bridges keep their defaults.
+      // budgets can end them. Legacy bridges keep their defaults.
       const wiki = document.editorial?.pipeline === 'wiki-v3';
       const processMs = this.options.summaryTimeoutMs ?? (wiki ? undefined : 300_000);
       const requestMs = this.options.summaryRequestTimeoutMs ?? (wiki ? undefined : 180_000);

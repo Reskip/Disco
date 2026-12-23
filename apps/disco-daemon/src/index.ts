@@ -83,7 +83,6 @@ import { securityHeaders } from './setup/security-headers.js';
 import { configureChannels, createSocketIOConfig } from './setup/socketio.js';
 import {
   isBundledUiDeepLink,
-  redirectBundledVoiceUi,
   setBundledUiFallbackHeaders,
   setBundledUiStaticHeaders,
 } from './setup/static-assets.js';
@@ -526,7 +525,6 @@ export async function startDaemon(options?: DaemonStartOptions): Promise<void> {
         setBundledUiFallbackHeaders(res);
         res.sendFile(path.join(uiPath, 'index.html'));
       }) as never);
-      app.use(redirectBundledVoiceUi as never);
       app.use('/', ((req: express.Request, res: express.Response, next: express.NextFunction) => {
         if ((req.method === 'GET' || req.method === 'HEAD') && isBundledUiDeepLink(req.path)) {
           setBundledUiFallbackHeaders(res);

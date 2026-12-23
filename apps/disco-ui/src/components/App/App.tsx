@@ -37,7 +37,6 @@ import { KnowledgePage } from '../KnowledgePage/KnowledgePage';
 import { PassageReader } from '../KnowledgePage/PassageReader';
 import { SessionPanel } from '../SessionPanel';
 import { ToolIcon } from '../ToolIcon';
-import { VoicePage } from '../VoicePage/VoicePage';
 import {
   WorkspaceAgentEditModal,
   WorkspaceSessionSearchModal,
@@ -138,10 +137,9 @@ export const App: React.FC<AppProps> = ({
     /^\/(?:knowledge|s\/[^/]+)\/?$/iu.test(location.pathname) &&
     new URLSearchParams(location.search).has('passage');
   const knowledgeRoute = readingPassage || /^\/knowledge\/?$/iu.test(location.pathname);
-  const voiceRoute = /^\/voice\/?$/iu.test(location.pathname);
   const mobileLayout = useMediaQuery(MOBILE_WORKSPACE_QUERY);
   const mobileArchiveRoute =
-    mobileLayout && !knowledgeRoute && /^\/(?:knowledge|voice)(?:\/|$)/iu.test(location.pathname);
+    mobileLayout && !knowledgeRoute && /^\/knowledge(?:\/|$)/iu.test(location.pathname);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | null>(null);
   const [archivedPreviewSessionId, setArchivedPreviewSessionId] = useState<string | null>(null);
@@ -737,8 +735,7 @@ export const App: React.FC<AppProps> = ({
     editingOwner === homeOwner &&
     !openingStudio &&
     !sessionRouteFragment &&
-    !knowledgeRoute &&
-    !voiceRoute;
+    !knowledgeRoute;
   return (
     <AppActionsProvider value={appActions}>
       {connected && client && user?.role === 'superadmin' && !user.must_change_password && (
@@ -936,20 +933,9 @@ export const App: React.FC<AppProps> = ({
               />
             )
           )}
-          {voiceRoute && !mobileLayout && (
-            <VoicePage key={user?.user_id} mobile={mobileLayout} onGoHome={navigation.goHome} />
-          )}
           <div
-            hidden={
-              Boolean(openingStudio || sessionRouteFragment) ||
-              knowledgeRoute ||
-              (!mobileLayout && voiceRoute)
-            }
-            aria-hidden={
-              Boolean(openingStudio || sessionRouteFragment) ||
-              knowledgeRoute ||
-              (!mobileLayout && voiceRoute)
-            }
+            hidden={Boolean(openingStudio || sessionRouteFragment) || knowledgeRoute}
+            aria-hidden={Boolean(openingStudio || sessionRouteFragment) || knowledgeRoute}
             style={{ minWidth: 0, height: '100%' }}
           >
             <HomePage

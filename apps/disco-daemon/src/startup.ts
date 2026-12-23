@@ -716,23 +716,6 @@ export async function startup(ctx: StartupContext): Promise<void> {
     const knowledge = app.get('knowledgeRuntime') as KnowledgeRuntime | undefined;
     knowledge?.start(jobs);
     if (process.env.DISCO_DB_DIALECT === 'postgresql') await registerHostUsageSync(jobs);
-    for (const [key, name] of [
-      ['voiceSummaryRuntime', '语音总结检查'],
-      ['voiceReviewRuntime', '语音复核检查'],
-    ] as const) {
-      const service = app.get(key) as
-        | { enabled: boolean; tick(): Promise<void>; stop(): Promise<void> }
-        | undefined;
-      if (service?.enabled)
-        jobs.register(
-          key,
-          name,
-          60_000,
-          () => service.tick(),
-          0,
-          () => service.stop()
-        );
-    }
   }
   schedulerService.start();
 

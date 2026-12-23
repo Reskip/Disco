@@ -1,7 +1,6 @@
 import type { ServerResponse } from 'node:http';
 import path from 'node:path';
-import { UI_MOUNT_PATH } from '@disco/core/utils/url';
-import type { RequestHandler, Response } from 'express';
+import type { Response } from 'express';
 
 const ONE_YEAR_SECONDS = 31_536_000;
 const HASHED_ASSET_RE = /[-.][a-zA-Z0-9_-]{8,}\./;
@@ -39,22 +38,6 @@ export function setBundledUiStaticHeaders(res: ServerResponse, filePath: string)
 export function setBundledUiFallbackHeaders(res: Response): void {
   res.setHeader('Cache-Control', 'no-cache');
 }
-
-/** Keep shared voice links on the bundled UI without intercepting its API. */
-export const redirectBundledVoiceUi: RequestHandler = (req, res, next) => {
-  if (
-    !['GET', 'HEAD'].includes(req.method) ||
-    !/^\/voice(?:\/|$)/i.test(req.path) ||
-    /^\/voice\/api(?:\/|$)/i.test(req.path)
-  ) {
-    next();
-    return;
-  }
-  const queryAt = req.originalUrl.indexOf('?');
-  const query = queryAt < 0 ? '' : req.originalUrl.slice(queryAt);
-  setBundledUiFallbackHeaders(res);
-  res.redirect(302, `${UI_MOUNT_PATH}/voice${query}`);
-};
 
 const ROOT_MOUNTED_UI_PREFIXES = new Set([
   'a',

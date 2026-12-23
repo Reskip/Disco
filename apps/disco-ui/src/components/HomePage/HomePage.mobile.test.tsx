@@ -116,7 +116,6 @@ describe('HomePage widget library on desktop and mobile', () => {
 
     expect(screen.queryByText('新建智能体')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /知识库/u })).toBeVisible();
-    expect(screen.queryByRole('button', { name: /语音档案/u })).not.toBeInTheDocument();
     expect(screen.getByTestId('token-dashboard')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /京ICP备2026058667号/ })).toHaveAttribute(
       'href',

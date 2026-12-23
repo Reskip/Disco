@@ -1,72 +1,14 @@
-import { DISCO_MCP_METHOD_NAMES, type MemoryDecision } from '@disco/core';
+import type { MemoryDecision } from '@disco/core';
 import type {
   AgentLearningReviewInput,
-  AgentLearningReviewResult,
+  AgentLearningSnapshot as Snapshot,
 } from '@disco/core/agent-runtime';
 import { modelUnavailable } from '@disco/core/models';
 import { z } from 'zod';
 import type { TokenUsage } from '../../types/token-usage.js';
 import type { CodexAppServerThreadEvent } from './app-server-thread.js';
-import { callSessionTool } from './session-mcp.js';
 import { extractCodexTokenUsage } from './usage.js';
 
-type Page = AgentLearningReviewResult;
-type Entry = NonNullable<Page['inventory']>[number] & { body: string };
-type Review = (args: AgentLearningReviewInput) => Promise<Page>;
-
-export function sessionReview(
-  daemonUrl: string,
-  sessionToken: string,
-  signal: AbortSignal
-): Review {
-  return async (args) => {
-    const response = await callSessionTool({
-      daemonUrl,
-      sessionToken,
-      signal,
-      id: 'agent-review-' + args.phase + '-' + (args.cursor ?? 0),
-      name: DISCO_MCP_METHOD_NAMES.agentLearningReview,
-      args,
-    });
-    if (!response || typeof response !== 'object' || !('fingerprint' in response))
-      throw new Error('Invalid memory response');
-    return response as Page;
-  };
-}
-
-// Page boundaries are transport details. One source can span several pages.
-export async function readReview(review: Review, taskId: string, fingerprint: string) {
-  const entries = new Map<string, Entry>();
-  let cursor = 0;
-  let first: Page | undefined;
-  for (;;) {
-    const page = await review({ phase: 'inspect', taskId, cursor, fingerprint });
-    first ??= page;
-    if (
-      page.fingerprint !== fingerprint ||
-      !page.inventory ||
-      !page.memories ||
-      page.inventory.length !== page.memories.length
-    )
-      throw new Error('Incomplete memory snapshot');
-    for (const [i, item] of page.inventory.entries()) {
-      const prior = entries.get(item.id);
-      entries.set(item.id, { ...item, body: (prior?.body ?? '') + page.memories[i]!.content });
-    }
-    if (page.nextCursor === undefined) break;
-    if (!Number.isSafeInteger(page.nextCursor) || page.nextCursor <= cursor)
-      throw new Error('Review cursor did not advance');
-    cursor = page.nextCursor;
-  }
-  if (!entries.size || first.total !== entries.size) throw new Error('Memory inventory changed');
-  return {
-    entries: [...entries.values()],
-    profiles: first.profiles,
-    taskId,
-    fingerprint,
-  };
-}
-type Snapshot = Awaited<ReturnType<typeof readReview>>;
 const plan = z.strictObject({
   groups: z.array(
     z.strictObject({
@@ -191,11 +133,6 @@ export class ReviewFailure extends Error {
   constructor(readonly reason: string) {
     super(reason);
   }
-}
-
-export function reviewUsage(stage: '初稿' | '复核', usage: TokenUsage) {
-  const { input_tokens: input, cache_read_tokens: cached, output_tokens: output } = usage;
-  return `${stage} Token 输入 ${input ?? '未知'}，其中缓存 ${cached ?? '未知'}，输出 ${output ?? '未知'}。`;
 }
 
 export async function completeEdit(

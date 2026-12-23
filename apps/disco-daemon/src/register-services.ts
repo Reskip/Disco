@@ -30,6 +30,7 @@ import { isConstrainedHa } from './ha-support.js';
 import { getRuntimeCapabilityCatalog } from './mcp/server.js';
 import { registerMCPServices } from './register-mcp-services.js';
 import { createAgentCapabilitiesService } from './services/agent-capabilities.js';
+import { registerAgentLearning } from './services/agent-learning.js';
 import { createAgenticToolPresetsService } from './services/agentic-tool-presets.js';
 import { AGENTS_SERVICE_TRANSPORT_METHODS, createAgentsService } from './services/agents.js';
 import { backgroundModelsService, configureModelRoutes } from './services/background-models.js';
@@ -121,6 +122,7 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
     app.service('messages')
   );
   const jobs = backgroundSchedules(app);
+  registerAgentLearning(app, db, config);
   jobs.register('session-tokens', '过期会话授权清理', 3_600_000, async () => {
     await sessionTokenService.cleanupExpiredTokens();
   });

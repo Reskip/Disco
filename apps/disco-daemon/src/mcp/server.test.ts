@@ -90,7 +90,7 @@ describe('MCP tool registry', () => {
     const expectedPropertiesByTool: Record<string, string[]> = {
       disco_sessions_prompt: ['sessionId', 'prompt', 'mode'],
       disco_skills_install: ['name', 'skillMarkdown', 'targetAgentId'],
-      disco_agent_memory_save: ['topic', 'content'],
+      disco_agent_memory_save: ['taskId'],
       disco_execute_tool: ['tool_name', 'arguments'],
       disco_files_publish: ['files'],
     };

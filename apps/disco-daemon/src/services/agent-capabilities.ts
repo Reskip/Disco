@@ -21,9 +21,11 @@ import {
   renderDiscoAgentProfileFiles,
 } from '@disco/core';
 import {
+  type AgentLearningPlan,
   type AgentLearningReviewInput,
   type AgentLearningReviewRequest,
   type AgentLearningReviewResult,
+  type AgentLearningSnapshot,
   agentMemoryFingerprint,
   type CapabilitySettings,
   capabilityKey,
@@ -743,6 +745,112 @@ function profileFingerprint(entries: DiscoveredCapability[]) {
 }
 function activeMemories(entries: DiscoveredCapability[]) {
   return memoryItems(entries).filter((x) => x.enabled && memoryAvailable(x.memory));
+}
+
+// Snapshot and commit run synchronously in the daemon. No filesystem or database
+// lock is held across inference. Only active records cross the executor boundary.
+export function captureLearning(agent: Agent, taskId: string) {
+  const entries = currentAgentEntries(agent);
+  const active = activeMemories(entries);
+  const status = getAgentLearningStatus(
+    agent.workspace_path,
+    active.map((x) => ({ relativePath: x.relative_path, content: x.content }))
+  );
+  const snapshot: AgentLearningSnapshot = {
+    taskId,
+    fingerprint: evidenceHash([status.fingerprint, profileFingerprint(entries)]),
+    entries: active.map((x) => ({
+      id: x.id,
+      topic: x.name,
+      body: x.memory.body,
+      scope: x.memory.scope,
+      expiresAt: x.memory.expiresAt,
+      updatedAt: x.updated_at,
+    })),
+    profiles: entries.flatMap(({ enabled, id, profile }) =>
+      enabled && profile
+        ? [
+            {
+              id,
+              field: profile.field,
+              body: profile.body,
+              summary: profile.summary,
+              revision: profile.revision,
+            },
+          ]
+        : []
+    ),
+  };
+  return { entries, status, snapshot };
+}
+
+export function commitLearning(
+  agent: Agent,
+  task: { id: string; session: string; prompt: string },
+  input: AgentLearningPlan,
+  editorial: boolean
+) {
+  const { entries, status, snapshot } = captureLearning(agent, task.id);
+  if (status.reviews.some((x) => x.taskId === task.id)) return 'done';
+  if (snapshot.fingerprint !== input.fingerprint) return 'changed';
+  const checked = new Set(input.checkedIds);
+  if (
+    input.taskId !== task.id ||
+    input.phase !== 'complete' ||
+    !input.memoryDecision?.trim() ||
+    !input.skillDecision?.trim() ||
+    !input.decisions ||
+    !!input.consolidationReview !== editorial ||
+    checked.size !== snapshot.entries.length ||
+    input.checkedIds?.length !== checked.size ||
+    snapshot.entries.some((x) => !checked.has(x.id)) ||
+    (editorial
+      ? input.additions?.length || input.profileDecisions?.length
+      : input.decisions.some((d) => d.action === 'remove'))
+  )
+    throw new BadRequest('记忆复核范围不完整。');
+  // Validate *all* additions against the old state before committing the first edit.
+  const additions = input.additions ?? [];
+  const log = readJournal(agent.workspace_path);
+  const items = memoryItems(entries);
+  const topics = new Set<string>();
+  const bodies = new Set<string>();
+  const inserts = additions.map((x) => {
+    const data: AgentMemoryUpsertInput = {
+      kind: 'memory',
+      topic: x.topic,
+      content: x.content,
+      scope: x.scope,
+      reason: x.reason,
+      expires_at: x.expiresAt,
+      taskId: task.id,
+      source_session_id: task.session,
+    };
+    const validation = planWrite(items, data, log, true, task.prompt);
+    if (validation.edit || topics.has(key(x.topic)) || bodies.has(key(x.content)))
+      throw new BadRequest('重复的新增记忆。');
+    topics.add(key(x.topic));
+    bodies.add(key(x.content));
+    return data;
+  });
+  const { skipped } = applyLearning(agent, entries, input, task);
+  for (const data of inserts) upsertAgentMemory(agent, data, true, task.prompt);
+  const memories = readDiscoAgentMemories(agent.workspace_path);
+  completeAgentLearningReview({
+    workspace: agent.workspace_path,
+    memories,
+    sessionId: task.session,
+    input:
+      skipped && editorial
+        ? {
+            ...input,
+            deferReason: '部分变更未通过校验',
+            fingerprint: agentMemoryFingerprint(memories),
+          }
+        : input,
+    organized: editorial && !skipped,
+  });
+  return 'done';
 }
 
 export function applyLearning(

@@ -1,3 +1,4 @@
+import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import {
   assertValidCodexDynamicTools,
@@ -6,6 +7,7 @@ import {
   CodexAppServerClient,
   codexDynamicToolRuntimeCapabilities,
   executeCodexDynamicToolCall,
+  readRpcLines,
   resolveCodexAppServerChildEnvironment,
 } from './app-server-client.js';
 
@@ -378,5 +380,35 @@ describe('Codex model/list pagination', () => {
       'request'
     ).mockResolvedValue({ data: [{ model: 'first' }], nextCursor: 'same' });
     await expect(client.listModels()).rejects.toThrow('Repeated');
+  });
+});
+
+describe('session resume transport', () => {
+  it('preserves Unicode separators, split UTF8 and consecutive JSON frames', async () => {
+    const stream = new PassThrough();
+    const frames: unknown[] = [];
+    readRpcLines(stream, (line) => frames.push(JSON.parse(line)));
+    const output = '前\u2028中\u2029后🧩';
+    for (const byte of Buffer.from(JSON.stringify({ output }) + '\r\n'))
+      stream.write(Buffer.of(byte));
+    stream.end('{"id":1}\n{"id":2}');
+    await new Promise((resolve) => stream.once('end', resolve));
+    expect(frames).toEqual([{ output }, { id: 1 }, { id: 2 }]);
+  });
+  it('restores the same thread without transferring the old turns', async () => {
+    const client = new CodexAppServerClient();
+    vi.spyOn(client, 'initialize').mockResolvedValue();
+    const request = vi
+      .spyOn(
+        client as unknown as { request(method: string, params: unknown): Promise<unknown> },
+        'request'
+      )
+      .mockResolvedValue({ thread: { id: 'original' } });
+    expect((await client.resumeThread({ threadId: 'original' })).id).toBe('original');
+    expect(request).toHaveBeenCalledWith(
+      'thread/resume',
+      { threadId: 'original', excludeTurns: true },
+      60000
+    );
   });
 });

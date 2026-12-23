@@ -1,19 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  completeEdit,
-  consolidateSnapshot,
-  editorialInput,
-  readReview,
-  reviewUsage,
-} from './memory-consolidation.js';
+import { completeEdit, consolidateSnapshot, editorialInput } from './memory-consolidation.js';
 
-const meta = {
-  organizationDue: true,
-  pendingUpdates: 1,
-  fingerprint: 'old',
-  reviews: [],
-  total: 2,
-};
 const item = {
   id: 'original',
   topic: '材料',
@@ -23,17 +10,14 @@ const item = {
   use: 'active',
   evidence: ['private'],
 };
-const chunk = (content: string) => ({ content, relativePath: 'never-forward' });
-const pages = [
-  { ...meta, inventory: [item], memories: [chunk('起始')], nextCursor: 2 },
-  {
-    ...meta,
-    inventory: [item, { ...item, id: 'current', source: 'user-explicit' }],
-    memories: [chunk('结束'), chunk('原有规则')],
-  },
-];
-const get = () =>
-  readReview(async ({ cursor }) => structuredClone(pages[cursor ? 1 : 0]!), 'task', 'old');
+const get = () => ({
+  taskId: 'task',
+  fingerprint: 'old',
+  entries: [
+    { ...item, body: '起始结束' },
+    { ...item, id: 'current', body: '原有规则' },
+  ],
+});
 const decision = {
   personalBasis: 'standing_agreement',
   action: 'revise',
@@ -52,10 +36,8 @@ const retire = {
 };
 
 describe('one-pass reading of imported memories', () => {
-  it('joins split sources once and submits only known IDs to the existing review', async () => {
-    const review = vi.fn(async ({ cursor }: { cursor?: number }) => pages[cursor ? 1 : 0]!);
-    const snap = await readReview(review, 'task', 'old');
-    expect(review.mock.calls.map(([p]) => p.cursor)).toEqual([0, 2]);
+  it('submits only inventoried IDs and never forwards private metadata', async () => {
+    const snap = get();
     expect(editorialInput(snap)).toContain('起始结束');
     expect(editorialInput(snap)).not.toMatch(/never-forward|private/);
     expect(
@@ -71,7 +53,7 @@ describe('one-pass reading of imported memories', () => {
     });
   });
   it('keeps independent decisions readable without duplicating a source or adding headings to simple preferences', async () => {
-    const snap = await get();
+    const snap = get();
     const sections = [
       { label: '时段', text: '改约时优先上午。' },
       { label: '共享', text: '只发送给本人。' },
@@ -94,7 +76,7 @@ describe('one-pass reading of imported memories', () => {
     expect(withCondition.decisions?.[1]?.content).toBe('**改约时**　优先上午。');
   });
   it('keeps incomplete, repeated or inconsistent plans out of the live library', async () => {
-    const snap = await get();
+    const snap = get();
     expect(editorialInput(snap)).not.toMatch(/user-explicit|agent-inference/);
     const merge = { ...decision, action: 'merge', sources: [1, 2] };
     const merged = await consolidateSnapshot(snap, async () => JSON.stringify({ groups: [merge] }));
@@ -130,11 +112,9 @@ describe('one-pass reading of imported memories', () => {
       await expect(
         consolidateSnapshot(snap, async () => JSON.stringify({ groups }))
       ).rejects.toThrow(/初稿/);
-    await expect(readReview(async () => pages[0]!, 'task', 'new')).rejects.toThrow();
-    await expect(readReview(async () => pages[0]!, 'task', 'old')).rejects.toThrow();
   });
   it('rejects even valid looking edits after compaction and accounts for spent tokens', async () => {
-    const snap = await get();
+    const snap = get();
     const output = JSON.stringify({ groups: [decision, retire] });
     async function* compacted() {
       yield { type: 'error', message: 'Reconnecting…' } as const;
@@ -171,17 +151,8 @@ describe('one-pass reading of imported memories', () => {
     const long =
       '开头保留。' + '甲'.repeat(90000) + '中间例外。' + '乙'.repeat(87000) + '末尾撤回。';
     const final = '归纳后保留。' + '新'.repeat(3800) + '末尾只供核对。';
-    const snap = await readReview(
-      async ({ cursor }) =>
-        cursor
-          ? {
-              ...pages[1]!,
-              memories: [chunk(long.slice(170000)), chunk('原有规则')],
-            }
-          : { ...pages[0]!, memories: [chunk(long.slice(0, 170000))], nextCursor: 170000 },
-      'task',
-      'old'
-    );
+    const snap = get();
+    snap.entries[0]!.body = long;
     const edited = JSON.stringify({
       groups: [retire, { ...decision, sections: [{ label: '', text: final }] }],
     });
@@ -192,9 +163,6 @@ describe('one-pass reading of imported memories', () => {
     });
     const result = await consolidateSnapshot(snap, edit);
     expect(edit.mock.calls.map((c) => c[1])).toEqual(['初稿', '复核']);
-    expect(reviewUsage('复核', { input_tokens: 30, cache_read_tokens: 0, output_tokens: 2 })).toBe(
-      '复核 Token 输入 30，其中缓存 0，输出 2。'
-    );
     expect(edit.mock.calls[1]![0]).toContain(final);
     expect(result.decisions?.[1]?.content).toBe(final);
     expect(result.decisions).toHaveLength(2);

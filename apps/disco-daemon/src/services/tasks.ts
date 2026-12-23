@@ -75,6 +75,7 @@ import {
 } from '../utils/executor-heartbeat-callback.js';
 import { runExecutorCommand } from '../utils/spawn-executor.js';
 import { deferWithTenantContext } from '../utils/tenant-db-scope.js';
+import { enqueueAgentLearning } from './agent-learning.js';
 import { resolveCodexCredentialRoute } from './codex-auth-shared.js';
 import type { SessionsService } from './sessions';
 
@@ -841,6 +842,8 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
       const isTermination = task.termination_request !== undefined;
 
       if (latestTaskId && latestTaskId !== task.task_id && !isTermination) {
+        // The next turn may already own this session.
+        if (status === TaskStatus.COMPLETED) enqueueAgentLearning(this.app, task, session, params);
         console.log(
           `⏭️ [TasksService] Skipping session terminal-state update - task ${shortId(task.task_id)} is not the latest (latest: ${shortId(latestTaskId)})`
         );
@@ -874,6 +877,7 @@ export class TasksService extends DrizzleService<Task, Partial<Task>, TaskParams
       if (status === TaskStatus.COMPLETED) {
         await this.autoTitleSession(task, params);
         this.scheduleUnknownModelPricing(task, params);
+        enqueueAgentLearning(this.app, task, session, params);
       }
 
       if (!isStop) {

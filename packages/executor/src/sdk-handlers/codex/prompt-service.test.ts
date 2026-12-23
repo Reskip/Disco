@@ -318,10 +318,8 @@ describe('Codex generated output discovery', () => {
     expect(agentText).toContain('默认目标是当前智能体');
     expect(agentText).toContain('使用 Disco 托管记忆方法');
     expect(agentText).toContain('不要通过 Shell 直接修改长期记忆文件');
-    expect(agentText).toContain('整理出的记忆同等使用，不区分来源或置信度');
-    expect(agentText).toContain('携带 expectedUpdatedAt 更新');
-    expect(agentText).toContain('所有唯一编号 checkedIds 和 decisions');
-    expect(agentText).toContain('按对象、适用任务、时间和证据比较语义');
+    expect(agentText).toContain('标记本轮交给后台处理');
+    expect(agentText).not.toMatch(/checkedIds|phase="inspect"|phase="complete"/);
     expect(standaloneText).toContain('Disco 账号通用技能');
     expect(standaloneText).toContain('独立会话不保存人格或长期记忆');
     for (const text of [agentText, standaloneText]) {
@@ -611,6 +609,29 @@ describe('Codex generated output discovery', () => {
     for (const other of [retry('b', 'inspect'), retry('a', 'complete'), retry('a', 'inspect', 2)]) {
       expect(unrecoveredMethodFailureNames([rejected, other])).toEqual([tool]);
     }
+  });
+
+  it('clears a corrected recall only for the same task, target and page', () => {
+    const tool = 'disco_agent_learning_review';
+    const call = (status: string, extra: object) => ({
+      id: status,
+      name: 'disco.disco_execute_tool',
+      status,
+      input: {
+        tool_name: tool,
+        arguments: { taskId: 'task', phase: 'recall', targetId: 'rule', ...extra },
+      },
+      output: '',
+    });
+    const failed = call('failed', {});
+    const success = call('completed', { cursor: 0, fingerprint: 'current' });
+    expect(unrecoveredMethodFailureNames([failed, success])).toEqual([]);
+    for (const other of [{ taskId: 'b' }, { targetId: 'b' }, { cursor: 10 }]) {
+      expect(unrecoveredMethodFailureNames([failed, call('completed', other)])).toEqual([tool]);
+    }
+    const content: Array<{ type: string; text?: string }> = [];
+    appendVerifiedToolOutcomeNotices({ content, toolUses: [failed] });
+    expect(content).toEqual([{ type: 'text', text: '有部分记忆未能读取。' }]);
   });
 
   it('does not use an earlier success to hide a later failed method call', () => {

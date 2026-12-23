@@ -71,6 +71,23 @@ export type AgentLearningReviewResult = AgentLearningStatus & {
   }[];
 };
 
+export type AgentLearningSnapshot = {
+  taskId: string;
+  fingerprint: string;
+  entries: (NonNullable<AgentLearningReviewResult['inventory']>[number] & { body: string })[];
+  profiles?: AgentLearningReviewResult['profiles'];
+};
+
+export type AgentLearningPlan = AgentLearningReviewInput & {
+  additions?: {
+    topic: string;
+    content: string;
+    reason: string;
+    scope?: string;
+    expiresAt?: string;
+  }[];
+};
+
 interface LearningReview {
   taskId: string;
   sessionId: string;

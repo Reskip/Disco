@@ -1,4 +1,4 @@
-import { backgroundRequest, backgroundStream } from './background-request.js';
+import { backgroundRequest } from './background-request.js';
 /**
  * Codex Prompt Service
  *
@@ -36,7 +36,6 @@ import {
 } from '@disco/core';
 import {
   prepareDiscoAgentRuntimeContext,
-  readDiscoAgentLearningStatus,
   writeDiscoAgentPreloadFailure,
 } from '@disco/core/agent-runtime';
 import { loadManagedAgenticToolSdk } from '@disco/core/agentic-integrations';
@@ -82,7 +81,7 @@ import type { TokenUsage } from '../../types/token-usage.js';
 import type { PermissionMode, SessionID, TaskID, UserID } from '../../types.js';
 import { resolveContextUserId } from '../base/context-user.js';
 import type { TasksService } from '../base/index.js';
-import { buildAgentLearningInstruction, withAgentLearningReview } from './agent-learning.js';
+import { buildAgentLearningInstruction } from './agent-learning.js';
 import { forkCodexThreadViaAppServer } from './app-server-client.js';
 import {
   CodexAppServerThread,
@@ -90,15 +89,6 @@ import {
   type CodexAppServerThreadItem,
 } from './app-server-thread.js';
 import { codexCapacityUserMessage, isCodexCapacityError } from './capacity-error.js';
-import {
-  completeEdit,
-  consolidateSnapshot,
-  consolidationSchema,
-  ReviewFailure,
-  readReview,
-  reviewUsage,
-  sessionReview,
-} from './memory-consolidation.js';
 import {
   buildDiscoCodexChildEnvironment,
   ensureDiscoCodexRuntimeHome,
@@ -147,8 +137,6 @@ import {
   extractCodexTokenUsage,
   subtractCodexTokenUsage,
 } from './usage.js';
-
-const REVIEW_EFFORT = 'max' as CodexSdkReasoningEffort;
 
 type CodexSdkReasoningEffort = NonNullable<
   NonNullable<
@@ -431,13 +419,14 @@ function methodFailureIdentity(toolUse: CompletedToolUse): { key: string; displa
         : failed && 'action' in methodInput
           ? methodInput.action
           : undefined;
-    if (phase === 'inspect' || phase === 'complete') {
-      const cursor = phase === 'inspect' && 'cursor' in methodInput ? methodInput.cursor : 0;
+    if (phase === 'inspect' || phase === 'complete' || phase === 'recall') {
+      const cursor = phase !== 'complete' && 'cursor' in methodInput ? methodInput.cursor : 0;
       return {
         key: JSON.stringify([
           DISCO_MCP_METHOD_NAMES.agentLearningReview,
           methodInput.taskId,
           phase,
+          phase === 'recall' && 'targetId' in methodInput ? methodInput.targetId : null,
           cursor,
         ]),
         displayName: DISCO_MCP_METHOD_NAMES.agentLearningReview,
@@ -495,6 +484,16 @@ export function appendVerifiedToolOutcomeNotices(input: {
     excludedRefs: input.excludedAttachmentRefs,
   });
   const failures = unrecoveredMethodFailureNames(input.toolUses);
+  const memory = failures.indexOf(DISCO_MCP_METHOD_NAMES.agentLearningReview);
+  if (memory >= 0) {
+    failures.splice(memory, 1);
+    input.content.push({ type: 'text', text: '有部分记忆未能读取。' });
+  }
+  const marker = failures.indexOf(DISCO_MCP_METHOD_NAMES.agentMemorySave);
+  if (marker >= 0) {
+    failures.splice(marker, 1);
+    input.content.push({ type: 'text', text: '这次记忆更新请求未能登记。' });
+  }
   const preview = failures.indexOf('disco.disco_widget_preview');
   if (preview >= 0) {
     failures.splice(preview, 1);
@@ -628,8 +627,6 @@ export class CodexPromptService {
   private useNativeAuth: boolean;
   private instructionsFilePaths = new Map<SessionID, string>();
   private activeAppServerThreads = new Map<SessionID, CodexAppServerThread>();
-  private activeLearningReviews = new Set<SessionID>();
-  private steeredLearningReviews = new Set<SessionID>();
   private commandPurposeClassifiers = new Map<string, CommandPurposeClassifier>();
 
   /**
@@ -1650,149 +1647,6 @@ export class CodexPromptService {
     abortController?: AbortController,
     onActivity?: SdkActivityCallback
   ): AsyncGenerator<CodexStreamEvent> {
-    yield* withAgentLearningReview({
-      prompt,
-      taskId,
-      abortController,
-      stopped: () => this.stopRequested.has(sessionId),
-      onReviewStart: () => {
-        this.activeLearningReviews.add(sessionId);
-        this.steeredLearningReviews.delete(sessionId);
-      },
-      onReviewEnd: () => {
-        this.activeLearningReviews.delete(sessionId);
-        this.steeredLearningReviews.delete(sessionId);
-      },
-      wasReviewSteered: () => this.steeredLearningReviews.has(sessionId),
-      run: (text, controller) => {
-        const turn = (reviewModel?: string) =>
-          this.promptSessionTurnStreaming(
-            sessionId,
-            text,
-            taskId,
-            permissionMode,
-            controller,
-            onActivity,
-            reviewModel
-          );
-        return this.activeLearningReviews.has(sessionId)
-          ? backgroundStream(
-              'memory',
-              turn,
-              () =>
-                !!controller?.signal.aborted ||
-                this.stopRequested.has(sessionId) ||
-                this.steeredLearningReviews.has(sessionId)
-            )
-          : turn();
-      },
-      deferConsolidation: async (taskId, fingerprint, reason) => {
-        const session = await this.sessionsRepo.findById(sessionId);
-        if (!session?.agent_id || !session.mcp_token) return;
-        const review = sessionReview(
-          await getDaemonUrl(),
-          session.mcp_token,
-          AbortSignal.timeout(3000)
-        );
-        await review({
-          phase: 'complete',
-          taskId,
-          fingerprint,
-          memoryDecision: '本次未完成旧记忆整理，原文保留。',
-          skillDecision: '此次未新增技能。',
-          deferReason: reason,
-        });
-      },
-      consolidate: async (id, fingerprint, signal, account) => {
-        const session = await this.sessionsRepo.findById(sessionId);
-        if (!session?.agent_id || !session.mcp_token || !session.working_directory)
-          throw new Error('Agent review requires an owned session');
-        const directory = session.working_directory;
-        const review = sessionReview(await getDaemonUrl(), session.mcp_token, signal);
-        const snapshot = await readReview(review, id, fingerprint).catch(() => {
-          throw new ReviewFailure('无法读取完整的当前记忆快照');
-        });
-        signal.throwIfAborted();
-        const opts = this.buildCodexOptions(this.apiKey, this.resolveBaseUrl(), {
-          project_doc_max_bytes: 0,
-          web_search: 'disabled',
-          mcp_servers: {},
-          features: { shell_tool: false, goals: false, apps: false, skills: false },
-        });
-        const usageByStage: string[] = [];
-        const input = await consolidateSnapshot(snapshot, async (text, stage) => {
-          signal.throwIfAborted();
-          return backgroundRequest('memory', signal, async (model) => {
-            const editor = new CodexAppServerThread({
-              ephemeral: true,
-              config: opts?.config ?? {},
-              threadOptions: {
-                workingDirectory: directory,
-                model,
-                modelReasoningEffort: REVIEW_EFFORT,
-                sandboxMode: 'read-only',
-                networkAccessEnabled: false,
-                approvalPolicy: 'never',
-              },
-              clientOptions: { env: this.buildAppServerEnvironment() },
-            });
-            const { events } = await editor.runStreamed(text, {
-              outputSchema: consolidationSchema,
-              signal,
-            });
-            const output = await completeEdit(
-              events,
-              (usage) => {
-                account(usage);
-                usageByStage.push(model + ' / ' + REVIEW_EFFORT + '。' + reviewUsage(stage, usage));
-              },
-              model
-            );
-            signal.throwIfAborted();
-            if (this.stopRequested.has(sessionId)) throw new Error('Stopped');
-            return output;
-          });
-        });
-        signal.throwIfAborted();
-        input.memoryDecision += usageByStage.join('');
-        const result = await review(input).catch(() => {
-          throw new ReviewFailure('未收到记忆写回确认，请核对最新版本');
-        });
-        if (!result.reviewed) throw new ReviewFailure('记忆写回未获确认');
-      },
-      loadStatus: async () => {
-        const session = await this.sessionsRepo.findById(sessionId);
-        if (!session?.agent_id || !this.agentsRepo) return null;
-        const agent = await this.agentsRepo.findById(session.agent_id);
-        if (
-          !agent ||
-          agent.created_by !== session.created_by ||
-          agent.state !== 'ready' ||
-          agent.archived
-        )
-          return null;
-        const root =
-          session.working_directory && resolveDiscoUserWorkspaceRoot(session.working_directory);
-        if (
-          !root ||
-          !isPathInsideDiscoUserWorkspace(root, agent.workspace_path) ||
-          !isPathInsideDiscoUserWorkspace(agent.workspace_path, session.working_directory!)
-        )
-          return null;
-        return readDiscoAgentLearningStatus(agent.workspace_path);
-      },
-    });
-  }
-
-  private async *promptSessionTurnStreaming(
-    sessionId: SessionID,
-    prompt: string,
-    taskId?: TaskID,
-    permissionMode?: PermissionMode,
-    abortController?: AbortController,
-    onActivity?: SdkActivityCallback,
-    reviewModel?: string
-  ): AsyncGenerator<CodexStreamEvent> {
     // Get session to check for existing thread ID and working directory
     const session = await this.sessionsRepo.findById(sessionId);
     if (!session) {
@@ -1843,7 +1697,7 @@ export class CodexPromptService {
           sessionWorkspace: workingDirectory,
         }).content;
         if (taskId)
-          agentRuntimeContext += `\n本轮 taskId：${taskId}。只在本轮需要保存新约定、纠正、撤回或已验证技能时使用 ${DISCO_MCP_METHOD_NAMES.agentLearningReview}。修改前以 phase="inspect" 读取完整快照，用 phase="complete" 提交 fingerprint、checkedIds 和 decisions。普通问答不调用，系统收尾独立执行。只读或不要记录时跳过。\n`;
+          agentRuntimeContext += `\n本轮 taskId：${taskId}。只用于需要本轮标识的工具。记忆由后台在回复后整理。\n`;
       } catch (error) {
         try {
           writeDiscoAgentPreloadFailure(workingDirectory, error);
@@ -2028,9 +1882,8 @@ export class CodexPromptService {
     // here (not config.toml); ThreadOptions override matching `--config` keys.
     // model + modelReasoningEffort are passed through from session.model_config
     // so the UI's per-session model picker actually controls what Codex runs.
-    const reviewing = this.activeLearningReviews.has(sessionId);
-    const sessionModel = reviewing ? reviewModel : session.model_config?.model;
-    const sessionEffort = reviewing ? REVIEW_EFFORT : session.model_config?.effort;
+    const sessionModel = session.model_config?.model;
+    const sessionEffort = session.model_config?.effort;
     const threadOptions = {
       workingDirectory,
       // Disco workspaces are ordinary directories, not Git worktrees. Codex
@@ -2991,14 +2844,7 @@ export class CodexPromptService {
     const workingDirectory = path.resolve(session.working_directory);
     await fs.mkdir(workingDirectory, { recursive: true });
     const input = await this.buildTurnInput(sessionId, prompt, workingDirectory);
-    const reviewing = this.activeLearningReviews.has(sessionId);
-    if (reviewing) this.steeredLearningReviews.add(sessionId);
-    try {
-      await thread.steer(input);
-    } catch (error) {
-      if (reviewing) this.steeredLearningReviews.delete(sessionId);
-      throw error;
-    }
+    await thread.steer(input);
   }
 
   /**

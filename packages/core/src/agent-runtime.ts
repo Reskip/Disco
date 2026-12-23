@@ -10,7 +10,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { type AgentLearningStatus, getAgentLearningStatus } from './agent-learning.js';
+import {
+  type AgentLearningStatus,
+  agentMemoryFingerprint,
+  getAgentLearningStatus,
+} from './agent-learning.js';
 import { memoryAvailable, memoryBlock, parseMemory, preferenceBlock } from './agent-memory.js';
 import {
   type DiscoAgentProfile,
@@ -283,7 +287,6 @@ function renderRuntimeContext(options: {
   profileDocuments: Array<{ title: string; content: string }>;
   memories: ReturnType<typeof readDiscoAgentMemories>;
   skills: Array<{ relativePath: string; name: string; description: string }>;
-  learning: AgentLearningStatus;
 }): string {
   const { profileDocuments, memories, skills } = options;
   const memoryContent = renderMemoryContext(options.preferences, memories);
@@ -310,7 +313,7 @@ ${skillContent}
 
 ## 记忆整理状态
 
-${options.learning.organizationDue ? '旧记忆由系统在回复后另行整理，不要为了整理旧库调用 inspect 或 complete。' : ''}仅当本轮信息会改变以后做法时才更新。普通问答直接作答，不读取全库。
+记忆整理和写入由后台在回复后完成。不要读完整个旧库或发起复盘。
 `;
 }
 
@@ -391,16 +394,9 @@ export function prepareDiscoAgentRuntimeContext(options: {
     ...skillPaths,
   ]);
   const memories = readDiscoAgentMemories(agentWorkspace);
-  const learning = getAgentLearningStatus(agentWorkspace, memories);
-  // Clock transitions invalidate preload even if files did not change.
+  // The review journal is background state. A broken checkpoint must not prevent chatting.
   const cacheKey = createHash('sha256')
-    .update(
-      'memory-v8-' +
-        sourceFingerprint +
-        '-' +
-        learning.fingerprint +
-        String(learning.organizationDue)
-    )
+    .update('memory-v9-' + sourceFingerprint + '-' + agentMemoryFingerprint(memories))
     .digest('hex');
   const paths = runtimePaths(sessionWorkspace);
   const reusable = readReusableSnapshot({
@@ -448,7 +444,6 @@ export function prepareDiscoAgentRuntimeContext(options: {
       : '',
     memories,
     skills,
-    learning,
   });
   const fingerprint = createHash('sha256').update(content).digest('hex');
   const preparedAt = options.now ?? new Date().toISOString();

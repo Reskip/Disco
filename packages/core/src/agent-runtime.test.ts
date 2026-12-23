@@ -55,6 +55,12 @@ afterEach(() => {
 });
 
 describe('Disco agent runtime preload', () => {
+  it('can start the next chat even if the background checkpoint cannot be parsed', () => {
+    const files = fixture();
+    writeFileSync(path.join(files.agentWorkspace, '.disco', 'learning.json'), '{broken');
+    expect(prepareDiscoAgentRuntimeContext(files).content).toContain('家庭管家');
+  });
+
   it('materializes canonical identity, enabled memory, and enabled skills for a nested session', () => {
     const { agentWorkspace, sessionWorkspace } = fixture();
     const snapshot = prepareDiscoAgentRuntimeContext({
@@ -175,7 +181,7 @@ describe('Disco agent runtime preload', () => {
       expect(memory).toContain(whole);
       expect(memory).toContain(rule);
       expect(memory?.match(/### other\d+\n/gu)).toHaveLength(100);
-      expect(content).toContain('旧记忆由系统在回复后另行整理');
+      expect(content).toContain('记忆整理和写入由后台在回复后完成');
       expect(content).not.toContain('本轮结束前核对全部有效记忆');
       expect(memory).not.toMatch(/材料索引|附件清单|超出预算/);
     }

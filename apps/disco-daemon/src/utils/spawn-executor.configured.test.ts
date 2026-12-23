@@ -304,6 +304,27 @@ describe('configured executor spawning', () => {
     );
   });
 
+  it('preserves Chinese and Unicode line separators across executor pipe chunks', async () => {
+    const proc = createMockProcess();
+    spawnMock.mockReturnValue(proc);
+    const { runWithTenantContext } = await import('@disco/core/db');
+    const { runExecutorCommand } = await import('./spawn-executor');
+    const pending = runWithTenantContext('tenant-run', () =>
+      runExecutorCommand(
+        { command: 'codex.review-memory' },
+        {
+          executorCommandTemplate: 'launch --tenant-id {tenant_id} -- {command}',
+          sensitiveOutput: true,
+        }
+      )
+    );
+    const body = '常用\u2028记忆\u2029例外';
+    for (const b of Buffer.from(JSON.stringify({ success: true, data: { body } }) + '\n'))
+      proc.stdout.emit('data', Buffer.of(b));
+    proc.emit('exit', 0);
+    await expect(pending).resolves.toMatchObject({ success: true, data: { body } });
+  });
+
   it('uses ambient tenant context for short-lived templated commands', async () => {
     const proc = createMockProcess();
     spawnMock.mockReturnValue(proc);

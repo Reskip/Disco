@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 /**
  * Executor Spawning Utility
  *
@@ -515,13 +516,13 @@ function spawnExecutorLocal(payload: Record<string, unknown>, options: SpawnExec
   const reportModels = payload.command === 'prompt' && spawnCmd === cmd;
   const executorProcess = spawn(spawnCmd, spawnArgs, {
     cwd,
-    env: { ...spawnEnv, ...(reportModels ? modelEnvironment('command', 'memory') : {}) },
+    env: { ...spawnEnv, ...(reportModels ? modelEnvironment('command') : {}) },
     stdio: reportModels ? ['pipe', 'inherit', 'inherit', 'ipc'] : ['pipe', 'inherit', 'inherit'],
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
 
-  if (reportModels) watchModelReports(executorProcess, 'command', 'memory');
+  if (reportModels) watchModelReports(executorProcess, 'command');
   const spawnReady = options.onSpawn?.(executorProcess, { mode: 'local' });
 
   executorProcess.on('error', (error) => {
@@ -938,8 +939,9 @@ export function startInteractiveExecutor(
     endInput: input.end,
   };
 
+  const decoder = new StringDecoder('utf8');
   child.stdout?.on('data', (chunk: Buffer) => {
-    const text = chunk.toString();
+    const text = decoder.write(chunk);
     stdout += text;
     lineBuffer += text;
     const lines = lineBuffer.split(/\r?\n/);
@@ -1120,11 +1122,13 @@ function runExecutorCommandLocal(
     let settled = false;
 
     const modelJob =
-      payload.command === 'codex.generate-title'
-        ? 'title'
-        : payload.command === 'codex.lookup-token-pricing'
-          ? 'pricing'
-          : undefined;
+      payload.command === 'codex.review-memory'
+        ? 'memory'
+        : payload.command === 'codex.generate-title'
+          ? 'title'
+          : payload.command === 'codex.lookup-token-pricing'
+            ? 'pricing'
+            : undefined;
     const child = spawn(cmd, args, {
       cwd,
       env: { ...envWithDaemonUrl, ...(modelJob ? modelEnvironment(modelJob) : {}) },
@@ -1148,8 +1152,9 @@ function runExecutorCommandLocal(
       });
     }, timeoutMs);
 
+    const decoder = new StringDecoder('utf8');
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
+      stdout += decoder.write(chunk);
       if (!options.sensitiveOutput) logChunkedOutput(logPrefix, 'stdout', chunk);
     });
 
@@ -1246,8 +1251,9 @@ function runExecutorCommandWithTemplate(
       });
     }, timeoutMs);
 
+    const decoder = new StringDecoder('utf8');
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
+      stdout += decoder.write(chunk);
       if (!options.sensitiveOutput) logChunkedOutput(logPrefix, 'stdout', chunk);
     });
 

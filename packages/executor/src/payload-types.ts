@@ -94,6 +94,39 @@ export const CodexGenerateTitlePayloadSchema = BasePayloadSchema.extend({
 });
 export type CodexGenerateTitlePayload = z.infer<typeof CodexGenerateTitlePayloadSchema>;
 
+export const ReviewMemoryPayloadSchema = BasePayloadSchema.extend({
+  command: z.literal('codex.review-memory'),
+  params: z.object({
+    prompt: z.string().min(1).optional(),
+    snapshot: z.object({
+      taskId: z.string().min(1),
+      fingerprint: z.string(),
+      entries: z.array(
+        z.object({
+          id: z.string(),
+          topic: z.string(),
+          scope: z.string(),
+          body: z.string(),
+          updatedAt: z.string(),
+          expiresAt: z.string().optional(),
+        })
+      ),
+      profiles: z
+        .array(
+          z.object({
+            id: z.string(),
+            field: z.string(),
+            body: z.string(),
+            revision: z.string(),
+            summary: z.string().optional(),
+          })
+        )
+        .optional(),
+    }),
+  }),
+});
+export type ReviewMemoryPayload = z.infer<typeof ReviewMemoryPayloadSchema>;
+
 export const CodexLookupTokenPricingPayloadSchema = BasePayloadSchema.extend({
   command: z.literal('codex.lookup-token-pricing'),
   params: z.object({ model: z.string().trim().min(1).max(200) }),
@@ -107,6 +140,7 @@ export const ExecutorPayloadSchema = z.discriminatedUnion('command', [
   CodexAuthFilePayloadSchema,
   CodexModelsPayloadSchema,
   CodexGenerateTitlePayloadSchema,
+  ReviewMemoryPayloadSchema,
   CodexLookupTokenPricingPayloadSchema,
 ]);
 export type ExecutorPayload = z.infer<typeof ExecutorPayloadSchema>;

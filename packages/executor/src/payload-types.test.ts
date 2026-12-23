@@ -72,6 +72,7 @@ describe('executor payload governance', () => {
       'codex.auth-file',
       'codex.models',
       'codex.generate-title',
+      'codex.review-memory',
       'codex.lookup-token-pricing',
     ]);
   });

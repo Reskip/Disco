@@ -45,7 +45,7 @@ export function computeSourceHash() {
   for (const file of readdirSync(distDir).sort()) {
     if (!file.endsWith('.js')) continue;
     hash.update(file);
-    hash.update(readFileSync(path.join(distDir, file)));
+    hash.update(readFileSync(path.join(distDir, file), 'utf8').replace(/\r\n/g, '\n'));
   }
   return hash.digest('hex');
 }

@@ -2087,13 +2087,6 @@
   padding: 4px 6px 0;
 }
 
-.disco-schedules > .disco-settings-panel-heading {
-  flex: none;
-  margin-bottom: 0;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--ant-color-border-secondary);
-}
-
 .disco-schedule-scroll {
   flex: 1 1 0;
   min-height: 0;
@@ -2102,10 +2095,6 @@
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
   container-type: inline-size;
-}
-
-.disco-schedule-scroll > .disco-schedule-list {
-  margin-top: 0;
 }
 
 .disco-schedule-item:first-child {
@@ -2117,6 +2106,10 @@
   padding: 0;
   list-style: none;
 }
+.disco-schedule-scroll > .disco-schedule-list {
+  margin-top: 0;
+}
+
 .disco-schedule-item,
 .disco-system-job {
   display: grid;
@@ -3688,6 +3681,13 @@
 :is(.disco-workspace-app, .ant-modal-root, .ant-drawer, .ant-dropdown, .ant-select-dropdown) * {
   scrollbar-color: var(--ant-color-fill) transparent;
   scrollbar-width: thin;
+}
+
+.disco-schedules > .disco-settings-panel-heading {
+  flex: none;
+  margin-bottom: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
 .disco-runtime-capabilities-panel .disco-settings-panel-heading,

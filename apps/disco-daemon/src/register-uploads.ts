@@ -27,7 +27,6 @@ import {
 } from './utils/upload.js';
 import { getUploadStagingStore } from './utils/upload-staging.js';
 import { UploadThumbnailCache } from './utils/upload-thumbnail.js';
-import { registerVoiceRoutes } from './voice/routes.js';
 export function createUploadAuthMiddleware(input: {
   authentication: {
     create(
@@ -348,7 +347,6 @@ export async function registerUploadRoutes(
 
   registerHomeWidgets(app, db, uploadAuthMiddleware);
   await registerKnowledgeRoutes({ app, db, config, authenticateBrowser: uploadAuthMiddleware });
-  registerVoiceRoutes({ app, db, authenticateBrowser: uploadAuthMiddleware });
 
   // biome-ignore lint/suspicious/noExplicitAny: Express route method not on FeathersJS Application type
   (app as any).post(

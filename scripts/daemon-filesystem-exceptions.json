@@ -2587,42 +2587,6 @@
     ]
   },
   {
-    "file": "apps/disco-daemon/src/voice/summaries.ts",
-    "import": "node:fs/promises",
-    "owner": "operator-configured shared household voice archive",
-    "boundary": "fixed voice-summarize.py sibling of the existing operator-owned pure-text summary helper; no browser-selected path",
-    "class": "A",
-    "reviewTarget": null,
-    "reviewDate": null,
-    "rationale": "Checks that the deployed voice-only prompt helper exists before enabling daily summaries. Reads no file contents, credentials, recordings or other users' workspaces.",
-    "calls": [
-      {
-        "id": "DAEMON-FS-VOICE-SUMMARY-001",
-        "symbol": "access",
-        "local": "access",
-        "operation": "call:access@configuredVoiceSummaryModel#1"
-      }
-    ]
-  },
-  {
-    "file": "apps/disco-daemon/src/voice/search.ts",
-    "import": "node:fs/promises",
-    "owner": "operator-configured shared household voice archive",
-    "boundary": "fixed voice-topic-search.py sibling of the existing operator-owned helper; no browser-selected path",
-    "class": "A",
-    "reviewTarget": null,
-    "reviewDate": null,
-    "rationale": "Checks the read-only topic research helper exists; reads no archive content, credentials or other users' workspaces.",
-    "calls": [
-      {
-        "id": "DAEMON-FS-VOICE-TOPIC-001",
-        "symbol": "access",
-        "local": "access",
-        "operation": "call:access@configuredVoiceTopicSearch#1"
-      }
-    ]
-  },
-  {
     "file": "apps/disco-daemon/src/knowledge/runtime.ts",
     "import": "node:fs",
     "owner": "knowledge scheduling",
@@ -2877,24 +2841,6 @@
         "symbol": "spawn",
         "local": "spawn",
         "operation": "call:spawn@modelText#1"
-      }
-    ]
-  },
-  {
-    "file": "apps/disco-daemon/src/voice/reviews.ts",
-    "import": "node:fs/promises",
-    "owner": "voice review",
-    "boundary": "operator summary script directory",
-    "class": "A",
-    "reviewTarget": null,
-    "reviewDate": null,
-    "rationale": "Probe only the fixed voice-review.py helper.",
-    "calls": [
-      {
-        "id": "DAEMON-FS-VOICE-REVIEWS-001",
-        "symbol": "access",
-        "local": "access",
-        "operation": "call:access@configuredVoiceReviewModel#1"
       }
     ]
   },

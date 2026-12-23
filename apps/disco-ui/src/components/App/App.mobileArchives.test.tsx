@@ -8,7 +8,7 @@ import { EMPTY_MAPS } from '../../store/discoMaps';
 import { discoStore } from '../../store/discoStore';
 import { App } from './App';
 
-const state = vi.hoisted(() => ({ mobile: false, knowledge: vi.fn(), voice: vi.fn() }));
+const state = vi.hoisted(() => ({ mobile: false, knowledge: vi.fn() }));
 vi.mock('../../hooks/useMediaQuery', async (original) => ({
   ...(await original<typeof import('../../hooks/useMediaQuery')>()),
   useMediaQuery: () => state.mobile,
@@ -24,12 +24,6 @@ vi.mock('../KnowledgePage/KnowledgePage', () => ({
   KnowledgePage: () => {
     state.knowledge();
     return <div data-testid="knowledge-page">知识内容</div>;
-  },
-}));
-vi.mock('../VoicePage/VoicePage', () => ({
-  VoicePage: () => {
-    state.voice();
-    return <div data-testid="voice-page">语音内容</div>;
   },
 }));
 vi.mock('../WorkspaceShell', () => ({
@@ -88,18 +82,16 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe('knowledge and desktop-only voice surfaces', () => {
-  it('keeps the mobile home dashboard and conversation action with a wiki link but no mobile settings or voice action', () => {
+describe('knowledge surfaces', () => {
+  it('keeps the mobile home dashboard and conversation action with a wiki link but no mobile settings', () => {
     state.mobile = true;
     render(workspace());
     expect(screen.getByTestId('token-dashboard')).toBeVisible();
     expect(screen.getByRole('button', { name: /新建独立对话/u })).toBeVisible();
     expect(screen.getByRole('button', { name: /知识库/u })).toBeVisible();
-    expect(screen.queryByRole('button', { name: /语音档案/u })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '打开设置' }));
     expect(within(screen.getByRole('dialog')).queryByText('打开知识库')).not.toBeInTheDocument();
     expect(state.knowledge).not.toHaveBeenCalled();
-    expect(state.voice).not.toHaveBeenCalled();
   });
   it('opens the knowledge page from the mobile dashboard', () => {
     state.mobile = true;
@@ -119,43 +111,26 @@ describe('knowledge and desktop-only voice surfaces', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(path);
     expect(screen.getByTestId('knowledge-page')).toBeVisible();
   });
-  it.each([
-    '/voice?recording=saved-recording',
-    '/VOICE/?recording=saved-recording',
-    '/knowledge/old-link?entry=saved-entry',
-  ])('replaces a mobile deep link %s with home before archive content mounts', async (path) => {
+  it('returns an unsupported mobile knowledge link to the dashboard', async () => {
     state.mobile = true;
-    render(workspace(path));
+    render(workspace('/knowledge/old-link?entry=saved-entry'));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
     expect(screen.getByTestId('location')).toHaveAttribute('data-navigation', 'REPLACE');
     expect(screen.getByTestId('token-dashboard')).toBeVisible();
     expect(state.knowledge).not.toHaveBeenCalled();
-    expect(state.voice).not.toHaveBeenCalled();
   });
-  it.each([
-    ['/knowledge?entry=saved-entry', 'knowledge-page'],
-    ['/voice?recording=saved-recording', 'voice-page'],
-  ])('preserves desktop deep links %s', (path, page) => {
+  it('preserves desktop knowledge deep links', () => {
+    const path = '/knowledge?entry=saved-entry';
     render(workspace(path));
-    expect(screen.getByTestId(page)).toBeVisible();
+    expect(screen.getByTestId('knowledge-page')).toBeVisible();
     expect(screen.getByTestId('location')).toHaveTextContent(path);
   });
-  it('hides the desktop voice button and keeps the home and settings knowledge entries', () => {
+  it('keeps the home and settings knowledge entries', () => {
     render(workspace());
     expect(screen.getByRole('button', { name: /知识库/u })).toBeVisible();
-    expect(screen.queryByRole('button', { name: /语音档案/u })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /新建独立对话/u })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '打开设置' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByText('打开知识库'));
     expect(screen.getByTestId('knowledge-page')).toBeVisible();
-  });
-  it('returns an open desktop archive to home when the viewport becomes mobile', async () => {
-    const { rerender } = render(workspace('/voice?recording=saved-recording'));
-    expect(screen.getByTestId('voice-page')).toBeVisible();
-    state.mobile = true;
-    rerender(workspace('/voice?recording=saved-recording'));
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
-    expect(screen.queryByTestId('voice-page')).not.toBeInTheDocument();
-    expect(screen.getByTestId('token-dashboard')).toBeVisible();
   });
 });

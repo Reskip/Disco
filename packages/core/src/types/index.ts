@@ -35,5 +35,4 @@ export * from './ui';
 export * from './upload';
 export * from './user';
 export * from './utils';
-export * from './voice';
 export * from './widget';

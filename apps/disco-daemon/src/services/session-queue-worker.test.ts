@@ -1,6 +1,7 @@
 import type { QueuedSessionCursor, QueuedSessionRef } from '@disco/core/db';
 import type { SessionID } from '@disco/core/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BackgroundSchedules } from './background-schedules.js';
 import { SessionQueueWorker } from './session-queue-worker.js';
 
 const ref = (tenant: string, session: string): QueuedSessionRef => ({
@@ -72,7 +73,9 @@ describe('SessionQueueWorker', () => {
       random: () => 0.5,
     });
 
-    worker.start();
+    const jobs = new BackgroundSchedules();
+    worker.register(jobs);
+    jobs.start();
     await vi.advanceTimersByTimeAsync(15_000);
     expect(processSession).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(59_999);
@@ -80,7 +83,7 @@ describe('SessionQueueWorker', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(processSession).toHaveBeenCalledTimes(2);
     expect(info.mock.calls.flat().join('\n')).not.toContain('recovery_sweep_found_work');
-    worker.stop();
+    await jobs.stop();
   });
 
   it('bounds saturated recovery work and resumes from its fairness cursor', async () => {
@@ -98,7 +101,9 @@ describe('SessionQueueWorker', () => {
       random: () => 0.5,
     });
 
-    worker.start();
+    const jobs = new BackgroundSchedules();
+    worker.register(jobs);
+    jobs.start();
     await vi.advanceTimersByTimeAsync(15_300);
     expect(processSession).toHaveBeenCalledTimes(2);
     expect(discover).toHaveBeenCalledTimes(2);
@@ -110,6 +115,6 @@ describe('SessionQueueWorker', () => {
       tenant_id: 'tenant-a',
       session_id: 'session-b',
     });
-    worker.stop();
+    await jobs.stop();
   });
 });

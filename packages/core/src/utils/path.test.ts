@@ -11,7 +11,9 @@ describe('expandPath', () => {
 
   it('expands file:~/ to file: + home directory', () => {
     expect(expandPath('file:~/foo')).toBe(`file:${join(homedir(), 'foo')}`);
-    expect(expandPath('file:~/.disco/disco.db')).toBe(`file:${join(homedir(), '.disco', 'disco.db')}`);
+    expect(expandPath('file:~/.disco/disco.db')).toBe(
+      `file:${join(homedir(), '.disco', 'disco.db')}`
+    );
   });
 
   it('returns absolute paths unchanged', () => {

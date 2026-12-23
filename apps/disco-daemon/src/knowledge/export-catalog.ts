@@ -20,16 +20,16 @@ export function knowledgeExportGuide(
       path.includes('\\') ||
       path.includes(':') ||
       path.startsWith('/') ||
-      path.split('/').some(part => !part || part === '.' || part === '..')
+      path.split('/').some((part) => !part || part === '.' || part === '..')
     )
       return label(title);
-    return `[${label(title)}](${encodeURI(path).replace(/[()#?]/g, value => `%${value.charCodeAt(0).toString(16).toUpperCase()}`)})`;
+    return `[${label(title)}](${encodeURI(path).replace(/[()#?]/g, (value) => `%${value.charCodeAt(0).toString(16).toUpperCase()}`)})`;
   };
-  const byId = new Map(entries.map(entry => [entry.id, entry]));
-  const active = entries.filter(entry => !entry.historical && !entry.needsReview);
-  const historical = entries.filter(entry => entry.historical || entry.needsReview);
-  const notes = active.filter(entry => entry.kind === 'note');
-  const originals = active.filter(entry => entry.kind !== 'note');
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const active = entries.filter((entry) => !entry.historical && !entry.needsReview);
+  const historical = entries.filter((entry) => entry.historical || entry.needsReview);
+  const notes = active.filter((entry) => entry.kind === 'note');
+  const originals = active.filter((entry) => entry.kind !== 'note');
   const lines = [
     '# 资料目录',
     '',
@@ -69,7 +69,7 @@ export function knowledgeExportGuide(
     lines.push(`- ${link(entry.title, entry.relativePath)} · ${badges.join(' · ')}`);
     if (entry.edition && !entry.needsReview && !entry.historical) {
       lines.push(
-        `  - ${(entry.edition.path ?? [entry.edition.domain, entry.edition.section]).map(n => label(n)).join(' / ')}`
+        `  - ${(entry.edition.path ?? [entry.edition.domain, entry.edition.section]).map((n) => label(n)).join(' / ')}`
       );
       for (const id of entry.edition.caseIds ?? []) {
         const related = byId.get(id);
@@ -81,7 +81,7 @@ export function knowledgeExportGuide(
         const image = row.image;
         const path = byId
           .get(image.id)
-          ?.attachments?.find(a => a.id === image.attachmentId)?.relativePath;
+          ?.attachments?.find((a) => a.id === image.attachmentId)?.relativePath;
         if (path && files.has(path))
           lines.push(`  - 第 ${i + 1} 段插图 · ${link(image.caption, path)}`);
       }
@@ -92,7 +92,7 @@ export function knowledgeExportGuide(
         `  - 原件：${link(attachment.name, attachment.relativePath)}${!attachment.relativePath || !files.has(attachment.relativePath) ? '（文件缺失）' : ''}`
       );
     }
-    const references = new Map((entry.sourceReferences ?? []).map(source => [source.id, source]));
+    const references = new Map((entry.sourceReferences ?? []).map((source) => [source.id, source]));
     const sourceIds = new Set([
       ...references.keys(),
       ...(group.sourceEntryIds ?? []),
@@ -113,12 +113,12 @@ export function knowledgeExportGuide(
     );
   lines.push('## 知识笔记', '');
   if (!notes.length) lines.push('暂无知识笔记。', '');
-  const topics = [...new Set(notes.map(entry => organization(entry).topic))].sort((a, b) =>
+  const topics = [...new Set(notes.map((entry) => organization(entry).topic))].sort((a, b) =>
     a.localeCompare(b, 'zh-CN')
   );
   for (const topic of topics) {
     lines.push(`### ${label(topic)}`, '');
-    for (const entry of sorted(notes.filter(entry => organization(entry).topic === topic)))
+    for (const entry of sorted(notes.filter((entry) => organization(entry).topic === topic)))
       append(entry);
     lines.push('');
   }
@@ -128,7 +128,7 @@ export function knowledgeExportGuide(
     ['image', '图片'],
     ['file', '其他文件'],
   ] as const) {
-    const items = originals.filter(entry => materialType(entry) === type);
+    const items = originals.filter((entry) => materialType(entry) === type);
     lines.push(`## ${title}（${items.length}）`, '');
     for (const entry of sorted(items)) append(entry);
     if (!items.length) lines.push('暂无。');

@@ -1,7 +1,18 @@
 import { InfoCircleOutlined } from '@ant-design/icons';
 import type { AgenticToolName, DiscoClient, MCPServer, User } from '@disco-live/client';
 import { getCodexCatalogSelectionError, getCodexReplacementModel } from '@disco-live/client';
-import { Alert, Button, Checkbox, Form, Select, Space, Spin, Tooltip, Typography } from 'antd';
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Form,
+  Select,
+  Space,
+  Spin,
+  Tooltip,
+  Typography,
+  theme,
+} from 'antd';
 import { useEffect } from 'react';
 import { useLocale } from '../../contexts/LocaleContext';
 import { useCodexModels } from '../../hooks/useCodexModels';
@@ -86,6 +97,7 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
   enableSaveAsDefault = false,
   ...formProps
 }) => {
+  const { token } = theme.useToken();
   const { locale } = useLocale();
   const isChinese = locale === 'zh-CN';
   const resolvedModelCatalogClient = modelCatalogClient === undefined ? client : modelCatalogClient;
@@ -179,7 +191,7 @@ export const AgenticToolConfigurationPicker: React.FC<Props> = ({
             <div style={{ lineHeight: 1.3 }}>
               <div>{option.data.title}</div>
               {option.data.summary && (
-                <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
                   {option.data.summary}
                 </Typography.Text>
               )}

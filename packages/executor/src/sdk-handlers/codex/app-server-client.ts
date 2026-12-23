@@ -2,7 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
+import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
   buildRuntimeCapabilityCatalog,
@@ -616,7 +616,11 @@ export class CodexAppServerClient {
     params: Record<string, unknown>
   ): Promise<{ id: string; result: ThreadResult }> {
     await this.initialize();
-    const result = await this.request<ThreadResult>('thread/resume', params, 60_000);
+    const result = await this.request<ThreadResult>(
+      'thread/resume',
+      { ...params, excludeTurns: true },
+      60_000
+    );
     const id = result.thread?.id;
     if (!id) throw new Error(`Codex app-server thread/resume returned no thread id`);
     return { id, result };
@@ -735,8 +739,7 @@ export class CodexAppServerClient {
           );
         });
 
-        const rl = createInterface({ input: child.stdout });
-        rl.on('line', (line) => this.handleLine(line));
+        readRpcLines(child.stdout, (line) => this.handleLine(line));
       });
     })();
 
@@ -757,9 +760,11 @@ export class CodexAppServerClient {
         this.pending.delete(id);
         reject(
           new Error(
-            `Timed out waiting for Codex app-server response to ${method}.${
-              this.stderr ? ` stderr: ${this.stderr}` : ''
-            }`
+            method === 'thread/resume'
+              ? '恢复会话超时，消息尚未发送，请稍后重试。'
+              : `Timed out waiting for Codex app-server response to ${method}.${
+                  this.stderr ? ` stderr: ${this.stderr}` : ''
+                }`
           )
         );
       }, timeoutMs);
@@ -919,4 +924,26 @@ export async function forkCodexThreadViaAppServer(
   } finally {
     await client.close();
   }
+}
+
+// JSONL frames end at LF. readline also splits on U+2028/U+2029 inside JSON strings.
+// Keep chunks separately so a large result is never rescanned as it arrives.
+export function readRpcLines(input: Readable, receive: (line: string) => void) {
+  const fragments: string[] = [];
+  const flush = () => {
+    const line = fragments.join('');
+    fragments.length = 0;
+    if (line) receive(line.endsWith('\r') ? line.slice(0, -1) : line);
+  };
+  input.setEncoding('utf8');
+  input.on('data', (chunk: string) => {
+    let start = 0;
+    for (let end = chunk.indexOf('\n'); end !== -1; end = chunk.indexOf('\n', start)) {
+      fragments.push(chunk.slice(start, end));
+      flush();
+      start = end + 1;
+    }
+    if (start < chunk.length) fragments.push(chunk.slice(start));
+  });
+  input.on('end', flush);
 }

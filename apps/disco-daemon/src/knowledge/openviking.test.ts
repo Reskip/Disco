@@ -91,7 +91,7 @@ describe('OpenViking derived index isolation', () => {
       })
     );
     const hits = await rebuilt.search(owner, { query: 'example', limit: 1 });
-    expect(hits.map(h => h.uri)).toEqual([uri]);
+    expect(hits.map((h) => h.uri)).toEqual([uri]);
   });
 
   it('does not start a health request after cancellation during identity resolution', async () => {
@@ -100,7 +100,7 @@ describe('OpenViking derived index isolation', () => {
     const client = new OpenVikingClient({
       baseUrl: 'http://127.0.0.1:1933',
       resolveIdentity: () =>
-        new Promise(resolve => {
+        new Promise((resolve) => {
           resolveIdentity = resolve;
         }),
       fetch: fetcher,
@@ -290,7 +290,7 @@ describe('OpenViking derived index isolation', () => {
         })
       );
     const result = await client.search(owner, { query: '相关原文', limit: 2 });
-    expect(result.map(hit => hit.id)).toEqual(['crowded', 'second']);
+    expect(result.map((hit) => hit.id)).toEqual(['crowded', 'second']);
     const searches = fetcher.mock.calls.filter(
       ([url]) => new URL(String(url)).pathname === '/api/v1/search/find'
     );
@@ -367,7 +367,7 @@ describe('OpenViking derived index isolation', () => {
         { status: 500 }
       )
     );
-    const failure = await client.read(owner, 'doc').catch(error => error);
+    const failure = await client.read(owner, 'doc').catch((error) => error);
     expect(failure).toMatchObject({ code: 'UNAVAILABLE', httpStatus: 500 });
     expect(String(failure)).not.toMatch(/secret|key-private|full content/);
   });
@@ -405,7 +405,7 @@ describe('OpenViking derived index isolation', () => {
       fetcher
     );
     expect(result).toEqual({ ...identity(), apiKey: 'ordinary-user-key' });
-    expect(calls.every(call => call.path.startsWith('/api/v1/admin/accounts'))).toBe(true);
+    expect(calls.every((call) => call.path.startsWith('/api/v1/admin/accounts'))).toBe(true);
     expect(calls[1].body).toMatchObject({ user_id: 'library', role: 'user' });
     expect(calls[1].body.seed).toBe(calls[2].body.seed);
     expect(calls[1].body.seed).not.toBe('test-root-secret');
@@ -446,7 +446,7 @@ describe('OpenViking derived index isolation', () => {
     const source = `# 完整会话\n\n${'中文 English 🙂\n'.repeat(4000)}\nTAIL_ONLY_9281`;
     const chunks = splitOpenVikingContent(source);
     expect(chunks.length).toBeGreaterThan(10);
-    expect(chunks.every(chunk => Buffer.byteLength(chunk, 'utf8') <= 3000)).toBe(true);
+    expect(chunks.every((chunk) => Buffer.byteLength(chunk, 'utf8') <= 3000)).toBe(true);
     expect(chunks.join('')).toBe(source);
     const { client, fetcher } = setup();
     await client.index(owner, { id: 'long', content: source });
@@ -454,11 +454,11 @@ describe('OpenViking derived index isolation', () => {
       ([url]) => new URL(String(url)).pathname === '/api/v1/content/batch-write'
     );
     expect(calls.length).toBeGreaterThan(1);
-    const batches = calls.map(call => JSON.parse(call[1]!.body as string));
-    expect(batches.every(batch => batch.operations.length <= 16 && batch.wait === false)).toBe(
+    const batches = calls.map((call) => JSON.parse(call[1]!.body as string));
+    expect(batches.every((batch) => batch.operations.length <= 16 && batch.wait === false)).toBe(
       true
     );
-    const writes = batches.flatMap(batch => batch.operations);
+    const writes = batches.flatMap((batch) => batch.operations);
     expect(writes.map((part: { content: string }) => part.content).join('')).toBe(source);
     expect(writes.at(-1).content).toContain('TAIL_ONLY_9281');
   });
@@ -924,9 +924,9 @@ describe('OpenViking derived index isolation', () => {
         pids.push(
           ...(JSON.parse(await readFile(join(base, 'summary.pids.json'), 'utf8')) as number[])
         );
-        expect(pids.every(pid => Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid)).toBe(
-          true
-        );
+        expect(
+          pids.every((pid) => Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid)
+        ).toBe(true);
         for (const pid of new Set(pids)) expect(() => process.kill(pid, 0)).not.toThrow();
         const rejected = expect(work).rejects.toMatchObject({ code: 'CANCELLED' });
         await client.cancelPending();
@@ -979,7 +979,7 @@ describe('OpenViking derived index isolation', () => {
           `require('fs').writeFileSync(${JSON.stringify(join(base, 'pid.json'))},JSON.stringify(process.pid));process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write(JSON.stringify({type:'summary_progress',progress:{phase:'waiting_model',stage:'map',completed:0,total:1,requestStartedAt:new Date().toISOString()}})+'\\n');setInterval(()=>{},100);});`
         );
         let ready!: () => void;
-        const started = new Promise<void>(resolve => {
+        const started = new Promise<void>((resolve) => {
           ready = resolve;
         });
         const work = client.summarizeContent(owner, {
@@ -1067,7 +1067,7 @@ describe('OpenViking derived index isolation', () => {
     const { client, fetcher } = setup();
     const original = fetcher.getMockImplementation()!;
     let started!: () => void;
-    const ready = new Promise<void>(resolve => {
+    const ready = new Promise<void>((resolve) => {
       started = resolve;
     });
     fetcher.mockImplementationOnce(

@@ -4,8 +4,8 @@
  * re-checks auth live for the current viewer via the `check-auth` service.
  */
 
-import type { AgenticToolName, DiscoClient, AuthCheckResult } from '@disco-live/client';
 import { CheckCircleOutlined } from '@ant-design/icons';
+import type { AgenticToolName, AuthCheckResult, DiscoClient } from '@disco-live/client';
 import { Button, Space, Spin, Typography, theme } from 'antd';
 import { useEffect, useState } from 'react';
 import { SystemMessage } from '../SystemMessage';

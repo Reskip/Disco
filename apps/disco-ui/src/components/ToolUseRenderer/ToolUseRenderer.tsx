@@ -218,7 +218,7 @@ const LoadedToolUseRenderer: FC<ToolUseRendererProps> = ({
       <summary
         style={{
           cursor: 'pointer',
-          fontSize: 11,
+          fontSize: token.fontSizeSM,
           color: token.colorTextTertiary,
           userSelect: 'none',
         }}
@@ -230,7 +230,7 @@ const LoadedToolUseRenderer: FC<ToolUseRendererProps> = ({
         PreTag="pre"
         customStyle={{
           marginTop: token.sizeUnit / 2,
-          fontSize: 11,
+          fontSize: token.fontSizeSM,
           maxHeight: 300,
           overflow: 'auto',
         }}

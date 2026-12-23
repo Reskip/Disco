@@ -1,5 +1,5 @@
 import type { Server } from 'node:http';
-import { type DiscoClient, createClient } from '@disco/core/api';
+import { createClient, type DiscoClient } from '@disco/core/api';
 import { feathers, feathersExpress, socketio } from '@disco/core/feathers';
 import { type Session, SessionStatus, type Task, TaskStatus } from '@disco/core/types';
 import { afterEach, describe, expect, it } from 'vitest';

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createKnowledgeHostClient } from '../knowledge-host-mcp.mjs';
+import { createKnowledgeHostClient, knowledgeHostConfigPath } from '../knowledge-host-mcp.mjs';
 
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -73,7 +73,7 @@ async function main() {
     if (!windowsPipe && !pipe.isFIFO() && !pipe.isSocket()) {
       throw new Error('Private output pipe required');
     }
-    const config = process.env.DISCO_KNOWLEDGE_HOST_CONFIG;
+    const config = knowledgeHostConfigPath();
     if (!config || !isAbsolute(config)) throw new Error('Host configuration required');
     const client = createKnowledgeHostClient(await json(config));
     const manifest = JSON.parse(readFileSync(0, 'utf8'));

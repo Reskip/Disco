@@ -14,8 +14,6 @@ import { HomeDesktopView } from './HomeDesktop';
 import type { HomePageProps } from './types';
 import { useDailyHomeGreeting } from './useDailyHomeGreeting';
 
-const { Content } = Layout;
-
 export const HomePage = memo(function HomePage(props: HomePageProps) {
   const { token } = theme.useToken();
   const { t } = useLocale();
@@ -31,124 +29,119 @@ export const HomePage = memo(function HomePage(props: HomePageProps) {
       style={{ height: '100%', overflow: 'hidden', background: token.colorBgLayout }}
     >
       <Layout style={{ height: '100%', background: 'transparent' }}>
-        <Content style={{ overflowY: 'auto', scrollbarGutter: 'stable' }}>
-          <main
-            className="disco-home-content"
+        <HomeDesktopView
+          page={props}
+          creatingAgent={agentCreateOpen}
+          footer={
+            <>
+              {!props.editingHome && !props.mobileMinimal && (
+                <div className="home-footline">
+                  <span>
+                    <MessageOutlined />
+                    <Typography.Text type="secondary">
+                      从左侧随时打开智能体或最近对话。
+                    </Typography.Text>
+                  </span>
+                  {props.onEditHome && (
+                    <Button
+                      type="text"
+                      aria-label="编辑主页"
+                      data-home-guide="edit"
+                      icon={<EditOutlined aria-hidden />}
+                      onClick={() => props.onEditHome?.(true)}
+                      disabled={!workspaceReady}
+                      style={{ color: token.colorTextSecondary }}
+                    >
+                      编辑主页
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              <FilingNotice className="disco-home-filing-footer" />
+            </>
+          }
+        >
+          <header
+            className="disco-home-header"
             style={{
               display: 'flex',
-              flexDirection: 'column',
-              width: 'min(1180px, 100%)',
-              minHeight: '100%',
-              margin: '0 auto',
-              padding: 'clamp(22px, 3vw, 38px) clamp(18px, 3vw, 38px) 52px',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 14,
+              marginBottom: 'clamp(18px, 2.2vw, 26px)',
             }}
           >
-            <HomeDesktopView page={props}>
-              <header
-                className="disco-home-header"
+            <div className="disco-home-intro">
+              <Typography.Title
+                level={2}
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: 14,
-                  marginBottom: 'clamp(18px, 2.2vw, 26px)',
+                  margin: 0,
+                  fontSize: 'clamp(23px, 2vw, 30px)',
+                  letterSpacing: '-0.025em',
+                  fontWeight: 650,
                 }}
               >
-                <div className="disco-home-intro">
-                  <Typography.Title
-                    level={2}
-                    style={{
-                      margin: 0,
-                      fontSize: 'clamp(23px, 2vw, 30px)',
-                      letterSpacing: '-0.025em',
-                      fontWeight: 650,
-                    }}
-                  >
-                    {greeting}
-                  </Typography.Title>
-                  <Typography.Text
-                    type="secondary"
-                    style={{ display: 'block', marginTop: 4, fontSize: 'clamp(13px, 1vw, 15px)' }}
-                  >
-                    {subtitle}
-                  </Typography.Text>
-                </div>
-                <div
-                  className="disco-home-actions"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    justifyContent: 'flex-end',
-                    gap: 8,
-                  }}
+                {greeting}
+              </Typography.Title>
+              <Typography.Text
+                type="secondary"
+                style={{ display: 'block', marginTop: 4, fontSize: 'clamp(13px, 1vw, 15px)' }}
+              >
+                {subtitle}
+              </Typography.Text>
+            </div>
+            <div
+              className="disco-home-actions"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                justifyContent: 'flex-end',
+                gap: 8,
+              }}
+            >
+              {props.onOpenKnowledge && (
+                <Button
+                  className="disco-home-action-button"
+                  data-home-guide="knowledge"
+                  icon={<BookOutlined />}
+                  onClick={props.onOpenKnowledge}
                 >
-                  {props.onOpenKnowledge && (
-                    <Button
-                      className="disco-home-action-button"
-                      icon={<BookOutlined />}
-                      onClick={props.onOpenKnowledge}
-                    >
-                      知识库
-                    </Button>
-                  )}
-                  {!props.mobileMinimal && (
-                    <Button
-                      className="disco-home-action-button"
-                      size="middle"
-                      icon={<RobotOutlined />}
-                      disabled={!workspaceReady || !props.onCreateTeammate}
-                      onClick={() => setAgentCreateOpen(true)}
-                      style={{ height: 36, paddingInline: 15, boxShadow: 'none' }}
-                    >
-                      新建智能体
-                    </Button>
-                  )}
-                  <Button
-                    className="disco-home-action-button"
-                    size="middle"
-                    icon={<PlusOutlined />}
-                    disabled={props.creating || !workspaceReady}
-                    onClick={() => props.onNewSession()}
-                    style={{
-                      height: 36,
-                      paddingInline: 15,
-                      boxShadow: 'none',
-                    }}
-                  >
-                    新建独立对话
-                  </Button>
-                </div>
-              </header>
-            </HomeDesktopView>
-
-            {!props.editingHome && !props.mobileMinimal && (
-              <div className="home-footline">
-                <span>
-                  <MessageOutlined />
-                  <Typography.Text type="secondary">
-                    从左侧随时打开智能体或最近对话。
-                  </Typography.Text>
-                </span>
-                {props.onEditHome && (
-                  <Button
-                    type="text"
-                    aria-label="编辑主页"
-                    icon={<EditOutlined aria-hidden />}
-                    onClick={() => props.onEditHome?.(true)}
-                    disabled={!workspaceReady}
-                    style={{ color: token.colorTextSecondary }}
-                  >
-                    编辑主页
-                  </Button>
-                )}
-              </div>
-            )}
-
-            <FilingNotice className="disco-home-filing-footer" />
-          </main>
-        </Content>
+                  知识库
+                </Button>
+              )}
+              {!props.mobileMinimal && (
+                <Button
+                  className="disco-home-action-button"
+                  size="middle"
+                  data-home-guide="agents"
+                  icon={<RobotOutlined />}
+                  disabled={!workspaceReady || !props.onCreateTeammate}
+                  onClick={() => setAgentCreateOpen(true)}
+                  style={{ height: 36, paddingInline: 15, boxShadow: 'none' }}
+                >
+                  新建智能体
+                </Button>
+              )}
+              <Button
+                className="disco-home-action-button"
+                size="middle"
+                icon={<PlusOutlined />}
+                disabled={props.creating || !workspaceReady}
+                onClick={() => props.onNewSession()}
+                style={{
+                  height: 36,
+                  paddingInline: 15,
+                  boxShadow: 'none',
+                }}
+              >
+                新建独立对话
+              </Button>
+            </div>
+          </header>
+        </HomeDesktopView>
       </Layout>
       {props.onCreateTeammate && (
         <WorkspaceTeammateCreateModal

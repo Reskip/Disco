@@ -178,7 +178,8 @@ describe('groupMessagesIntoBlocks — assistant activity', () => {
       { type: 'tool_use', id: 'read', name: 'disco.disco_widget_find', input: {} },
       { type: 'tool_result', tool_use_id: 'read', is_error: true, content: '仅支持文本' },
     ]);
-    const notice = '⚠️ 以下方法调用未完成：disco.disco_widget_find。如回复声称这些操作已经成功，应以此失败状态为准。';
+    const notice =
+      '⚠️ 以下方法调用未完成：disco.disco_widget_find。如回复声称这些操作已经成功，应以此失败状态为准。';
     const reply = assistantText(2, 'last', '四张图\n' + notice);
     expect(groupMessagesIntoBlocks([lookup, reply]).at(-1)).toMatchObject({
       message: { content: [{ text: '四张图' }] },

@@ -1,5 +1,6 @@
 import type { KnowledgeInteractiveBlock } from './knowledge-interactive.js';
 
+export { iconDomain, isKnowledgeIcon, knowledgeIconExamples } from './knowledge-icons.js';
 export type { KnowledgeInteractiveBlock } from './knowledge-interactive.js';
 
 /** Identity must come from authenticated server context, never a request body. */
@@ -76,6 +77,7 @@ export interface KnowledgeDirectoryItem {
     id: string;
     title: string;
     description?: string;
+    chapters?: Array<{ id: string; title: string }>;
     kind: KnowledgeEdition['kind'];
   }>;
 }
@@ -319,6 +321,10 @@ export interface KnowledgeCatalogResult extends KnowledgeListResult {
 
 export interface KnowledgeOverview {
   directory?: KnowledgeDirectoryItem[];
+  /** Generated paths for visible top-level categories of this library only. */
+  domainIcons?: Array<{ domain: string; path: string }>;
+  /** Accessible by original link, omitted from directory and search. */
+  unlistedArticleIds?: string[];
   /** Latest readable automatic results for this owner, independent of catalog filters. */
   latest?: Partial<
     Record<KnowledgeEdition['kind'], Pick<KnowledgeEntry, 'id' | 'title' | 'updatedAt'>>

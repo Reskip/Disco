@@ -46,74 +46,67 @@ function parseMcpToolName(rawName: string): { server: string; tool: string } | n
   return null;
 }
 
-/**
- * Resolve a display-friendly tool name, extracting inner tool names from
- * MCP execute/search proxy tools when possible.
- *
- * When input IS available (from message content blocks):
- * - mcp__disco__disco_execute_tool + input.tool_name="disco_files_publish"
- *   → "disco_files_publish"
- * - disco.disco_execute_tool + input.tool_name="disco_files_publish"
- *   → "disco_files_publish"
- * - mcp__disco__disco_search_tools + input.query="files"
- *   → "search_tools: files"
- *
- * When input is NOT available (real-time streaming events):
- * - mcp__disco__disco_execute_tool → "disco_execute_tool"
- * - disco.disco_execute_tool → "disco_execute_tool"
- *
- * Non-MCP tools pass through unchanged:
- * - "Read" → "Read"
- * - "Bash" → "Bash"
- */
+// Fixed operations have a stable meaning. Do not send their arguments to a model.
+const actions = new Map([
+  ['image_generation', '生成图片'],
+  ['disco_files_publish', '交付文件'],
+  ['disco_ask_questions', '确认需求'],
+  ['disco_widget_confirm', '确认控件方案'],
+  ['disco_widget_current', '检查控件与预览'],
+  ['disco_widget_find', '查找我的数据'],
+  ['disco_widget_preview', '生成控件预览'],
+  ['disco_agent_learning_review', '整理智能体记忆'],
+  ['disco_agent_memory_save', '保存智能体记忆'],
+  ['disco_execute_tool', '调用工具'],
+  ['disco_get_tool_details', '查看工具用法'],
+  ['disco_search_tools', '查找可用工具'],
+  ['disco_knowledge_delete', '删除知识库内容'],
+  ['disco_knowledge_read', '阅读知识库内容'],
+  ['disco_knowledge_save', '保存到知识库'],
+  ['disco_knowledge_search', '搜索知识库'],
+  ['disco_mcp_servers_auth_status', '检查工具授权'],
+  ['disco_mcp_servers_create', '添加工具连接'],
+  ['disco_mcp_servers_list', '查看工具连接'],
+  ['disco_mcp_servers_update', '更新工具连接'],
+  ['disco_messages_list', '读取聊天记录'],
+  ['disco_models_list', '查看可用模型'],
+  ['disco_session_relationships_list', '查看关联会话'],
+  ['disco_session_relationships_set_callback', '设置会话回调'],
+  ['disco_sessions_add_mcp_server', '为会话添加工具'],
+  ['disco_sessions_archive', '归档会话'],
+  ['disco_sessions_get', '查看会话信息'],
+  ['disco_sessions_get_current', '查看当前会话'],
+  ['disco_sessions_list', '查找会话'],
+  ['disco_sessions_prompt', '发送消息'],
+  ['disco_sessions_remove_mcp_server', '移除会话工具'],
+  ['disco_sessions_set_mcp_servers', '设置会话工具'],
+  ['disco_sessions_spawn', '新建会话'],
+  ['disco_sessions_stop', '停止会话任务'],
+  ['disco_sessions_unarchive', '恢复归档会话'],
+  ['disco_sessions_update', '更新会话信息'],
+  ['disco_skills_install', '安装技能'],
+  ['disco_skills_list', '查看可用技能'],
+  ['disco_skills_set_enabled', '调整技能启用状态'],
+  ['disco_skills_uninstall', '卸载技能'],
+  ['disco_tasks_get', '查看任务详情'],
+  ['disco_tasks_list', '查看任务列表'],
+  ['disco_user_create', '创建账号'],
+  ['disco_users_find', '查找用户'],
+  ['disco_users_get', '查看用户资料'],
+  ['disco_users_get_current', '查看当前账号'],
+  ['disco_users_list', '查看用户列表'],
+  ['disco_users_update', '更新用户资料'],
+  ['disco_users_update_current', '更新个人资料'],
+  ['disco_widgets_request_env_vars', '请求填写授权信息'],
+]);
+
 export function getToolDisplayName(rawName: string, input?: Record<string, unknown>): string {
   const parsed = parseMcpToolName(rawName);
-  if (!parsed || parsed.server === 'disco') {
-    switch (parsed?.tool ?? rawName) {
-      case 'image_generation':
-        return '生成图片';
-      case 'disco_files_publish':
-        return '交付文件';
-      case 'disco_ask_questions':
-        return '确认需求';
-      case 'disco_widget_confirm':
-        return '确认控件方案';
-      case 'disco_widget_current':
-        return '检查控件与预览';
-      case 'disco_widget_find':
-        return '查找我的数据';
-      case 'disco_widget_preview':
-        return '生成控件预览';
-    }
-  }
-
-  // Not an MCP tool — return as-is
-  if (!parsed) return rawName;
-
-  // With input available, try to extract the inner tool name
-  if (input) {
-    // Execute-style proxy: extract the actual tool being called
-    if (parsed.tool.endsWith('execute_tool') && typeof input.tool_name === 'string') {
-      return input.tool_name === 'disco_execute_tool'
-        ? input.tool_name
-        : getToolDisplayName(input.tool_name);
-    }
-
-    // Search-style proxy: show what's being searched for
-    if (parsed.tool.endsWith('search_tools')) {
-      if (typeof input.query === 'string') {
-        return `search_tools: ${input.query}`;
-      }
-      if (typeof input.domain === 'string') {
-        return `search_tools: ${input.domain}`;
-      }
-      // No specific query — show "search_tools: browse"
-      return 'search_tools: browse';
-    }
-  }
-
-  // Fallback: strip the server prefix to show just the tool name
-  return parsed.tool;
+  const tool = parsed?.tool ?? rawName;
+  if (parsed && parsed.server !== 'disco') return tool;
+  const action =
+    tool === 'disco_execute_tool' && typeof input?.tool_name === 'string' ? input.tool_name : tool;
+  return actions.get(action) ?? action;
 }
 
 /**

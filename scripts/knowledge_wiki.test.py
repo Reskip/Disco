@@ -30,6 +30,13 @@ def generate(complete):
 
 
 class WikiTests(unittest.TestCase):
+    def test_same_explanation_with_different_citations_needs_revision(self):
+        line = '共同使用一条处理队列时，后提交的请求需要等待。'
+        both = f'<p>{line}[1.1]</p><p><strong>{line}</strong>[1.2]</p>'
+        with self.assertRaisesRegex(wiki._Revise, '重复'):
+            wiki.parse_html(both, JOB)
+        self.assertEqual(len(wiki.parse_html(f'<p>{line}[1.1][1.2]</p>', JOB)['paragraphs']), 1)
+
     def test_html_and_search_projection_preserve_anchors(self):
         raw = BODY + '<p>为什么排队？<br>只有一个处理通道。<sup>[1.3][1.3]</sup></p>'
         article = wiki.parse_html(raw, JOB)

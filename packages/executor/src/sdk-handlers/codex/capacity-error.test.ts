@@ -9,7 +9,7 @@ describe('Codex transient capacity classification', () => {
     'HTTP 429 Too Many Requests',
     '503 Service Unavailable',
     { error: { message: 'Bad gateway' } },
-  ])('retries transient provider failures: %j', value => {
+  ])('retries transient provider failures: %j', (value) => {
     expect(isCodexCapacityError(value)).toBe(true);
   });
 
@@ -19,7 +19,7 @@ describe('Codex transient capacity classification', () => {
     'invalid_request_error: unknown model',
     'permission denied',
     'tool execution failed',
-  ])('does not retry permanent or local failures: %s', value => {
+  ])('does not retry permanent or local failures: %s', (value) => {
     expect(isCodexCapacityError(value)).toBe(false);
   });
 

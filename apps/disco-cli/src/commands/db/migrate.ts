@@ -47,7 +47,8 @@ export default class DbMigrate extends Command {
       // Determine database URL (same logic as daemon)
       // Priority: DATABASE_URL > DISCO_DB_PATH > default SQLite path
       const dbUrl =
-        process.env.DATABASE_URL || expandPath(process.env.DISCO_DB_PATH || 'file:~/.disco/disco.db');
+        process.env.DATABASE_URL ||
+        expandPath(process.env.DISCO_DB_PATH || 'file:~/.disco/disco.db');
       this.log(chalk.bold('🔍 Checking database migration status...'));
       this.log('');
 

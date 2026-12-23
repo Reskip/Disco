@@ -33,7 +33,7 @@ const $=id=>document.getElementById(id),data=JSON.parse($('payload').textContent
 const records=Object.values(data.articles),labels={method:'方法',case:'案例',fragment:'简记'};
 const featured=new Set(records.filter(a=>a.kind==='method').flatMap(m=>[m.id,...m.members]));
 featured.add(data.replay.article);
-const norm=s=>s.toLowerCase().replace(/[\s，,·:：_\-]/g,'');
+const norm=s=>s.toLowerCase().replace(/[\s，,·:：_-]/g,'');
 const corpus=a=>[a.title,...a.aliases,...['status','how','limits','history'].flatMap(k=>a[k].flatMap(x=>[x.text,...x.refs]))];
 const docs=records.map(a=>({a,title:norm(a.title),head:norm([a.title,...a.aliases].join(' ')),text:norm(corpus(a).join(' ')),tokens:new Set(corpus(a).join(' ').toLowerCase().match(/[a-z0-9]+(?:\.[0-9]+)*/g)||[])}));
 function scoreDoc(row,word){

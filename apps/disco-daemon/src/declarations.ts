@@ -199,4 +199,3 @@ export interface MessagesServiceImpl
   > {
   findByIdForScopeCheck(messageId: import('@disco/core/types').MessageID): Promise<Message | null>;
 }
-

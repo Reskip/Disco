@@ -20,6 +20,7 @@ import { TaskStatus } from '@disco/core/types';
 import type { Application, TasksServiceImpl } from '../declarations.js';
 import { getTrackedExecutor } from '../executor-tracking.js';
 import { requestExecutorTermination } from '../termination-coordinator.js';
+import type { BackgroundSchedules } from './background-schedules.js';
 
 export const EXECUTOR_HEARTBEAT_LOST_MESSAGE =
   'Executor heartbeat lost; the executor may have crashed or disconnected.';
@@ -77,9 +78,7 @@ function tenantParams(tenantId: TenantID | string): AuthenticatedParams {
  * discover the same rows and repository transitions decide the winner.
  */
 export class TaskRuntimeReconciler {
-  private timer: NodeJS.Timeout | null = null;
   private running = false;
-  private stopped = true;
   private idleRounds = 0;
   private readonly scanBatchSize: number;
   private readonly tickIntervalMs: number;
@@ -97,34 +96,16 @@ export class TaskRuntimeReconciler {
     this.random = options.random ?? Math.random;
   }
 
-  start(): void {
-    if (!this.stopped) return;
-    this.stopped = false;
+  register(jobs: BackgroundSchedules): void {
     const delay = initialWorkOffset(
       this.options.startupOffsetMaxMs ?? DEFAULT_STARTUP_OFFSET_MAX_MS,
       this.random()
     );
-    this.schedule(delay);
+    jobs.register('tasks', '任务状态核对', this.tickIntervalMs, () => this.iterate(), delay);
   }
 
-  stop(): void {
-    this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-  }
-
-  private schedule(delayMs: number): void {
-    if (this.stopped) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.runLoopIteration();
-    }, delayMs);
-    this.timer.unref?.();
-  }
-
-  private async runLoopIteration(): Promise<void> {
+  private async iterate() {
     const stats = await this.checkOnce();
-    if (this.stopped) return;
     let delay: number;
     if (stats.saturated) {
       this.idleRounds = 0;
@@ -144,7 +125,7 @@ export class TaskRuntimeReconciler {
       );
       this.idleRounds += 1;
     }
-    this.schedule(delay);
+    return delay;
   }
 
   private async discoverCandidates(): Promise<RuntimeCandidate[]> {

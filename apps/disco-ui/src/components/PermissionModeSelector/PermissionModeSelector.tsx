@@ -244,7 +244,7 @@ export const PermissionModeSelector: React.FC<PermissionModeSelectorProps> = ({
           optionRender={(option) => (
             <div style={{ lineHeight: 1.3 }}>
               <div>{option.label}</div>
-              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
                 {option.data.title}
               </Typography.Text>
             </div>
@@ -279,7 +279,7 @@ export const PermissionModeSelector: React.FC<PermissionModeSelectorProps> = ({
           optionRender={(option) => (
             <div style={{ lineHeight: 1.3 }}>
               <div>{option.label}</div>
-              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
                 {option.data.title}
               </Typography.Text>
             </div>
@@ -347,13 +347,16 @@ export const PermissionModeSelector: React.FC<PermissionModeSelectorProps> = ({
                   <div style={{ color: modeData.tone === 'warning' ? color : undefined }}>
                     {modeData.label}
                   </div>
-                  <Typography.Text type="secondary" style={{ fontSize: 11, whiteSpace: 'normal' }}>
+                  <Typography.Text
+                    type="secondary"
+                    style={{ fontSize: token.fontSizeSM, whiteSpace: 'normal' }}
+                  >
                     {modeData.description}
                   </Typography.Text>
                 </div>
               </Space>
               {!iconOnly && (
-                <Typography.Text type="secondary" code style={{ fontSize: 11 }}>
+                <Typography.Text type="secondary" code style={{ fontSize: token.fontSizeSM }}>
                   {modeData.mode}
                 </Typography.Text>
               )}

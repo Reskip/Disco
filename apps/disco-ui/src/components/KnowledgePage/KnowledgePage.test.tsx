@@ -104,13 +104,21 @@ const CATALOG = {
   },
 };
 
+// These jsdom tests exercise navigation and accessibility. Injecting the full Ant
+// stylesheet on mount makes each role query recalculate styles for the whole page.
+function TestApp({ children }: { children: React.ReactNode }) {
+  return (
+    <ConfigProvider theme={{ algorithm: theme.darkAlgorithm, zeroRuntime: true }}>
+      <AntApp>{children}</AntApp>
+    </ConfigProvider>
+  );
+}
+
 function renderPage(entryId?: string, mobile = true) {
   return render(
-    <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
-      <AntApp>
-        <KnowledgePage mobile={mobile} entryId={entryId} onGoHome={vi.fn()} />
-      </AntApp>
-    </ConfigProvider>
+    <TestApp>
+      <KnowledgePage mobile={mobile} entryId={entryId} onGoHome={vi.fn()} />
+    </TestApp>
   );
 }
 
@@ -118,7 +126,7 @@ function RoutedPage() {
   const location = useLocation();
   const navigate = useNavigate();
   return (
-    <AntApp>
+    <TestApp>
       <button type="button" onClick={() => navigate(-1)}>
         后退
       </button>
@@ -140,17 +148,15 @@ function RoutedPage() {
         }}
         onGoHome={vi.fn()}
       />
-    </AntApp>
+    </TestApp>
   );
 }
 
 function renderMaterials(entryId?: string) {
   return render(
-    <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
-      <AntApp>
-        <KnowledgeMaterials mobile entryId={entryId} onGoHome={vi.fn()} />
-      </AntApp>
-    </ConfigProvider>
+    <TestApp>
+      <KnowledgeMaterials mobile entryId={entryId} onGoHome={vi.fn()} />
+    </TestApp>
   );
 }
 
@@ -362,6 +368,42 @@ describe('knowledge library management', () => {
     vi.mocked(knowledgeApi.remove).mockResolvedValue(undefined);
   });
 
+  it('renders generated domain paths without markup, keeping unknown categories available', async () => {
+    const path = 'M3 4H21V20H3Z';
+    const domains = ['新领域', '数学', '新分类', '未生成'];
+    vi.mocked(knowledgeApi.catalog).mockResolvedValue({
+      ...CATALOG,
+      overview: {
+        ...CATALOG.overview,
+        domainIcons: [
+          { domain: '新领域', path },
+          { domain: '数学', path },
+          { domain: '新分类', path: '<svg><image href="file:///test" /></svg>' },
+        ],
+        directory: domains.map((domain, i) => ({
+          domain,
+          section: '细项',
+          articles: 1,
+          cases: 0,
+          links: [{ kind: 'article' as const, id: 'art' + i, title: domain + '资料' }],
+        })),
+      },
+    });
+    render(
+      <TestApp>
+        <KnowledgePage onGoHome={vi.fn()} />
+      </TestApp>
+    );
+    const main = within(screen.getByRole('region', { name: '百科内容' }));
+    await main.findByRole('heading', { name: '新领域' });
+    const icon = (name: string) =>
+      main.getByRole('heading', { name }).querySelector('path')?.getAttribute('d');
+    expect(icon('新领域')).toBe(path);
+    expect(icon('数学')).not.toBe(path);
+    expect(icon('新分类')).toBe(icon('未生成'));
+    expect(icon('未生成')).toMatch(/^M/);
+  });
+
   it('keeps desktop subfields under a single domain and reaches titles beyond the first page', async () => {
     const links = Array.from({ length: 21 }, (_, index) => ({
       kind: 'article' as const,
@@ -405,9 +447,9 @@ describe('knowledge library management', () => {
     });
     const goHome = vi.fn();
     render(
-      <AntApp>
+      <TestApp>
         <KnowledgePage onGoHome={goHome} />
-      </AntApp>
+      </TestApp>
     );
     const nav = within(screen.getByRole('navigation', { name: '百科导航' }));
     const main = within(screen.getByRole('region', { name: '百科内容' }));
@@ -1209,7 +1251,7 @@ describe('knowledge library management', () => {
     });
     renderMaterials();
     fireEvent.click(await screen.findByRole('checkbox', { name: '选择 产品讨论' }));
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索知识库' }), {
+    fireEvent.change(screen.getByLabelText('搜索知识库'), {
       target: { value: '临时筛选' },
     });
     toggleFilters();
@@ -1222,7 +1264,10 @@ describe('knowledge library management', () => {
       ['笔记 1 篇索引失败', 'index_error', 'notes'],
       ['笔记 2 篇整理失败', 'summary_error', 'notes'],
     ]) {
-      fireEvent.click(await screen.findByRole('button', { name: label, exact: true }));
+      const action = await screen.findByText(label, { selector: 'button' });
+      expect(action).toBeVisible();
+      expect(action).toHaveAccessibleName(label);
+      fireEvent.click(action);
       await waitFor(() =>
         expect(knowledgeApi.catalog).toHaveBeenLastCalledWith(
           '',
@@ -1235,7 +1280,7 @@ describe('knowledge library management', () => {
         )
       );
       expect(screen.getByText('已选 1 份')).toBeInTheDocument();
-      expect(screen.getByRole('textbox', { name: '搜索知识库' })).toHaveValue('');
+      expect(screen.getByLabelText('搜索知识库')).toHaveValue('');
     }
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '处理状态' }));
     expect(
@@ -1462,17 +1507,22 @@ describe('knowledge library management', () => {
       id === 'note-a' ? primary : id === 'note-b' ? source : DETAIL
     );
     renderMaterials('note-a');
-    fireEvent.click(await screen.findByRole('button', { name: '原始摘要' }));
+    fireEvent.click(await screen.findByText('原始摘要', { selector: 'button' }));
     expect(await screen.findByText('中间摘要正文')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '最初资料' }));
+    fireEvent.click(screen.getByText('最初资料', { selector: 'button' }));
     await screen.findByText(/原始记录/);
-    fireEvent.click(screen.getByRole('button', { name: '返回上一份资料：原始摘要' }));
+    fireEvent.click(screen.getByLabelText('返回上一份资料：原始摘要', { selector: 'button' }));
     expect(await screen.findByText('中间摘要正文')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '编辑' }));
-    const editor = await screen.findByRole('textbox', { name: 'Markdown 正文' });
+    const editor = await screen.findByLabelText('Markdown 正文', { selector: 'textarea' });
     fireEvent.change(editor, { target: { value: '尚未保存的人工总结' } });
-    expect(screen.queryByRole('button', { name: /返回上一份资料/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '最初资料' })).toHaveAttribute('target', '_blank');
+    expect(
+      screen.queryByLabelText(/返回上一份资料/, { selector: 'button' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('最初资料', { selector: 'a[href]' })).toHaveAttribute(
+      'target',
+      '_blank'
+    );
     expect(editor).toHaveValue('尚未保存的人工总结');
     expect(knowledgeApi.save).not.toHaveBeenCalled();
   });

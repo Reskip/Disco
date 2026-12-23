@@ -4,6 +4,12 @@ import type {
   KnowledgeEntry,
   KnowledgeListResult,
 } from '@disco/core/types';
+import {
+  iconDomain,
+  isKnowledgeIcon,
+  type KnowledgeOverview,
+  knowledgeIconExamples,
+} from '@disco/core/types';
 import { Drawer, Input, type InputRef, Pagination, Skeleton, theme } from 'antd';
 import {
   type CSSProperties,
@@ -35,28 +41,8 @@ const symbols = new Map([
     'M12 5Q7 2 2 4V20Q7 18 12 21Q17 18 22 20V4Q17 2 12 5V21 M5.5 9H8.5M15.5 9H18.5M5.5 13H8.5M15.5 13H18.5',
   ],
   ['词条', 'M6 3H14L19 8V21H5V3ZM14 3V8H19M8 12H16M8 16H14'],
-  ['计算机科学', 'M4 4H20Q22 4 22 6V16Q22 18 20 18H4Q2 18 2 16V6Q2 4 4 4Z M8 21H16 M12 18V21'],
-  [
-    '摄影',
-    'M5 7L7 4H16L18 7H21Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18V9Q2 7 4 7ZM16 13A4 4 0 1 1 8 13A4 4 0 1 1 16 13',
-  ],
-  ['地理信息', 'M2 6L8 3 16 6 22 3V18L16 21 8 18 2 21ZM8 3V18M16 6V21'],
-  [
-    '电子工程',
-    'M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22',
-  ],
-  ['数学', 'M19 5V3H5L13 12 5 21H19V19'],
-  [
-    '物理学',
-    'M14 12A2 2 0 1 1 10 12A2 2 0 1 1 14 12M4 4C-2 10 15 25 20 20C25 15 10 -2 4 4ZM20 4C14 -2 -1 15 4 20C9 25 26 10 20 4Z',
-  ],
-  [
-    '游戏',
-    'M7 6H17C20 6 21 11 22 17Q22 21 19 19L15 15H9L5 19Q2 21 2 17C3 11 4 6 7 6ZM6 11H10M8 9V13M15 11H15.3M18 9H18.3',
-  ],
-  ['医学', 'M3 12H7L10 4 14 20 17 12H21'],
 ]);
-function SymbolIcon({ name }: { name: string }) {
+function SymbolIcon({ name, path }: { name: string; path?: string }) {
   return (
     <svg
       aria-hidden="true"
@@ -68,7 +54,9 @@ function SymbolIcon({ name }: { name: string }) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d={symbols.get(name) ?? 'M2 7L12 2 22 7 12 12ZM2 12L12 17 22 12M2 17L12 22 22 17'} />
+      <path
+        d={path ?? symbols.get(name) ?? 'M2 7L12 2 22 7 12 12ZM2 12L12 17 22 12M2 17L12 22 22 17'}
+      />
     </svg>
   );
 }
@@ -79,6 +67,7 @@ function Directory({
   searching,
   mobile,
   goHome,
+  accountMenu,
   showIndex,
   read,
   visible,
@@ -89,6 +78,7 @@ function Directory({
   mobile: boolean;
   visible: boolean;
   goHome: () => void;
+  accountMenu?: ReactNode;
   showIndex: () => void;
   read: (id: string) => void;
 }) {
@@ -188,17 +178,35 @@ function Directory({
       <div className="kw-domains" ref={pane}>
         {[...directory.roots.values()].map((node) => branch(node, 0))}
       </div>
+      {accountMenu}
     </nav>
   );
 }
 
-function Board({ links, read }: { links: Iterable<WikiLink>; read: (entry: WikiLink) => void }) {
+function Board({
+  links,
+  read,
+  icons,
+}: {
+  links: Iterable<WikiLink>;
+  read: (entry: WikiLink) => void;
+  icons: KnowledgeOverview['domainIcons'];
+}) {
+  const paths = useMemo(() => {
+    const map = new Map([...knowledgeIconExamples].map(([name, path]) => [iconDomain(name), path]));
+    for (const row of icons ?? []) {
+      if (typeof row?.domain !== 'string' || !isKnowledgeIcon(row.path)) continue;
+      const key = iconDomain(row.domain);
+      if (!map.has(key)) map.set(key, row.path);
+    }
+    return map;
+  }, [icons]);
   return (
     <div className="kw-board">
       {wikiBoard(links).map((group) => (
         <section key={group.name} className="kw-domain">
           <h2>
-            <SymbolIcon name={group.name} />
+            <SymbolIcon name={group.name} path={paths.get(iconDomain(group.name))} />
             {group.name}
           </h2>
           {[...group.topics].map(([topic, entries]) => {
@@ -226,6 +234,7 @@ export function KnowledgeWiki({
   activeId,
   mobile,
   items,
+  domainIcons,
   openFromTree,
   showIndex,
   progress,
@@ -241,12 +250,14 @@ export function KnowledgeWiki({
   readerId,
   position,
   goHome,
+  accountMenu,
   notice,
   emptyState,
 }: {
   activeId?: string;
   mobile: boolean;
   items: KnowledgeDirectoryItem[];
+  domainIcons?: KnowledgeOverview['domainIcons'];
   showIndex: () => void;
   progress: ReactNode;
   search: string;
@@ -262,6 +273,7 @@ export function KnowledgeWiki({
   readerId?: string;
   position?: ReadingPosition;
   goHome: () => void;
+  accountMenu?: ReactNode;
   notice?: ReactNode;
   emptyState?: ReactNode;
 }) {
@@ -276,7 +288,9 @@ export function KnowledgeWiki({
   const hits: WikiLink[] = [];
   for (const entry of result?.entries ?? []) {
     if (entry.edition?.kind !== 'article') continue;
-    const path = directory.entries.get(entry.id)?.path ?? wikiPath(entry.edition);
+    const path =
+      directory.entries.get(directory.parents.get(entry.id) ?? entry.id)?.path ??
+      wikiPath(entry.edition);
     hits.push({ id: entry.id, title: entry.title, path, match: entry.searchMatch });
   }
   const container = useRef<HTMLElement>(null);
@@ -355,12 +369,13 @@ export function KnowledgeWiki({
   };
   const navigation = (
     <Directory
-      activeId={activeId}
+      activeId={activeId ? (directory.parents.get(activeId) ?? activeId) : undefined}
       directory={directory}
       searching={Boolean(search.trim())}
       mobile={mobile}
       visible={!mobile || menu}
       goHome={goHome}
+      accountMenu={accountMenu}
       showIndex={home}
       read={(id) => {
         setMenu(false);
@@ -484,7 +499,7 @@ export function KnowledgeWiki({
                 ) : (
                   <>
                     {!hits.length && <p>没有匹配的词条</p>}
-                    <Board links={hits} read={read} />
+                    <Board icons={domainIcons} links={hits} read={read} />
                     {result.total > 20 && (
                       <Pagination
                         current={Math.floor(offset / 20) + 1}
@@ -500,7 +515,7 @@ export function KnowledgeWiki({
                 )
               ) : (
                 <>
-                  <Board links={directory.entries.values()} read={read} />
+                  <Board icons={domainIcons} links={directory.entries.values()} read={read} />
                   {!directory.entries.size &&
                     !pending &&
                     !notice &&

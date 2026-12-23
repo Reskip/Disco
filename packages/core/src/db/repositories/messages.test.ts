@@ -101,6 +101,41 @@ async function createTestTask(db: any, sessionId: SessionID): Promise<TaskID> {
 // Create
 // ============================================================================
 
+describe('MessagesRepository.hasMemorySignal', () => {
+  dbTest(
+    'matches only a marker in an assistant tool record for this session and task',
+    async ({ db }) => {
+      const repo = new MessagesRepository(db);
+      const session = await createTestSession(db);
+      const task = await createTestTask(db, session);
+      const tool = 'disco_agent_memory_save';
+      const row = {
+        session_id: session,
+        task_id: task,
+        type: 'assistant' as const,
+        role: MessageRole.ASSISTANT,
+      };
+      const call = (name: string, id: string) => ({
+        id: 'marker',
+        name: 'disco.' + name,
+        input: { tool_name: tool, arguments: { taskId: id } },
+      });
+      await repo.create(
+        createMessageData({
+          ...row,
+          content: tool,
+          tool_uses: [call('disco_get_tool_details', task), call('disco_execute_tool', 'old')],
+        })
+      );
+      expect(await repo.hasMemorySignal(task, session)).toBe(false);
+      await repo.create(
+        createMessageData({ ...row, index: 1, tool_uses: [call('disco_execute_tool', task)] })
+      );
+      expect(await repo.hasMemorySignal(task, session)).toBe(true);
+      expect(await repo.hasMemorySignal(task, await createTestSession(db))).toBe(false);
+    }
+  );
+});
 describe('MessagesRepository.create', () => {
   dbTest('rejects noncanonical supplied IDs before SQLite persistence', async ({ db }) => {
     const messages = new MessagesRepository(db);

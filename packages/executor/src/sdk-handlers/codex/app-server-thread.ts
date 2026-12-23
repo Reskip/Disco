@@ -59,6 +59,8 @@ export type CodexAppServerThreadEvent =
 
 export interface CodexAppServerThreadOptions {
   resumeThreadId?: string;
+  /** Do not save private one-off maintenance input to an interactive rollout. */
+  ephemeral?: boolean;
   threadOptions: ThreadOptions;
   config: ConfigObject;
   /** Named Codex permission profile. Mutually exclusive with legacy sandbox mode. */
@@ -113,7 +115,7 @@ function capacityRetryDelayMs(
 
 async function waitForRetry(delayMs: number, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) return false;
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', cancel);
       resolve(true);
@@ -163,10 +165,10 @@ export function convertAppServerThreadItem(value: unknown): CodexAppServerThread
       return { id, type: 'agent_message', text: text(item.text) };
     case 'reasoning': {
       const summary = Array.isArray(item.summary)
-        ? item.summary.filter(part => typeof part === 'string')
+        ? item.summary.filter((part) => typeof part === 'string')
         : [];
       const content = Array.isArray(item.content)
-        ? item.content.filter(part => typeof part === 'string')
+        ? item.content.filter((part) => typeof part === 'string')
         : [];
       return { id, type: 'reasoning', text: [...summary, ...content].join('\n') };
     }
@@ -271,7 +273,7 @@ function convertInput(input: CodexInput): Array<Record<string, unknown>> {
   if (typeof input === 'string') {
     return [{ type: 'text', text: input, text_elements: [] }];
   }
-  return input.map(part =>
+  return input.map((part) =>
     part.type === 'local_image'
       ? { type: 'localImage', path: part.path }
       : { type: 'text', text: part.text, text_elements: [] }
@@ -343,6 +345,7 @@ export class CodexAppServerThread {
         )
       : this.options.config;
     const appServerParams: Record<string, unknown> = {
+      ...(this.options.ephemeral ? { ephemeral: true } : {}),
       model: threadOptions.model ?? null,
       cwd: threadOptions.workingDirectory ?? null,
       approvalPolicy: threadOptions.approvalPolicy ?? null,
@@ -362,7 +365,8 @@ export class CodexAppServerThread {
             },
           },
     };
-    const dynamicToolSpecs = this.options.clientOptions?.dynamicTools?.map(({ spec }) => spec) ?? [];
+    const dynamicToolSpecs =
+      this.options.clientOptions?.dynamicTools?.map(({ spec }) => spec) ?? [];
 
     let thread: { id: string; result: Record<string, unknown> };
     if (this.options.resumeThreadId) {
@@ -415,7 +419,7 @@ export class CodexAppServerThread {
   async steer(input: CodexInput): Promise<void> {
     const deadline = Date.now() + 15_000;
     while ((!this.activeClient || !this.id || !this.activeTurnId) && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 25));
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
     const client = this.activeClient;
     const threadId = this.id;
@@ -447,7 +451,7 @@ export class CodexAppServerThread {
     const maxCapacityRetries =
       this.options.capacityRetry?.maxAttempts ?? DEFAULT_CAPACITY_RETRY.maxAttempts;
     const interrupt = () => {
-      void client.interruptTurn(threadId, turnId).catch(error => {
+      void client.interruptTurn(threadId, turnId).catch((error) => {
         interruptError = error;
         // Wake a notification iterator that would otherwise remain blocked
         // after a failed interrupt request.
@@ -506,10 +510,7 @@ export class CodexAppServerThread {
                 type: notification.method === 'item/started' ? 'item.started' : 'item.completed',
                 item,
               };
-            } else if (
-              typeof rawItem?.type === 'string' &&
-              rawItem.type !== 'contextCompaction'
-            ) {
+            } else if (typeof rawItem?.type === 'string' && rawItem.type !== 'contextCompaction') {
               warnUnsupportedAppServerEvent('item', rawItem.type);
             }
             break;
@@ -522,7 +523,7 @@ export class CodexAppServerThread {
             break;
           case 'turn/plan/updated': {
             const plan = Array.isArray(notification.params.plan) ? notification.params.plan : [];
-            const items = plan.flatMap(entry => {
+            const items = plan.flatMap((entry) => {
               const step = record(entry);
               const stepText = text(step?.step);
               return stepText ? [{ text: stepText, completed: step?.status === 'completed' }] : [];
@@ -589,7 +590,7 @@ export class CodexAppServerThread {
                 capacityRetryCount = nextAttempt;
                 if (hasSubstantiveActivity || continuationMode) {
                   continuationMode = true;
-                  retryInput = CAPACITY_CONTINUATION_INPUT.map(part => ({ ...part }));
+                  retryInput = CAPACITY_CONTINUATION_INPUT.map((part) => ({ ...part }));
                 } else {
                   retryInput = input;
                 }

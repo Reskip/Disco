@@ -97,8 +97,7 @@ export class VoiceReviewAccess {
   }
 
   async require(owner: KnowledgeOwner) {
-    if (!(await this.check(owner)).approved)
-      throw workerError(403);
+    if (!(await this.check(owner)).approved) throw workerError(403);
   }
 
   async list(owner: KnowledgeOwner) {

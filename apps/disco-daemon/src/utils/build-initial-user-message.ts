@@ -13,7 +13,14 @@
  */
 
 import { generateId } from '@disco/core/db';
-import type { ContentBlock, Message, MessageType, SessionID, TaskID, UUID } from '@disco/core/types';
+import type {
+  ContentBlock,
+  Message,
+  MessageType,
+  SessionID,
+  TaskID,
+  UUID,
+} from '@disco/core/types';
 import { MessageRole } from '@disco/core/types';
 
 const CONTENT_PREVIEW_MAX_CHARS = 200;

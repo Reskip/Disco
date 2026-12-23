@@ -17,6 +17,58 @@ ROW = dict(id='a'*64, path=PATH, domain='数学', section='描述统计', concep
 SOURCE = dict(title='测试数据', markdown='🗃 附件\n测量值经过核对。')
 
 
+class DirectoryTest(unittest.TestCase):
+    def test_draw_only_missing_root_icons(self):
+        job = dict(kind='icons', pipeline='wiki-v3', domains=['新学科','同类名称'],
+                   examples=[dict(domain='旧学科', path='M3 3V21H21')], articles=['not an input'])
+        def run(data):
+            def complete(payload, *args, system, validate):
+                self.assertEqual(system, decisions.ICONS)
+                self.assertEqual(payload, {'examples':job['examples'], 'domains':[
+                    {'n':1,'domain':'新学科'}, {'n':2,'domain':'同类名称'}]})
+                return validate(data)
+            return editorial.generate(job, [], None, None, complete, None, 100)
+        valid = [dict(n=1, path='M4 6H20V18'),dict(n=2,reuse='旧学科')]
+        invalid = [dict(n=True,path='M1 5H20'), dict(n=1,path='<svg/>'),dict(n=2,reuse='没有'),dict(n=3,path='M4 6V20')]
+        self.assertEqual(run(dict(icons=valid+invalid)),dict(icons=valid))
+        with self.assertRaises(ValueError):
+            run(dict(icons=invalid))
+
+    def test_reading_index_projects_deep_paths_without_relaxing_coverage(self):
+        rows = [dict(n=i, path=PATH if i < 19 else [*PATH, '位置']) for i in range(1, 52)]
+        def project(*groups, **extra):
+            return decisions.directory_plan(dict(articles=rows), lambda *a, **kw:
+                kw['validate'](dict(groups=list(groups), **extra)))
+        first = dict(title='分位数', path=rows[0]['path'], intro='位置与排序。', members=list(range(1, 19)))
+        last = dict(title='位置参数', path=rows[-1]['path'], intro='描述样本位置。', members=list(range(19, 52)))
+        plan = project(first, last)
+        self.assertEqual(plan['archive'], [])
+        self.assertEqual([g['path'] for g in plan['groups']], [['数学', '描述统计'], ['数学', '位置']])
+        self.assertEqual(len(rows[-1]['path']), 4)
+        for invalid in [dict(last, path=['数学', '<script>', '位置']), dict(last, path=['数学']),
+                        dict(last, path=['数学', '其他', '描述统计'], title=first['title']),
+                        dict(last, members=[]), dict(last, members=[18, *last['members']])]:
+            with self.assertRaises(ValueError):
+                project(first, invalid)
+        with self.assertRaisesRegex(ValueError, 'missing chapters'):
+            project(first)
+        with self.assertRaises(ValueError):
+            project(first, last, archive=None)
+
+    def test_complete_partition(self):
+        job = dict(kind='directory', pipeline='wiki-v3', articles=[dict(n=n) for n in (1, 2, 3)])
+        def run_plan(members, archive):
+            def complete(payload, *args, system, validate):
+                self.assertEqual(system, decisions.DIRECTORY)
+                self.assertEqual(payload['articles'], job['articles'])
+                return validate(dict(groups=[dict(title='分位数', path=PATH[:2], intro='位置与排序。', members=members)], archive=archive))
+            return editorial.generate(job, [], None, None, complete, None, 100)
+        self.assertEqual(run_plan([2, 1], [3])['groups'][0]['members'], [2, 1])
+        for invalid in [([1], [2]), ([1, 1, 2], [3]), ([1, 2], [1, 3]), ([1, 2], [4]), ([True, 2], [3])]:
+            with self.assertRaises(ValueError):
+                run_plan(*invalid)
+
+
 def case(topic=TOPIC, catalog=None):
     return decisions.decide({'topics': [topic]}, [FACT], catalog or [])['cases'][0]
 

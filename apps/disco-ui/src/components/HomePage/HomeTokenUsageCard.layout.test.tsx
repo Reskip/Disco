@@ -1,9 +1,9 @@
 import type { LeaderboardEntry } from '@disco-live/client';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { theme } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocaleProvider } from '../../contexts/LocaleContext';
 import { HomeTokenUsageCard } from './HomeTokenUsageCard';
-import { theme } from 'antd';
 
 function entry(overrides: Partial<LeaderboardEntry> = {}): LeaderboardEntry {
   return {

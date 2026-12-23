@@ -18,13 +18,13 @@
  * See `docs/internal/in-conversation-widgets-design-2026-05-19.md`.
  */
 
-import type { DiscoClient, EnvVarScope, Message, WidgetMessageMetadata } from '@disco-live/client';
 import {
   CheckCircleOutlined,
   LockOutlined,
   MinusCircleOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
+import type { DiscoClient, EnvVarScope, Message, WidgetMessageMetadata } from '@disco-live/client';
 import { Button, Card, Checkbox, Input, Select, Space, Typography, theme } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useThemedMessage } from '@/utils/message';

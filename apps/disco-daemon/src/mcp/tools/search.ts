@@ -5,7 +5,7 @@ import type { DispatchableTool } from '../register-tool-proxy.js';
 import { ToolDispatcher } from '../register-tool-proxy.js';
 import { mcpPositiveIntWithDefault, mcpRequiredString } from '../schema.js';
 import { coerceJsonRecord, textResult } from '../server.js';
-import { ToolRegistry, type ToolAudience } from '../tool-registry.js';
+import { type ToolAudience, ToolRegistry } from '../tool-registry.js';
 
 const DISCOVERY_HINT =
   `Discover tool names with ${DISCO_MCP_METHOD_NAMES.search} (call with no args for domains, or with { "query": "sessions" }). ` +

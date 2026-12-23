@@ -271,4 +271,3 @@ export function logFirstRunAdminBootstrap(result: DaemonBootstrapResult): void {
     );
   }
 }
-

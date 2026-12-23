@@ -87,7 +87,9 @@ export function registerWidgetTools(server: McpServer, ctx: McpContext): void {
     async (args) => {
       if (!ctx.sessionId) return sessionContextRequiredResult();
       if (ctx.widgetStudio) {
-        return textResult({ message: '控件编辑只通过对话沟通。请按控件授权流程处理，未打开独立表单。' });
+        return textResult({
+          message: '控件编辑只通过对话沟通。请按控件授权流程处理，未打开独立表单。',
+        });
       }
       const currentSessionId = ctx.sessionId;
       // Validated by Zod via the SDK; parse here too so defaults are applied

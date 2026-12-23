@@ -138,7 +138,7 @@ export function wikiQuery(query: string) {
       ? markdown.slice(rows[0].start, rows[0].end)
       : (entry.organization?.summary ?? entry.title);
     if (score) return { score, snippet: wikiSnippet(lead), offset: 0, paragraph: undefined };
-    const branch = phrase.split(/\s*(?:[\/＞>→]|\s+)\s*/u).filter(Boolean);
+    const branch = phrase.split(/\s*(?:[/＞>→]|\s+)\s*/u).filter(Boolean);
     if (branch.length && branch.every((part) => path.some((node) => node.includes(part))))
       return { score: 80, snippet: wikiSnippet(lead), offset: 0, paragraph: undefined };
     let best: { score: number; snippet: string; offset: number; paragraph: number } | undefined;

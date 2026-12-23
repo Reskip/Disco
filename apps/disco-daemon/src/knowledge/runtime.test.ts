@@ -7,16 +7,17 @@ import { getConfigPath, getUserWorkspacesRoot } from '@disco/core/config';
 import {
   createDatabaseAsync,
   deleteFrom,
-  insert,
   eq,
-  update,
-  sessions,
+  insert,
   messages,
   runMigrations,
+  ScheduleRepository,
   SessionRepository,
+  sessions,
   type TenantScopeAwareDatabase,
   UploadRepository,
   UsersRepository,
+  update,
 } from '@disco/core/db';
 import {
   type KnowledgeOwner,
@@ -28,10 +29,11 @@ import {
   type User,
 } from '@disco/core/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BackgroundSchedules } from '../services/background-schedules';
 import * as documents from './documents';
 import { extractCases } from './editorial';
 import { OpenVikingError } from './openviking';
-import { approvedTranscriptCwd, knowledgePaths, KnowledgeRuntime } from './runtime';
+import { approvedTranscriptCwd, KnowledgeRuntime, knowledgePaths } from './runtime';
 
 // SQLite has no write gate. Preserve the real repositories and emulate only
 // PostgreSQL's active tenant gate at its existing enforcement seam.
@@ -50,7 +52,7 @@ describe('knowledge background synchronization', () => {
   let owner: KnowledgeOwner;
   let otherOwner: KnowledgeOwner;
 
-  beforeEach(async () => {
+  beforeEach(async ({ task }) => {
     root = await mkdtemp(join(tmpdir(), 'disco-kb-runtime-'));
     vi.spyOn(os, 'homedir').mockReturnValue(root);
     await mkdir(join(root, '.disco'));
@@ -59,7 +61,11 @@ describe('knowledge background synchronization', () => {
     vi.stubEnv('DISCO_KNOWLEDGE_CONFIG', join(root, 'knowledge', 'runtime.json'));
     vi.stubEnv('DISCO_KNOWLEDGE_PRIVATE_ROOTS', '[]');
     assertTenantWritable.mockReset().mockResolvedValue(undefined);
-    db = await createDatabaseAsync({ dialect: 'sqlite', url: ':memory:' });
+    // Account schedule cursor writes open another SQLite connection.
+    db = await createDatabaseAsync({
+      dialect: 'sqlite',
+      url: task.meta.sharedConnections ? 'file::memory:?cache=shared' : ':memory:',
+    });
     await runMigrations(db);
     const users = new UsersRepository(db);
     primary = (await users.create({
@@ -78,9 +84,6 @@ describe('knowledge background synchronization', () => {
     otherOwner = { tenantId: 'default', userId: secondary.user_id };
     runtime = new KnowledgeRuntime({}, db as unknown as TenantScopeAwareDatabase, {});
     runtime.start();
-    // Enter the real running state, but drive passes explicitly so the 3-second
-    // startup timer cannot race an in-progress test. No provider is configured.
-    clearTimeout((runtime as unknown as { timer?: ReturnType<typeof setTimeout> }).timer);
   }, 30_000);
 
   afterEach(async () => {
@@ -1008,6 +1011,74 @@ describe('knowledge background synchronization', () => {
     expect(await runtime.library.get(owner, b.entry.id)).not.toBeNull();
   });
 
+  it('admits only due owner plans, preserves paused work over restart and never spawns a session', {
+    meta: { sharedConnections: true },
+    timeout: 30_000,
+  }, async () => {
+    const repo = new ScheduleRepository(db);
+    const ingest = vi.fn(async () => ({ archiveOnly: true }));
+    const start = async () => {
+      await runtime.stop();
+      runtime = new KnowledgeRuntime(
+        { conversationsOnly: true },
+        db as unknown as TenantScopeAwareDatabase,
+        {}
+      );
+      runtime.settings.openviking = {
+        baseUrl: 'http://localhost.invalid',
+        identities: [],
+        summary: {
+          pythonExecutable: 'unused',
+          scriptPath: 'unused',
+          configPath: 'unused',
+        },
+      };
+      Object.defineProperty(runtime, 'engine', {
+        value: { summarizeContent: ingest, index: vi.fn(), delete: vi.fn() },
+      });
+      runtime.start(new BackgroundSchedules());
+      await Promise.all([runtime.ensureSchedule(owner), runtime.ensureSchedule(owner)]);
+      const early = await repo.findAll({ created_by: primary.user_id });
+      expect(early).toHaveLength(1);
+      await runtime.runScheduledCheck(owner, early[0]!.schedule_id);
+      expect((await repo.findById(early[0]!.schedule_id))?.last_run_at).toBe(early[0]!.last_run_at);
+      expect(ingest).not.toHaveBeenCalled();
+      await runtime.runOnce(false);
+    };
+    await append(await createSession(primary, '计划核验'), 0, '待整理会话');
+    await start();
+    await runtime.runOnce(false);
+    const rows = await repo.findAll();
+    expect(rows).toHaveLength(2);
+    const plan = rows.find((r) => r.created_by === owner.userId)!;
+    expect(plan.agentic_tool_config.background).toBe('knowledge');
+    const [entry] = await runtime.library.snapshot(owner);
+    await runtime.library.markIndexed(owner, entry!.id);
+    await runtime.runSummaryOnce();
+    expect(ingest).not.toHaveBeenCalled();
+    await runtime.runScheduledCheck(otherOwner, plan.schedule_id);
+    expect(await runtime.library.loadBatch(otherOwner)).toBeUndefined();
+    await runtime.runScheduledCheck(owner, plan.schedule_id);
+    expect(await runtime.library.loadBatch(owner)).toMatchObject({ state: 'running' });
+    expect((await repo.findById(plan.schedule_id))?.next_run_at).toBeGreaterThan(
+      Date.now() + 3_599_000
+    );
+    await repo.update(plan.schedule_id, { enabled: false });
+    await runtime.runSummaryOnce();
+    expect(ingest).not.toHaveBeenCalled();
+    await start();
+    await runtime.runSummaryOnce();
+    expect(await repo.findAll()).toHaveLength(2);
+    expect((await repo.findById(plan.schedule_id))?.enabled).toBe(false);
+    expect(ingest).not.toHaveBeenCalled();
+    await repo.update(plan.schedule_id, { enabled: true, next_run_at: Date.now() });
+    await runtime.runScheduledCheck(owner, plan.schedule_id);
+    await runtime.runSummaryOnce();
+    expect(ingest).toHaveBeenCalledTimes(1);
+    expect(await runtime.library.loadBatch(owner)).toMatchObject({ state: 'completed' });
+    expect((await repo.findById(plan.schedule_id))?.last_run_session_id).toBeUndefined();
+  });
+
   it('restores a frozen hourly batch; unchanged and empty conversations cost no model calls', async () => {
     runtime.settings.conversationsOnly = true;
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
@@ -1059,7 +1130,6 @@ describe('knowledge background synchronization', () => {
         {}
       );
       runtime.start();
-      clearTimeout((runtime as unknown as { timer: ReturnType<typeof setTimeout> }).timer);
       await start();
     };
     const batch = async () => (await runtime.status(owner)).processing?.summary.batch;

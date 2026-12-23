@@ -18,6 +18,7 @@ import { handleCodexAuthFile } from './codex-auth-file.js';
 import { handleCodexGenerateTitle } from './codex-generate-title.js';
 import { handleCodexLookupTokenPricing } from './codex-lookup-token-pricing.js';
 import { handleCodexModels } from './codex-models.js';
+import { handleReviewMemory } from './codex-review-memory.js';
 import { handleWorkspaceFilesList } from './workspace-files.js';
 
 export interface CommandOptions {
@@ -219,4 +220,5 @@ registerCommand('workspace.files.list', handleWorkspaceFilesList);
 registerCommand('codex.auth-file', handleCodexAuthFile);
 registerCommand('codex.models', handleCodexModels);
 registerCommand('codex.generate-title', handleCodexGenerateTitle);
+registerCommand('codex.review-memory', handleReviewMemory);
 registerCommand('codex.lookup-token-pricing', handleCodexLookupTokenPricing);

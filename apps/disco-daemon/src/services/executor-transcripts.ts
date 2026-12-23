@@ -39,7 +39,6 @@ interface TransferState extends ExecutorTranscriptTransfer {
 /** Lossless staging. Only a verified, complete JSON payload reaches messages. */
 export class ExecutorTranscriptsService {
   private readonly locks = new Map<string, Promise<unknown>>();
-  private cleanupTimer?: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly tokens: Pick<SessionTokenService, 'validateToken'>,
@@ -50,19 +49,7 @@ export class ExecutorTranscriptsService {
     )
   ) {}
 
-  async setup(): Promise<void> {
-    await this.cleanupExpired();
-    this.cleanupTimer = setInterval(
-      () => {
-        void this.cleanupExpired().catch(() => undefined);
-      },
-      60 * 60 * 1000
-    );
-    this.cleanupTimer.unref();
-  }
-
   async teardown(): Promise<void> {
-    clearInterval(this.cleanupTimer);
     await Promise.allSettled(this.locks.values());
   }
 

@@ -1,9 +1,6 @@
 import type { UUID } from '@disco/core/types';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  RealtimeAccessCache,
-  type RealtimeAccessSessionRepository,
-} from './realtime-access-cache';
+import { RealtimeAccessCache, type RealtimeAccessSessionRepository } from './realtime-access-cache';
 
 function repository(owner: string | null = 'owner-1'): RealtimeAccessSessionRepository {
   return {

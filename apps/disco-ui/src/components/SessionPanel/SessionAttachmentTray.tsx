@@ -150,11 +150,13 @@ export const SessionAttachmentTray: React.FC<SessionAttachmentTrayProps> = ({
                           <Progress
                             type="circle"
                             percent={isPending ? 0 : (attachment.progress ?? 0)}
-                            size={38}
+                            size={42}
                             strokeWidth={8}
                             railColor={token.colorBorderSecondary}
                             format={(percent) => (
-                              <span style={{ fontSize: 10 }}>{Math.round(percent ?? 0)}%</span>
+                              <span style={{ fontSize: token.fontSizeSM }}>
+                                {Math.round(percent ?? 0)}%
+                              </span>
                             )}
                           />
                         ) : (
@@ -201,6 +203,8 @@ export const SessionAttachmentTray: React.FC<SessionAttachmentTrayProps> = ({
           getContainer={getDiscoPortalContainer}
           className="disco-attachment-preview-modal"
           open
+          transitionName=""
+          maskTransitionName=""
           title={`预览 ${previewAttachment.file.name}`}
           footer={null}
           centered

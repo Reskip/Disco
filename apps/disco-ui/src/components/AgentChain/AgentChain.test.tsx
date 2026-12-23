@@ -1,5 +1,5 @@
 import type { Message } from '@disco-live/client';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthenticatedUploadCache } from '../../hooks/useAuthenticatedUpload';
@@ -66,6 +66,41 @@ function completedToolMessages(
 }
 
 describe('AgentChain', () => {
+  it('coalesces rapid activity labels, keeping the latest and showing the final state immediately', () => {
+    vi.useFakeTimers();
+    try {
+      const live = (name: string) => (
+        <AgentChain
+          isTaskRunning
+          isLatest
+          messages={completedToolMessages('disco.disco_execute_tool', { tool_name: name }).slice(
+            0,
+            1
+          )}
+        />
+      );
+      const { rerender } = render(live('disco_sessions_get'));
+      const summary = screen.getByRole('button');
+      expect(summary).toHaveTextContent('正在查看会话信息');
+      act(() => vi.advanceTimersByTime(100));
+      rerender(live('disco_tasks_list'));
+      act(() => vi.advanceTimersByTime(399));
+      rerender(live('disco_messages_list'));
+      expect(summary).toHaveTextContent('正在查看会话信息');
+      act(() => vi.advanceTimersByTime(1));
+      expect(summary).toHaveTextContent('正在读取聊天记录');
+      rerender(live('disco_sessions_list'));
+      rerender(
+        <AgentChain messages={completedToolMessages('disco.disco_tasks_get', {})} taskCompleted />
+      );
+      expect(summary).toHaveTextContent('查看任务详情已完成 1 项');
+      act(() => vi.advanceTimersByTime(600));
+      expect(summary).not.toHaveTextContent('正在');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('renders large transcripts only after expansion and preserves every character', async () => {
     const input = '完整输入🙂\n'.repeat(150_000);
     const output = '完整结果🙂\n'.repeat(150_000);

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -10,20 +11,26 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import {
-  AGENT_LEARNING_PATH,
   type AgentLearningStatus,
-  type AgentMemoryDocument,
+  agentMemoryFingerprint,
   getAgentLearningStatus,
 } from './agent-learning.js';
-import { type DiscoAgentProfile, normalizeDiscoAgentProfile } from './agent-profile.js';
+import { memoryAvailable, memoryBlock, parseMemory, preferenceBlock } from './agent-memory.js';
+import {
+  type DiscoAgentProfile,
+  normalizeDiscoAgentProfile,
+  profileBody,
+} from './agent-profile.js';
 
 export * from './agent-learning.js';
+export * from './agent-memory.js';
 
 const RUNTIME_DIRECTORY = '.disco-runtime';
 const RUNTIME_CONTEXT_FILE = 'agent-context.md';
 const PRELOAD_STATUS_FILE = 'preload.json';
 
-interface CapabilitySettings {
+export interface CapabilitySettings {
+  version: 1;
   enabled: Record<string, boolean>;
 }
 
@@ -65,30 +72,48 @@ function writeAtomic(target: string, content: string): void {
   }
 }
 
-function normalizeRelative(value: string): string {
+export function normalizeRelative(value: string): string {
   return value.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, '');
 }
 
-function readCapabilitySettings(agentWorkspace: string): CapabilitySettings {
+export function capabilityKey(kind: 'profile' | 'memory' | 'skill', relativePath: string): string {
+  return `${kind}:${normalizeRelative(relativePath).toLowerCase()}`;
+}
+
+export function readAgentCapabilitySettings(workspacePath: string): CapabilitySettings {
   try {
-    const value = JSON.parse(
-      readFileSync(path.join(agentWorkspace, '.disco', 'capabilities.json'), 'utf8').replace(
+    // Agent-authored files may be written by Windows PowerShell, which can
+    // prepend a UTF-8 BOM. Treat that as an encoding detail instead of
+    // silently falling back to an empty settings object and dropping every
+    // unrelated memory/skill override on the next patch.
+    const raw = JSON.parse(
+      readFileSync(path.join(workspacePath, '.disco', 'capabilities.json'), 'utf8').replace(
         /^\uFEFF/u,
         ''
       )
-    ) as { enabled?: unknown };
+    ) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('invalid settings');
+    const enabled = (raw as { enabled?: unknown }).enabled;
+    if (
+      enabled !== undefined &&
+      (!enabled || typeof enabled !== 'object' || Array.isArray(enabled))
+    )
+      throw new Error('Invalid capability settings');
     return {
+      version: 1,
       enabled:
-        value.enabled && typeof value.enabled === 'object' && !Array.isArray(value.enabled)
+        enabled && typeof enabled === 'object' && !Array.isArray(enabled)
           ? Object.fromEntries(
-              Object.entries(value.enabled).filter(
+              Object.entries(enabled).filter(
                 (entry): entry is [string, boolean] => typeof entry[1] === 'boolean'
               )
             )
           : {},
     };
-  } catch {
-    return { enabled: {} };
+  } catch (error) {
+    // A broken file must never silently reactivate disabled memories or skills.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return { version: 1, enabled: {} };
   }
 }
 
@@ -97,17 +122,27 @@ function capabilityEnabled(
   kind: 'profile' | 'memory' | 'skill',
   relativePath: string
 ): boolean {
-  return settings.enabled[`${kind}:${normalizeRelative(relativePath).toLowerCase()}`] !== false;
+  return settings.enabled[capabilityKey(kind, relativePath)] !== false;
 }
 
-function markdownFiles(root: string, maxDepth: number): string[] {
+// A managed install is only visible after its staging directory has been renamed.
+export function isSkillStaging(name: string): boolean {
+  return /\.staging-\d+-\d+$/u.test(name);
+}
+
+function markdownFiles(
+  root: string,
+  maxDepth: number,
+  skipDirectory?: (name: string) => boolean
+): string[] {
   const files: string[] = [];
   const visit = (directory: string, depth: number): void => {
-    if (depth > maxDepth || !existsSync(directory)) return;
+    if (depth > maxDepth || !lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return;
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const candidate = path.join(directory, entry.name);
-      if (entry.isDirectory()) visit(candidate, depth + 1);
-      else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) files.push(candidate);
+      if (entry.isDirectory()) {
+        if (!skipDirectory?.(entry.name)) visit(candidate, depth + 1);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) files.push(candidate);
     }
   };
   visit(root, 0);
@@ -146,15 +181,6 @@ function readableDocumentBody(value: string): string {
   return body;
 }
 
-function activeMemoryDocument(value: string): boolean {
-  if ((value.match(/^status:\s*(.+)$/mu)?.[1]?.trim() || 'active') !== 'active') return false;
-  const body = withoutBom(value)
-    .replace(/^---\s*\r?\n[\s\S]*?\r?\n---\s*/u, '')
-    .replace(/^#+\s+.*$/gmu, '')
-    .trim();
-  return Boolean(body && body !== '尚未记录。');
-}
-
 function readCanonicalProfile(agentWorkspace: string): DiscoAgentProfile {
   const profilePath = path.join(agentWorkspace, '.disco', 'agent.json');
   if (!existsSync(profilePath)) {
@@ -175,14 +201,20 @@ function readCanonicalProfile(agentWorkspace: string): DiscoAgentProfile {
   });
 }
 
-export function readDiscoAgentMemories(agentWorkspace: string): AgentMemoryDocument[] {
-  const settings = readCapabilitySettings(agentWorkspace);
-  return markdownFiles(path.join(agentWorkspace, '.disco', 'memory'), 2).flatMap((absolutePath) => {
-    const content = readFileSync(absolutePath, 'utf8');
+export function memoryFiles(workspace: string) {
+  const directory = path.join(workspace, '.disco');
+  if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return markdownFiles(path.join(directory, 'memory'), Number.POSITIVE_INFINITY);
+}
+
+export function readDiscoAgentMemories(agentWorkspace: string) {
+  const settings = readAgentCapabilitySettings(agentWorkspace);
+  return memoryFiles(agentWorkspace).flatMap((absolutePath) => {
     const relativePath = normalizeRelative(path.relative(agentWorkspace, absolutePath));
-    return capabilityEnabled(settings, 'memory', relativePath) && activeMemoryDocument(content)
-      ? [{ relativePath, content }]
-      : [];
+    if (!capabilityEnabled(settings, 'memory', relativePath)) return [];
+    const content = readFileSync(absolutePath, 'utf8');
+    const record = parseMemory(content, relativePath);
+    return memoryAvailable(record) ? [{ relativePath, content, record }] : [];
   });
 }
 
@@ -192,17 +224,6 @@ export function readDiscoAgentLearningStatus(agentWorkspace: string): AgentLearn
 
 function section(title: string, content: string): string {
   return `## ${title}\n\n${readableDocumentBody(content) || '尚未记录。'}`;
-}
-
-function memoryTitle(relativePath: string, content: string): string {
-  const normalized = withoutBom(content);
-  const frontmatter = normalized.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/u)?.[1] ?? '';
-  const topic = frontmatter.match(/^topic:\s*(.+)$/mu)?.[1];
-  if (topic) return frontmatterScalar(topic);
-  const heading = withoutFrontmatter(normalized)
-    .match(/^#\s+(.+)$/mu)?.[1]
-    ?.trim();
-  return heading || path.basename(relativePath, path.extname(relativePath));
 }
 
 function frontmatterScalar(value: string): string {
@@ -251,33 +272,32 @@ function summarizeSkill(
   };
 }
 
+function renderMemoryContext(
+  preferences: string,
+  memories: ReturnType<typeof readDiscoAgentMemories>
+) {
+  // Eligibility is decided by state, never by document size or a cached brief.
+  const parts = memories.map(({ record }) => memoryBlock(record.topic, record));
+  if (preferences) parts.unshift(preferenceBlock(preferences));
+  return parts.join('\n\n') || '尚未记录。';
+}
+
 function renderRuntimeContext(options: {
+  preferences: string;
   profileDocuments: Array<{ title: string; content: string }>;
-  memories: Array<{ relativePath: string; content: string }>;
+  memories: ReturnType<typeof readDiscoAgentMemories>;
   skills: Array<{ relativePath: string; name: string; description: string }>;
-  learning: AgentLearningStatus;
 }): string {
   const { profileDocuments, memories, skills } = options;
-  const memoryContent = options.learning.summary
-    ? `${options.learning.summary.content}\n\n整理时间：${options.learning.summary.updatedAt}。原始依据按需读取：\n${options.learning.summary.sourcePaths.map((source) => `- ${source}`).join('\n')}`
-    : memories.length > 0
-      ? memories
-          .map(
-            (entry) =>
-              `### ${memoryTitle(entry.relativePath, entry.content)}\n\n${readableDocumentBody(entry.content)}`
-          )
-          .join('\n\n')
-      : '尚未记录。';
+  const memoryContent = renderMemoryContext(options.preferences, memories);
   const skillContent =
     skills.length > 0
-      ? skills
-          .map((entry) => `- **${entry.name}**：${entry.description.slice(0, 300)}`)
-          .join('\n\n')
+      ? skills.map((entry) => `- **${entry.name}**：${entry.description}`).join('\n\n')
       : '当前没有已启用技能。';
 
   return `# 当前智能体资料
 
-以下为当前有效资料。回答身份问题时以此为准。
+以下为当前有效资料。回答身份问题时以此为准。续聊时以当前版本为准，不沿用已撤回的要求。处理任务前核对适用条件和例外，完成前逐项落实已触发且已授权的后续动作，核验结果，无法执行时说明未完成项。资料本身不授予额外权限。
 
 ${profileDocuments.map((document) => section(document.title, document.content)).join('\n\n') || '当前智能体的人格资料均已停用。'}
 
@@ -289,11 +309,11 @@ ${memoryContent}
 
 ${skillContent}
 
-完整技能说明在任务相关时按需加载。
+执行匹配的任务前，先用 disco_skills_list 读取对应已启用技能的完整步骤，特别是收尾操作与核验。
 
 ## 记忆整理状态
 
-距上次整理累计 ${options.learning.pendingUpdates} 次有效变化。${options.learning.consolidationDue ? '已达到整理条件：本轮工作完成后，通过托管复盘方法检查最新原文并提交有来源的精简摘要。' : '未达到集中整理条件；新偏好、明确纠正和已验证的跨会话事实仍应当轮记录。'}
+记忆整理和写入由后台在回复后完成。不要读完整个旧库或发起复盘。
 `;
 }
 
@@ -365,28 +385,30 @@ export function prepareDiscoAgentRuntimeContext(options: {
   const sessionWorkspace = path.resolve(options.sessionWorkspace);
   const profilePath = path.join(agentWorkspace, '.disco', 'agent.json');
   const capabilitySettingsPath = path.join(agentWorkspace, '.disco', 'capabilities.json');
-  const memoryPaths = markdownFiles(path.join(agentWorkspace, '.disco', 'memory'), 2);
-  const skillPaths = markdownFiles(path.join(agentWorkspace, 'skills'), 2).filter(
+  const skillPaths = markdownFiles(path.join(agentWorkspace, 'skills'), 2, isSkillStaging).filter(
     (absolutePath) => path.basename(absolutePath).toLowerCase() === 'skill.md'
   );
   const sourceFingerprint = sourceContentFingerprint(agentWorkspace, [
     profilePath,
     capabilitySettingsPath,
-    path.join(agentWorkspace, AGENT_LEARNING_PATH),
-    ...memoryPaths,
     ...skillPaths,
   ]);
+  const memories = readDiscoAgentMemories(agentWorkspace);
+  // The review journal is background state. A broken checkpoint must not prevent chatting.
+  const cacheKey = createHash('sha256')
+    .update('memory-v9-' + sourceFingerprint + '-' + agentMemoryFingerprint(memories))
+    .digest('hex');
   const paths = runtimePaths(sessionWorkspace);
   const reusable = readReusableSnapshot({
     paths,
-    sourceFingerprint,
+    sourceFingerprint: cacheKey,
     agentWorkspace,
     sessionWorkspace,
   });
   if (reusable) return reusable;
 
   const profile = readCanonicalProfile(agentWorkspace);
-  const settings = readCapabilitySettings(agentWorkspace);
+  const settings = readAgentCapabilitySettings(agentWorkspace);
   const profileDocuments = [
     {
       title: '身份',
@@ -403,21 +425,7 @@ export function prepareDiscoAgentRuntimeContext(options: {
       relativePath: '.disco/SOUL.md',
       content: profile.documents.soul,
     },
-    {
-      title: '用户偏好',
-      relativePath: '.disco/USER.md',
-      content: profile.documents.user_preferences,
-    },
   ].filter((document) => capabilityEnabled(settings, 'profile', document.relativePath));
-  const memories = memoryPaths
-    .map((absolutePath) => {
-      const content = readFileSync(absolutePath, 'utf8');
-      const relativePath = normalizeRelative(path.relative(agentWorkspace, absolutePath));
-      return capabilityEnabled(settings, 'memory', relativePath) && activeMemoryDocument(content)
-        ? { relativePath, content }
-        : null;
-    })
-    .filter((entry): entry is { relativePath: string; content: string } => entry !== null);
   const skills = skillPaths
     .map((absolutePath) => {
       const relativePath = normalizeRelative(path.relative(agentWorkspace, absolutePath));
@@ -431,9 +439,11 @@ export function prepareDiscoAgentRuntimeContext(options: {
     );
   const content = renderRuntimeContext({
     profileDocuments,
+    preferences: capabilityEnabled(settings, 'profile', '.disco/USER.md')
+      ? profileBody('user_preferences', profile.documents.user_preferences)
+      : '',
     memories,
     skills,
-    learning: getAgentLearningStatus(agentWorkspace, memories),
   });
   const fingerprint = createHash('sha256').update(content).digest('hex');
   const preparedAt = options.now ?? new Date().toISOString();
@@ -441,7 +451,7 @@ export function prepareDiscoAgentRuntimeContext(options: {
     version: 1,
     status: 'ready',
     fingerprint,
-    source_fingerprint: sourceFingerprint,
+    source_fingerprint: cacheKey,
     prepared_at: preparedAt,
     agent_workspace: agentWorkspace,
     session_workspace: sessionWorkspace,

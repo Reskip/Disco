@@ -30,6 +30,8 @@ export function useIsolatedImagePreview(mask = '查看原图'): ImagePreviewType
       mask,
       open,
       onOpenChange: setOpen,
+      // Ant's default fade also scales the entire image from zero.
+      motionName: '',
       rootClassName: DISCO_IMAGE_PREVIEW_CLASS,
     }),
     [mask, open]

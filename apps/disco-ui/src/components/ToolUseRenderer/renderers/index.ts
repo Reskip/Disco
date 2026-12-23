@@ -80,7 +80,7 @@ export function extractErrorMessage(result: ToolRendererProps['result']): string
         const block = b as { type: string; text?: string };
         return block.type === 'text';
       })
-      .map(b => b.text)
+      .map((b) => b.text)
       .join('\n');
   }
   return undefined;

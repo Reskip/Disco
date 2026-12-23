@@ -1,19 +1,15 @@
 import { widgetProposalText } from '@disco/core/types';
-import { WidgetPlanMessage } from '../MessageBlock/WidgetPlanMessage';
 import type { QuestionAnswer, QuestionsParams, QuestionsResult } from '@disco-live/client';
 import { Alert, Button, Card, Checkbox, Flex, Input, Radio, Space, Typography, theme } from 'antd';
 import { useStore } from 'zustand';
 import { registerWidgetComponent, type WidgetComponentProps } from '../MessageBlock/WidgetBlock';
+import { WidgetPlanMessage } from '../MessageBlock/WidgetPlanMessage';
 import { continueQuestionReply } from './continueQuestionReply';
 import { getQuestionDraft } from './questionDrafts';
 
 const emptyAnswer: QuestionAnswer = { selected: [], text: '' };
 
-export function QuestionRequestWidget({
-  widget,
-  message,
-  client,
-}: WidgetComponentProps) {
+export function QuestionRequestWidget({ widget, message, client }: WidgetComponentProps) {
   const { token } = theme.useToken();
   const params = widget.params as QuestionsParams;
   const draft = getQuestionDraft(message.session_id, widget.widget_id);

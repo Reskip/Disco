@@ -7,9 +7,9 @@
  * - sdk_event → Shows unhandled SDK events (blacklist approach: surface by default)
  */
 
+import { ClockCircleOutlined, InfoCircleOutlined, WarningOutlined } from '@ant-design/icons';
 import { shouldHidePersistedClaudeSdkEvent } from '@disco/core/client/claude-system-suppression';
 import type { Message } from '@disco-live/client';
-import { ClockCircleOutlined, InfoCircleOutlined, WarningOutlined } from '@ant-design/icons';
 import { Space, Typography, theme } from 'antd';
 import type React from 'react';
 import { SystemMessage } from '../SystemMessage';

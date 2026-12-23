@@ -1,19 +1,16 @@
-import { drainUsage } from './usage.js';
-import { transcript, due } from './conversation-delta.js';
-import { isSessionExecuting } from '@disco/core/types';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { resolveDiscoUserWorkspaceDirectory } from '@disco/core';
 import {
   type DiscoConfig,
+  expandHomePath,
   getDataHome,
   getDiscoHome,
-  resolveTenantDataRootFromConfig,
   resolveDataHomeFromConfig,
-  expandHomePath,
   resolveMultiTenancyConfig,
+  resolveTenantDataRootFromConfig,
   resolveTenantsBaseFolderFromConfig,
   userWorkspacesDirectory,
 } from '@disco/core/config';
@@ -25,6 +22,7 @@ import {
   gt,
   MessagesRepository,
   runWithTenantDatabaseScope,
+  ScheduleRepository,
   type SessionRow,
   select,
   sessions,
@@ -43,14 +41,19 @@ import type {
   KnowledgeSummaryBatch,
   KnowledgeSummaryProgress,
   Message,
+  Schedule,
+  ScheduleID,
   SessionID,
   TenantID,
   Upload,
   UserID,
+  UUID,
 } from '@disco/core/types';
+import { isSessionExecuting } from '@disco/core/types';
+import type { BackgroundSchedules } from '../services/background-schedules.js';
 import { getUploadStagingStore } from '../utils/upload-staging.js';
 import { archiveEvidence } from './archive-evidence.js';
-import { publishEvidence, publishNote } from './summary-publication.js';
+import { due, transcript } from './conversation-delta.js';
 import { extractKnowledgeDocument } from './documents.js';
 import {
   type ArticlePlan,
@@ -70,13 +73,6 @@ import {
   provisionOpenVikingOwner,
 } from './openviking.js';
 import { canSummarize, organization, retryDate } from './organization.js';
-import {
-  queuedProgress,
-  inSummaryBatch,
-  requestedGenerations,
-  sourceQueue,
-  type SourceTurn,
-} from './summary-queue.js';
 import { photoCase, photoMaterial } from './photo-illustration.js';
 import {
   fuseSearchRanks,
@@ -92,8 +88,8 @@ import {
 import {
   ASSISTANT_ONLY_REASON,
   compareHostRolloutSource,
-  discoConversationSource,
   conversationText,
+  discoConversationSource,
   type HostAttachmentReference,
   type HostAttachmentResolution,
   type HostRolloutSource,
@@ -107,6 +103,15 @@ import {
   resolveHostAttachment,
 } from './sources.js';
 import { exportHostSqliteThread, hostSqliteThreads } from './sources-sqlite-worker-client.js';
+import { publishEvidence, publishNote } from './summary-publication.js';
+import {
+  inSummaryBatch,
+  queuedProgress,
+  requestedGenerations,
+  type SourceTurn,
+  sourceQueue,
+} from './summary-queue.js';
+import { drainUsage } from './usage.js';
 import { readEvidenceArchive, readEvidenceMap } from './verified-uploads.js';
 
 export interface KnowledgeRuntimeConfig {
@@ -199,12 +204,10 @@ export class KnowledgeRuntime {
   }
   private readonly keywordIndex = new KnowledgeKeywordIndex();
   readonly engine?: OpenVikingClient;
-  private timer?: ReturnType<typeof setTimeout>;
-  private running?: Promise<void>;
-  private indexTimer?: ReturnType<typeof setTimeout>;
-  private summaryTimer?: ReturnType<typeof setTimeout>;
-  private indexing?: Promise<void>;
-  private summarizing?: Promise<void>;
+  private managed = false;
+  private readonly plans = new Map<string, Schedule>();
+  private readonly loadingPlans = new Map<string, Promise<Schedule>>();
+  private readonly directoryDue = new Map<string, number>();
   private archiveReady = new Set<string>();
   private recoveredSummaryOwners = new Set<string>();
   private activeIndex = new Map<string, string>();
@@ -479,8 +482,7 @@ export class KnowledgeRuntime {
       return;
     const source = await this.library.get(owner, id);
     if (
-      !source ||
-      source.entry.kind !== 'conversation' ||
+      source?.entry.kind !== 'conversation' ||
       source.entry.historical ||
       source.contentHash !== version ||
       end > source.markdown.length
@@ -585,7 +587,14 @@ export class KnowledgeRuntime {
       summary.lastRunAt = this.lastSummaryRun.get(key);
       summary.progress = this.activeSummaryProgress.get(key);
       const batch = this.batchViews.get(key);
-      if (batch && !this.paused && !this.stopped && this.engine && !this.activeManual.has(key)) {
+      if (
+        batch &&
+        !this.paused &&
+        !this.pausedFor(key) &&
+        !this.stopped &&
+        this.engine &&
+        !this.activeManual.has(key)
+      ) {
         summary.batch = { ...batch };
         if (batch.state === 'running' && summary.active && batch.pending > 0) {
           summary.batch.processing = 1;
@@ -595,7 +604,13 @@ export class KnowledgeRuntime {
         }
       }
       if (this.activeSummary.has(key)) summary.state = 'running';
-      else if (this.stopped || this.paused || !this.engine || !this.settings.openviking?.summary)
+      else if (
+        this.stopped ||
+        this.paused ||
+        this.pausedFor(key) ||
+        !this.engine ||
+        !this.settings.openviking?.summary
+      )
         summary.state = 'paused';
       else if (!this.archiveReady.has(key)) summary.state = 'archiving';
       else if (batch && batch.state !== 'running') summary.state = 'idle';
@@ -806,63 +821,149 @@ export class KnowledgeRuntime {
     }
   }
 
-  start(): void {
+  start(jobs?: BackgroundSchedules): void {
     if (!this.stopped || this.settings.enabled === false) return;
     this.stopped = false;
     this.archiveAbort = new AbortController();
-    this.schedule(3000);
+    // Without a scheduler this is a manually driven runtime (e.g. a single-pass import).
+    this.managed = !!jobs;
+    if (!jobs) return;
+    jobs.register(
+      'archive',
+      '知识库会话同步',
+      30_000,
+      () => this.runOnce(false),
+      3000,
+      () => this.stop()
+    );
+    if (!this.engine) return;
+    jobs.register('index', '知识库索引队列', 3000, () => this.runIndexOnce(), 4000);
+    if (this.settings.openviking?.summary)
+      jobs.register('summary', '知识库整理队列', 15_000, () => this.runSummaryOnce(), 8000);
   }
-  private schedule(delay: number): void {
-    this.timer = setTimeout(() => {
-      if (!this.indexTimer) this.scheduleDerived('index', 1000);
-      if (!this.summaryTimer) this.scheduleDerived('summary', 5000);
-      this.running = this.runOnce(false)
-        .catch(() => {
-          console.warn('[knowledge] 后台同步暂不可用，将自动重试');
-        })
-        .finally(() => {
-          this.running = undefined;
-          if (!this.stopped) this.schedule(30_000);
-        });
-    }, delay);
-    this.timer.unref();
-  }
-  private scheduleDerived(kind: 'index' | 'summary', delay: number): void {
-    const timer = setTimeout(() => {
-      const work = (kind === 'index' ? this.runIndexOnce() : this.runSummaryOnce())
-        .catch(() => console.warn(`[knowledge] ${kind} worker will retry`))
-        .finally(() => {
-          if (kind === 'index') this.indexing = undefined;
-          else this.summarizing = undefined;
-          if (!this.stopped) this.scheduleDerived(kind, kind === 'index' ? 3000 : 15_000);
-        });
-      if (kind === 'index') this.indexing = work;
-      else this.summarizing = work;
-    }, delay);
-    timer.unref();
-    if (kind === 'index') this.indexTimer = timer;
-    else this.summaryTimer = timer;
-  }
+
   async stop(): Promise<void> {
     this.stopped = true;
     this.archiveAbort.abort();
-    clearTimeout(this.timer);
-    clearTimeout(this.indexTimer);
-    clearTimeout(this.summaryTimer);
-    this.indexTimer = undefined;
-    this.summaryTimer = undefined;
-    const cancellation = this.engine?.cancelPending?.();
-    const settled = await Promise.allSettled([
-      this.running,
-      this.indexing,
-      this.summarizing,
-      cancellation,
+    const [cancel] = await Promise.allSettled([
+      this.engine?.cancelPending?.(),
       ...this.keywordWarmups.values(),
       ...this.engineProbes.values(),
     ]);
     this.keywordIndex.clear();
     this.keywordWarmedAt.clear();
-    if (settled[3].status === 'rejected') throw settled[3].reason;
+    if (cancel.status === 'rejected') throw cancel.reason;
+  }
+
+  // The first authenticated visit and the background archive pass may race.
+  // Registration is cheap. Admission still waits for the owner's archive to be ready.
+  async ensureSchedule(owner: KnowledgeOwner): Promise<void> {
+    const key = ownerKey(owner);
+    if (
+      !this.managed ||
+      this.stopped ||
+      !this.settings.openviking?.summary ||
+      !this.engine ||
+      this.plans.has(key)
+    )
+      return;
+    await this.assertWritable(owner);
+    if (this.stopped) return;
+    await this.planFor(owner);
+    this.knownOwners.set(key, owner);
+  }
+
+  private async planFor(owner: KnowledgeOwner) {
+    const key = ownerKey(owner);
+    const inflight = this.loadingPlans.get(key);
+    if (inflight) return inflight;
+    const pending = this.loadPlan(owner);
+    this.loadingPlans.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      this.loadingPlans.delete(key);
+    }
+  }
+
+  private async loadPlan(owner: KnowledgeOwner) {
+    const key = ownerKey(owner);
+    const known = this.plans.get(key);
+    const row = await runWithTenantDatabaseScope(this.db, owner.tenantId, async (db) => {
+      const repo = new ScheduleRepository(db);
+      const prior = known
+        ? await repo.findById(known.schedule_id)
+        : (await repo.findAll({ created_by: owner.userId as UUID })).find(
+            (x) => x.agentic_tool_config.background === 'knowledge'
+          );
+      if (prior) {
+        if (
+          prior.created_by !== owner.userId ||
+          prior.agentic_tool_config.background !== 'knowledge'
+        )
+          throw new Error('Invalid knowledge schedule');
+        return prior;
+      }
+      // Respect the last completed check when adopting an existing library.
+      const batch = await this.library.loadBatch(owner);
+      const next = batch && batch.state !== 'running' ? Date.parse(batch.nextCheckAt) : NaN;
+      return repo.create({
+        created_by: owner.userId as UUID,
+        name: '知识百科整理',
+        prompt: '检查新增和变更的会话',
+        cron_expression: '0 * * * *',
+        timezone_mode: 'utc',
+        enabled: true,
+        next_run_at: Number.isFinite(next) ? next : Date.now(),
+        agent_id: null,
+        allow_concurrent_runs: false,
+        agentic_tool_config: { agentic_tool: 'codex', background: 'knowledge' },
+      });
+    });
+    this.plans.set(key, row);
+    return row;
+  }
+
+  private async setCursor(
+    owner: KnowledgeOwner,
+    times: Pick<Schedule, 'next_run_at' | 'last_run_at'>
+  ) {
+    const key = ownerKey(owner);
+    const row = this.plans.get(key);
+    if (!row) return;
+    this.plans.set(
+      key,
+      await runWithTenantDatabaseScope(this.db, owner.tenantId, (db) =>
+        new ScheduleRepository(db).update(row.schedule_id, times)
+      )
+    );
+  }
+
+  // Only SchedulerService can admit a new unattended batch. Pollers can
+  // continue a frozen one, and explicit requests do not need to wait an hour.
+  async runScheduledCheck(owner: KnowledgeOwner, id: ScheduleID) {
+    const key = ownerKey(owner);
+    if (
+      !this.managed ||
+      this.stopped ||
+      !this.settings.openviking?.summary ||
+      !this.engine ||
+      !this.plans.has(key) ||
+      !this.archiveReady.has(key) ||
+      this.states.get(key)?.state !== 'idle' ||
+      this.checkingOwners.has(key)
+    )
+      return;
+    await this.assertWritable(owner);
+    const plan = await this.planFor(owner);
+    const now = Date.now();
+    if (plan.schedule_id !== id || !plan.enabled || (plan.next_run_at ?? 0) > now) return;
+    if (this.paused) return;
+    await this.checkBatch(owner, true, false, true);
+    const batch = this.batchRecords.get(key);
+    if (!batch) return;
+    const next = batch.state === 'running' ? now + 3_600_000 : Date.parse(batch.nextCheckAt);
+    await this.setCursor(owner, { last_run_at: now, next_run_at: next });
   }
 
   async runOnce(includeDerived = true): Promise<void> {
@@ -874,7 +975,14 @@ export class KnowledgeRuntime {
       for (const owner of owners)
         this.observe({ tenantId: tenancy.static_tenant_id, userId: owner.id });
     }
+    // Register all owners before doing potentially lengthy per-owner imports.
     // required_from_auth mode discovers owners only through authenticated requests.
+    for (const owner of this.knownOwners.values()) {
+      if (this.stopped) break;
+      await this.ensureSchedule(owner).catch(() => {
+        // Deleted or temporarily read-only owners are handled by the sync pass.
+      });
+    }
     for (const owner of this.knownOwners.values()) {
       if (this.stopped) break;
       const state: NonNullable<KnowledgeLibraryStatus['sync']> = {
@@ -896,11 +1004,13 @@ export class KnowledgeRuntime {
           const config = this.settings.openviking;
           if (config)
             config.identities = config.identities.filter((entry) => ownerKey(entry.owner) !== key);
+          this.plans.delete(key);
           this.batchRecords.delete(key);
           this.batchViews.delete(key);
           this.batchWait.delete(key);
           this.requestedOwners.delete(key);
           this.archiveReady.delete(key);
+          this.directoryDue.delete(key);
           this.states.delete(key);
           continue;
         }
@@ -956,11 +1066,20 @@ export class KnowledgeRuntime {
         }
         this.archiveReady.add(ownerKey(owner));
         if (this.settings.openviking?.summary && this.engine && !this.stopped) {
-          if ([...existing.values()].some((e) => e.conversation?.requested))
+          const key = ownerKey(owner);
+          const all = [...existing.values()];
+          if (
+            this.settings.conversationsOnly &&
+            !this.directoryDue.has(key) &&
+            all.some((e) => e.edition?.kind === 'article') &&
+            (await this.library.pendingTopics(owner, all))
+          )
+            this.directoryDue.set(key, Date.now());
+          if (all.some((e) => e.conversation?.requested))
             this.conversationRequests.add(ownerKey(owner));
           if ([...existing.values()].some(isManualRequest))
             this.requestedOwners.add(ownerKey(owner));
-          // A model request can run longer than an hour. Other owners can still check on time.
+          if (this.managed) await this.planFor(owner);
           await this.checkBatch(owner, true);
         }
         if (!this.stopped)
@@ -1027,7 +1146,8 @@ export class KnowledgeRuntime {
   private async checkBatch(
     owner: KnowledgeOwner,
     justSynced = false,
-    indexed = false
+    indexed = false,
+    scheduled = false
   ): Promise<void> {
     const key = ownerKey(owner);
     if (!this.archiveReady.has(key) || this.stopped) return;
@@ -1039,6 +1159,17 @@ export class KnowledgeRuntime {
         record = await this.library.loadBatch(owner);
         if (record) this.batchRecords.set(key, record);
       }
+      if (
+        this.managed &&
+        !this.conversationRequests.has(key) &&
+        !(record?.state === 'running' && record.manual)
+      ) {
+        if (!this.plans.get(key)?.enabled || this.paused) return;
+        if (!scheduled && record?.state !== 'running') {
+          if (record) this.batchViews.set(key, finishedBatch(record));
+          return;
+        }
+      }
       if (record?.state === 'running' && this.batchViews.get(key)?.state === 'running') {
         if (this.activeSummary.has(key) || this.dispatchingOwner === key) return;
         if (!justSynced && !indexed && !this.conversationRequests.has(key)) return;
@@ -1046,6 +1177,7 @@ export class KnowledgeRuntime {
         // Close a stalled batch before admitting new work. The explicitly
         // deferred items retain their retry deadlines in the source receipts.
         if (
+          (this.managed && !scheduled) ||
           record.manual ||
           !justSynced ||
           !this.batchWait.has(key) ||
@@ -1120,6 +1252,8 @@ export class KnowledgeRuntime {
     if (prior !== result.record) {
       await this.library.saveBatch(owner, result.record);
       this.batchRecords.set(key, result.record);
+      if (prior?.state === 'running' && result.record.state !== 'running' && this.managed)
+        await this.setCursor(owner, { next_run_at: Date.parse(result.record.nextCheckAt) });
     }
     this.batchWait.delete(key);
     const { view, waiting, ready } = result;
@@ -1159,6 +1293,16 @@ export class KnowledgeRuntime {
     return result;
   }
 
+  private pausedFor(key: string) {
+    const batch = this.batchRecords.get(key);
+    return (
+      this.managed &&
+      !this.plans.get(key)?.enabled &&
+      !this.conversationRequests.has(key) &&
+      !(batch?.state === 'running' && batch.manual)
+    );
+  }
+
   async runSummaryOnce(): Promise<void> {
     if (!this.engine || this.stopped || this.workerBusy || this.paused) return;
     this.workerBusy = true;
@@ -1182,11 +1326,13 @@ export class KnowledgeRuntime {
         const key = ownerKey(owner);
         await this.assertWritable(owner);
         await this.flushUsage(owner);
+        if (this.pausedFor(key) && !this.requestedOwners.has(key)) continue;
         await this.checkBatch(owner);
         // No automatic scans between checks. Explicit synthesis is independent of the clock.
         if (
-          this.settings.conversationsOnly &&
+          (this.managed || this.settings.conversationsOnly) &&
           this.batchRecords.get(key)?.state !== 'running' &&
+          (this.directoryDue.get(key) ?? Infinity) > Date.now() &&
           !this.requestedOwners.has(key)
         )
           continue;
@@ -1219,6 +1365,11 @@ export class KnowledgeRuntime {
           key = ownerKey(owner);
         this.dispatchingOwner = key;
         await this.checkingOwners.get(key);
+        if (this.managed) {
+          if (!this.plans.has(key) || !this.archiveReady.has(key)) break;
+          await this.planFor(owner);
+          if (this.pausedFor(key) && !this.requestedOwners.has(key)) break;
+        }
         const result = await this.summarizeOwner(owner, this.batchRecords.get(key)).catch(
           () => undefined
         );
@@ -1821,6 +1972,9 @@ export class KnowledgeRuntime {
         });
       }
       await this.library.upsertSource(owner, input);
+      // Coalesce a burst of new chapters without starving a long backfill.
+      if (this.settings.conversationsOnly && !this.directoryDue.has(key))
+        this.directoryDue.set(key, Date.now() + 10 * 60_000);
       await this.library.recordArticleFailure(owner, plan.sourceId);
     } catch (error) {
       const delay = error instanceof OpenVikingError ? error.retryAfterMs : undefined;
@@ -1900,6 +2054,65 @@ export class KnowledgeRuntime {
     }));
   }
 
+  private async organizeDirectory(owner: KnowledgeOwner, entries: KnowledgeEntry[]) {
+    const key = ownerKey(owner);
+    if (!this.engine || this.stopped || this.paused) return;
+    this.directoryDue.set(key, Date.now() + 30 * 60_000);
+    const data = await this.library.pendingTopics(owner, entries);
+    if (!data) {
+      this.directoryDue.delete(key);
+      return;
+    }
+    if (this.stopped || this.paused) return;
+    this.lastSummaryAt = Date.now();
+    const icons = data.job.kind === 'icons';
+    this.activeSummary.set(key, icons ? '绘制知识目录图标' : '整理知识目录');
+    this.lastSummaryRun.set(key, new Date(this.lastSummaryAt).toISOString());
+    try {
+      const result = await this.engine.summarizeContent(owner, {
+        id: this.library.entryId(
+          owner,
+          'manual',
+          icons ? 'directory-icons-v1' : 'reading-topics-v1'
+        ),
+        editorial: { ...data.job, pipeline: 'wiki-v3' },
+        content: '',
+        forceSynthesis: true,
+        onUsage: () => {
+          void this.flushUsage(owner);
+        },
+        onProgress: (p) => this.activeSummaryProgress.set(key, p),
+      });
+      if (this.stopped || this.paused || 'pending' in result) return;
+      await this.assertWritable(owner);
+      if (icons) {
+        if (!(await this.library.applyIcons(owner, data.signature, result.editorial))) {
+          this.directoryDue.set(key, Date.now() + 30 * 60_000);
+          return;
+        }
+      } else {
+        await this.library.applyTopics(owner, data.signature, result.editorial);
+      }
+      this.directoryDue.delete(key);
+    } catch (error) {
+      if (!this.stopped) {
+        this.directoryDue.set(
+          key,
+          Date.now() +
+            Math.max(30 * 60_000, error instanceof OpenVikingError ? (error.retryAfterMs ?? 0) : 0)
+        );
+        console.warn(
+          icons
+            ? '[knowledge] 目录图标未生成，稍后重试'
+            : '[knowledge] 目录整理未完成，保留现有入口并稍后重试'
+        );
+      }
+    } finally {
+      this.activeSummary.delete(key);
+      this.activeSummaryProgress.delete(key);
+    }
+  }
+
   private async summarizeOwner(
     owner: KnowledgeOwner,
     batch?: StoredBatch
@@ -1934,7 +2147,15 @@ export class KnowledgeRuntime {
         return;
       }
     } else {
-      if (!this.archiveReady.has(ownerKey(owner))) return;
+      if (!this.archiveReady.has(ownerKey(owner)) || this.pausedFor(ownerKey(owner))) return;
+      if (
+        (this.directoryDue.get(ownerKey(owner)) ?? Infinity) <= Date.now() &&
+        !this.conversationRequests.has(ownerKey(owner))
+      ) {
+        await this.organizeDirectory(owner, entries);
+        return;
+      }
+      if ((this.managed || this.settings.conversationsOnly) && batch?.state !== 'running') return;
       const [plan] = (await this.library.articlePlans(owner, entries)).filter(
         (p) =>
           !batch ||

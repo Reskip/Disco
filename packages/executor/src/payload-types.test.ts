@@ -4,8 +4,8 @@ import {
   ExecutorPayloadSchema,
   getSupportedCommands,
   isPromptPayload,
-  parseExecutorPayload,
   PromptPayloadSchema,
+  parseExecutorPayload,
   WorkspaceFilesListPayloadSchema,
 } from './payload-types.js';
 
@@ -72,6 +72,7 @@ describe('executor payload governance', () => {
       'codex.auth-file',
       'codex.models',
       'codex.generate-title',
+      'codex.review-memory',
       'codex.lookup-token-pricing',
     ]);
   });

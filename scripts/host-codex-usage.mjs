@@ -2,7 +2,7 @@
 // replaying compressed history cannot block the HTTP server or active conversations.
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { isMainThread, workerData } from 'node:worker_threads';
+import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import postgres from 'postgres';
 import { estimateCodexCostUsd } from '../packages/executor/dist/sdk-handlers/codex/pricing/litellm-pricing.js';
 import { digest } from './host-codex-events.mjs';
@@ -143,15 +143,15 @@ export function openSync(configFile, env = process.env) {
 
 if (!isMainThread && workerData?.hostUsageConfig) {
   const sync = openSync(workerData.hostUsageConfig);
-  const tick = async () => {
+  parentPort.on('message', async (request) => {
+    if (request !== 'sync') return;
     try {
       const result = await sync.sync();
       if (result.changed || result.errors) console.info('[host-usage]', result);
+      parentPort.postMessage(true);
     } catch (error) {
-      // A database outage must not drop a pending block or emit a query/secret.
       console.warn('[host-usage] retrying', error.code ?? error.name);
+      parentPort.postMessage(false);
     }
-    setTimeout(tick, 5000);
-  };
-  await tick();
+  });
 }

@@ -232,7 +232,10 @@ export function validateRedisKeyPrefix(raw: string): string {
   return raw;
 }
 
-function effectiveDatabaseDialect(config: DiscoConfig, env: DeploymentEnv): 'sqlite' | 'postgresql' {
+function effectiveDatabaseDialect(
+  config: DiscoConfig,
+  env: DeploymentEnv
+): 'sqlite' | 'postgresql' {
   if (env.DISCO_DB_DIALECT === 'postgresql' || env.DISCO_DB_DIALECT === 'sqlite') {
     return env.DISCO_DB_DIALECT;
   }
@@ -305,7 +308,9 @@ export function resolveDeploymentConfig(
     config.deployment?.ha?.shared_filesystem ??
     false;
   const ingressAffinity =
-    envBoolean(env, 'DISCO_HA_INGRESS_AFFINITY') ?? config.deployment?.ha?.ingress_affinity ?? false;
+    envBoolean(env, 'DISCO_HA_INGRESS_AFFINITY') ??
+    config.deployment?.ha?.ingress_affinity ??
+    false;
   if (executionTopology === 'shared-local' && !sharedFilesystem) {
     throw new Error(
       'Config error: HA execution_topology shared-local requires deployment.ha.shared_filesystem: true'
@@ -349,10 +354,7 @@ export function resolveDeploymentConfig(
     );
   }
   const executorStorage = config.execution?.executor_storage;
-  if (
-    !executorStorage?.user_home ||
-    !executorStorage.session_workspace
-  ) {
+  if (!executorStorage?.user_home || !executorStorage.session_workspace) {
     throw new Error(
       'Config error: HA requires explicit execution.executor_storage.user_home and session_workspace guarantees'
     );

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { lstat, readdir, readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -66,12 +66,30 @@ export async function drainUsage(
   }
 }
 
+export function recordBackgroundUsage(
+  db: TenantScopeAwareDatabase,
+  owner: KnowledgeOwner,
+  usage: Record<string, unknown>
+) {
+  return recordModelUsage(
+    db,
+    owner,
+    {
+      ...usage,
+      attempt: randomBytes(32).toString('hex'),
+      completedAt: new Date().toISOString(),
+      scope: openVikingAccountId(owner),
+    },
+    'am:'
+  );
+}
+
 // The caller, never the generated script, binds the account and billing provenance.
 export async function recordModelUsage(
   db: TenantScopeAwareDatabase,
   owner: KnowledgeOwner,
   input: unknown,
-  prefix: 'kb:' | 'wd:' | 'wg:'
+  prefix: 'kb:' | 'wd:' | 'wg:' | 'am:'
 ) {
   const row = receipt.parse(input);
   const scope = openVikingAccountId(owner);

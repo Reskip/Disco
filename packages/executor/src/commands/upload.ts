@@ -14,7 +14,10 @@ function materializationRelativePath(params: {
 
 function isInside(root: string, candidate: string): boolean {
   const fromRoot = relative(root, candidate);
-  return fromRoot === '' || (!fromRoot.startsWith(`..${sep}`) && fromRoot !== '..' && !isAbsolute(fromRoot));
+  return (
+    fromRoot === '' ||
+    (!fromRoot.startsWith(`..${sep}`) && fromRoot !== '..' && !isAbsolute(fromRoot))
+  );
 }
 
 export async function materializeUploadToWorkspace(input: {
@@ -26,7 +29,8 @@ export async function materializeUploadToWorkspace(input: {
   const workspaceRoot = await realpath(input.workspacePath);
   const relativePath = materializationRelativePath(input.params);
   const destination = resolve(workspaceRoot, relativePath);
-  if (!isInside(workspaceRoot, destination)) throw new Error('Upload destination escapes workspace');
+  if (!isInside(workspaceRoot, destination))
+    throw new Error('Upload destination escapes workspace');
 
   await mkdir(dirname(destination), { recursive: true });
   const canonicalParent = await realpath(dirname(destination));

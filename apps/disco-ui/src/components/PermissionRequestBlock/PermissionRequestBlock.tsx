@@ -8,13 +8,13 @@
  * - Visual indication that system is waiting
  */
 
+import { CheckOutlined, ClockCircleOutlined, CloseOutlined, LockOutlined } from '@ant-design/icons';
 import {
   type Message,
   type PermissionRequestContent,
   PermissionScope,
   PermissionStatus,
 } from '@disco-live/client';
-import { CheckOutlined, ClockCircleOutlined, CloseOutlined, LockOutlined } from '@ant-design/icons';
 import { Button, Card, Descriptions, Space, Typography, theme } from 'antd';
 import type React from 'react';
 import { getToolDisplayName } from '../../utils/toolDisplayName';
@@ -166,7 +166,7 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
               items={Object.entries(tool_input).map(([key, value]) => ({
                 key,
                 label: (
-                  <Typography.Text code style={{ fontSize: 11 }}>
+                  <Typography.Text code style={{ fontSize: token.fontSizeSM }}>
                     {key}
                   </Typography.Text>
                 ),
@@ -193,7 +193,7 @@ export const PermissionRequestBlock: React.FC<PermissionRequestBlockProps> = ({
 
         {/* Timestamp - show only for active requests */}
         {isActive && message.timestamp && (
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
             请求时间：{new Date(message.timestamp).toLocaleString('zh-CN')}
           </Typography.Text>
         )}

@@ -45,7 +45,7 @@ function startupDebug(...args: unknown[]): void {
 }
 
 /** Standalone source deployments opt in with an operator-owned configuration file. */
-async function startHostUsageSync() {
+async function registerHostUsageSync(jobs: SchedulerService['background']) {
   const { DISCO_DATA_HOME, DISCO_HOST_CODEX_HOME, DISCO_CODEX_RUNTIME_HOME, DATABASE_URL } =
     process.env;
   if (!DISCO_DATA_HOME || !DISCO_HOST_CODEX_HOME || !DISCO_CODEX_RUNTIME_HOME || !DATABASE_URL) {
@@ -58,31 +58,41 @@ async function startHostUsageSync() {
   // Keep native decompression and the local SQLite index off the HTTP event loop.
   const entry = new URL('../../../scripts/host-codex-usage.mjs', import.meta.url);
   let worker: Worker | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let stopped = false;
-  function start() {
-    if (stopped) return;
-    try {
-      worker = new Worker(entry, {
-        workerData: { hostUsageConfig },
-        env: { DISCO_DATA_HOME, DISCO_HOST_CODEX_HOME, DISCO_CODEX_RUNTIME_HOME, DATABASE_URL },
+  jobs.register(
+    'host-usage',
+    '主机用量同步',
+    5000,
+    async () => {
+      if (!worker) {
+        worker = new Worker(entry, {
+          workerData: { hostUsageConfig },
+          env: { DISCO_DATA_HOME, DISCO_HOST_CODEX_HOME, DISCO_CODEX_RUNTIME_HOME, DATABASE_URL },
+        });
+        worker.unref();
+        worker.on('error', (error) => console.warn('[host-usage] worker failed', error.name));
+        worker.once('exit', () => {
+          worker = undefined;
+        });
+      }
+      const active = worker;
+      await new Promise<void>((resolve, reject) => {
+        const finish = (ok: unknown) => {
+          active.off('exit', exit);
+          active.off('message', finish);
+          if (ok === true) resolve();
+          else reject(new Error('Host usage worker unavailable'));
+        };
+        const exit = () => finish(false);
+        active.once('exit', exit);
+        active.once('message', finish);
+        active.postMessage('sync');
       });
-      worker.unref();
-      worker.on('error', (error) => console.warn('[host-usage] worker failed', error.name));
-      worker.once('exit', () => {
-        if (!stopped) timer = setTimeout(start, 30_000).unref();
-      });
-    } catch {
-      console.warn('[host-usage] worker unavailable, retrying');
-      timer = setTimeout(start, 30_000).unref();
+    },
+    0,
+    async () => {
+      await worker?.terminate();
     }
-  }
-  start();
-  return async () => {
-    stopped = true;
-    clearTimeout(timer);
-    await worker?.terminate();
-  };
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -652,7 +662,7 @@ export async function startup(ctx: StartupContext): Promise<void> {
       startupMultiTenancy.mode === 'static' ? startupMultiTenancy.static_tenant_id : undefined,
     dispatchConnectTimeoutMs: resolveDispatchConnectTimeoutMs(config.execution),
   });
-  taskRuntimeReconciler.start();
+
   console.log(
     heartbeatConfig.enabled
       ? `💓 Task runtime reconciler started (interval: ${heartbeatConfig.interval_ms}ms, stale after: ${heartbeatConfig.stale_after_ms}ms, policy: ${ctx.taskRuntimePolicy})`
@@ -669,7 +679,6 @@ export async function startup(ctx: StartupContext): Promise<void> {
     processSession: (sessionId, params) =>
       ctx.sessionsService.triggerQueueProcessing(sessionId, params as never),
   });
-  sessionQueueWorker.start();
 
   // 7. Start scheduler service (background worker)
   const schedulerMultiTenancy = resolveMultiTenancyConfig(config);
@@ -686,28 +695,46 @@ export async function startup(ctx: StartupContext): Promise<void> {
     workIdentity: ctx.distributedWorkIdentity,
   });
   app.set('scheduler', schedulerService);
+  const jobs = schedulerService.background;
+  taskRuntimeReconciler.register(jobs);
+  sessionQueueWorker.register(jobs);
+  if (ctx.taskRuntimePolicy === 'standalone') {
+    if (schedulerMultiTenancy.mode === 'static' && !config.execution?.executor_command_template) {
+      const storage = new WorkspaceStorageMaintenance(db, config);
+      let active = true;
+      jobs.register(
+        'storage',
+        '工作区临时文件清理',
+        3_600_000,
+        () => storage.runOnce(false, () => active),
+        60_000,
+        () => {
+          active = false;
+        }
+      );
+    }
+    const knowledge = app.get('knowledgeRuntime') as KnowledgeRuntime | undefined;
+    knowledge?.start(jobs);
+    if (process.env.DISCO_DB_DIALECT === 'postgresql') await registerHostUsageSync(jobs);
+    for (const [key, name] of [
+      ['voiceSummaryRuntime', '语音总结检查'],
+      ['voiceReviewRuntime', '语音复核检查'],
+    ] as const) {
+      const service = app.get(key) as
+        | { enabled: boolean; tick(): Promise<void>; stop(): Promise<void> }
+        | undefined;
+      if (service?.enabled)
+        jobs.register(
+          key,
+          name,
+          60_000,
+          () => service.tick(),
+          0,
+          () => service.stop()
+        );
+    }
+  }
   schedulerService.start();
-
-  const storageMaintenance =
-    ctx.taskRuntimePolicy === 'standalone'
-      ? new WorkspaceStorageMaintenance(db, config)
-      : undefined;
-  storageMaintenance?.start();
-
-  const knowledgeRuntime = app.get('knowledgeRuntime') as KnowledgeRuntime | undefined;
-  if (ctx.taskRuntimePolicy === 'standalone') knowledgeRuntime?.start();
-  const stopHostUsage =
-    ctx.taskRuntimePolicy === 'standalone' && process.env.DISCO_DB_DIALECT === 'postgresql'
-      ? await startHostUsageSync()
-      : undefined;
-  const voiceSummaryRuntime = app.get('voiceSummaryRuntime') as
-    | { start(): void; stop(): Promise<void> }
-    | undefined;
-  if (ctx.taskRuntimePolicy === 'standalone') voiceSummaryRuntime?.start();
-  const voiceReviewRuntime = app.get('voiceReviewRuntime') as
-    | { start(): void; stop(): Promise<void> }
-    | undefined;
-  if (ctx.taskRuntimePolicy === 'standalone') voiceReviewRuntime?.start();
 
   // 8. Graceful shutdown handler
   const shutdown = async (signal: string) => {
@@ -724,17 +751,8 @@ export async function startup(ctx: StartupContext): Promise<void> {
     }
 
     try {
-      // Stop Task runtime discovery before closing services.
-      taskRuntimeReconciler?.stop();
-
-      // Stop durable Session queue discovery. Any in-flight database claim is
-      // still safe; stop only prevents the next local scan.
-      sessionQueueWorker?.stop();
-      await stopHostUsage?.();
-      await storageMaintenance?.stop();
-      await knowledgeRuntime?.stop();
-      await voiceSummaryRuntime?.stop();
-      await voiceReviewRuntime?.stop();
+      schedulerService.stop();
+      await jobs.stop();
 
       if (shouldContainLocalExecutorsOnShutdown(ctx.taskRuntimePolicy)) {
         // Preserve the historical standalone shutdown contract.
@@ -746,11 +764,6 @@ export async function startup(ctx: StartupContext): Promise<void> {
         console.log(
           '🔁 Skipping local executor containment for shared-daemon handoff (substrate survival required)'
         );
-      }
-
-      // Stop scheduler
-      if (schedulerService) {
-        schedulerService.stop();
       }
 
       // Close Socket.io connections (this also closes the HTTP server)

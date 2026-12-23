@@ -30,11 +30,15 @@ import { isConstrainedHa } from './ha-support.js';
 import { getRuntimeCapabilityCatalog } from './mcp/server.js';
 import { registerMCPServices } from './register-mcp-services.js';
 import { createAgentCapabilitiesService } from './services/agent-capabilities.js';
+import { registerAgentLearning } from './services/agent-learning.js';
 import { createAgenticToolPresetsService } from './services/agentic-tool-presets.js';
 import { AGENTS_SERVICE_TRANSPORT_METHODS, createAgentsService } from './services/agents.js';
+import { backgroundModelsService, configureModelRoutes } from './services/background-models.js';
+import { backgroundSchedules } from './services/background-schedules.js';
 import { createCheckAuthService } from './services/check-auth.js';
 import { createCodexAuthImportService } from './services/codex-auth-import.js';
 import { createCodexAuthLogoutService } from './services/codex-auth-logout.js';
+import { usesServerSharedCodexAuth } from './services/codex-auth-shared.js';
 import { createCodexDeviceAuthService } from './services/codex-device-auth.js';
 import { createCodexModelsService } from './services/codex-models.js';
 import { CodexQuotaService } from './services/codex-quota.js';
@@ -114,11 +118,22 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
   const appRecord = app as unknown as Record<string, unknown>;
   appRecord.sessionTokenService = sessionTokenService;
 
-  app.use(
-    '/executor-transcripts',
-    new ExecutorTranscriptsService(sessionTokenService, () => app.service('messages')),
-    { methods: ['create'] }
+  const transcripts = new ExecutorTranscriptsService(sessionTokenService, () =>
+    app.service('messages')
   );
+  const jobs = backgroundSchedules(app);
+  registerAgentLearning(app, db, config);
+  jobs.register('session-tokens', '过期会话授权清理', 3_600_000, async () => {
+    await sessionTokenService.cleanupExpiredTokens();
+  });
+  jobs.register(
+    'transcripts',
+    '会话传输暂存清理',
+    3_600_000,
+    () => transcripts.cleanupExpired(),
+    0
+  );
+  app.use('/executor-transcripts', transcripts, { methods: ['create'] });
   app.service('/executor-transcripts').hooks({ before: { all: [ctx.requireAuth] } });
   app.service('/executor-transcripts').publish(() => []);
 
@@ -255,7 +270,7 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
     // biome-ignore lint/suspicious/noExplicitAny: feathers-swagger docs option not typed in FeathersJS
   } as any);
   // First-class schedules. RBAC hooks wired in register-hooks.ts.
-  // See docs/internal/schedules-first-class-design-2026-05-24.md §4.4.
+  // See docs/internal/schedules-first-class-design-2026-05-24.md `4.4.
   app.use('/schedules', createSchedulesService(db), {
     methods: [...SCHEDULES_SERVICE_TRANSPORT_METHODS],
   });
@@ -369,7 +384,22 @@ export async function registerServices(ctx: RegisterServicesContext): Promise<Re
     .service('/codex-auth/logout')
     .hooks({ before: { create: [ctx.requireAuth, requireSharedCodexSuperadmin] } });
 
-  app.use('/codex-models', createCodexModelsService(app, db), { methods: ['find'] });
+  const catalog = createCodexModelsService(app, db);
+  app.use('/codex-models', catalog, { methods: ['find'] });
+  const tenancy = resolveMultiTenancyConfig(config);
+  await configureModelRoutes(
+    db,
+    usesServerSharedCodexAuth(config) && tenancy.mode === 'static'
+      ? tenancy.static_tenant_id
+      : undefined
+  );
+  app.use(
+    '/background-models',
+    backgroundModelsService((params) => catalog.find({ user: params.user })),
+    { methods: ['find', 'patch'] }
+  );
+  app.service('/background-models').hooks({ before: { all: [ctx.requireAuth] } });
+  app.service('/background-models').publish(() => []);
   app.service('/codex-models').hooks({ before: { find: [ctx.requireAuth] } });
 
   const usersRepository = new UsersRepository(db);

@@ -37,7 +37,7 @@ import {
   Typography,
   theme,
 } from 'antd';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { dropView, dropViews, viewScope, writeView } from '../../utils/viewCache';
 import { EditionReader } from './KnowledgeEdition';
 import { KnowledgeEntryDrawer } from './KnowledgeEntryDrawer';
@@ -77,6 +77,7 @@ import {
 import { wikiPath } from './wikiPath';
 
 type PageProps = {
+  accountMenu?: ReactNode;
   mobile?: boolean;
   entryId?: string | null;
   route?: WikiRoute;
@@ -93,6 +94,7 @@ export function KnowledgeMaterials(props: PageProps) {
 }
 
 function KnowledgeWorkspace({
+  accountMenu,
   mobile = false,
   entryId,
   route,
@@ -639,6 +641,7 @@ function KnowledgeWorkspace({
           position={route ? history.page.position : undefined}
           mobile={mobile}
           items={overview?.directory ?? []}
+          domainIcons={overview?.domainIcons}
           showIndex={showIndex}
           emptyState={status && <EmptyKnowledgeDirectory status={status} />}
           progress={
@@ -673,6 +676,7 @@ function KnowledgeWorkspace({
           }}
           reader={inlineReader}
           goHome={onGoHome}
+          accountMenu={accountMenu}
         />
       ) : (
         <div style={{ height: '100%', overflowY: 'auto' }}>

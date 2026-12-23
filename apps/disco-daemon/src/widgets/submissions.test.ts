@@ -238,7 +238,12 @@ describe('resolveWidget', () => {
         'widget-msg-1',
         { kind: 'submit', body: {} },
         { user_id: fixtures.session.created_by },
-        { app: app as never, resolutionStore, runInTenantDatabaseScope, latestPlanId: async () => 'new-plan' }
+        {
+          app: app as never,
+          resolutionStore,
+          runInTenantDatabaseScope,
+          latestPlanId: async () => 'new-plan',
+        }
       )
     ).rejects.toThrow('方案已更新');
     expect(calls.every((call) => call.method === 'get')).toBe(true);

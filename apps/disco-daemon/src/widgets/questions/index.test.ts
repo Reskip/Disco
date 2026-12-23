@@ -4,11 +4,11 @@ import type { WidgetSubmitCtx } from '../registry.js';
 import {
   approvePlan,
   planQuestions,
-  revisePlan,
-  widgetPlanSchema,
   questionsParamsSchema,
   questionsSubmitSchema,
   questionsWidget,
+  revisePlan,
+  widgetPlanSchema,
 } from './index.js';
 
 const params: QuestionsParams = {

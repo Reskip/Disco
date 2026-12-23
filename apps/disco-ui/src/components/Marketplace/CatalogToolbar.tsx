@@ -9,8 +9,8 @@
  * it is.
  */
 
-import type { MCPCatalogCategory, MCPCatalogSort } from '@disco/core/types';
 import { SearchOutlined } from '@ant-design/icons';
+import type { MCPCatalogCategory, MCPCatalogSort } from '@disco/core/types';
 import {
   Card,
   Col,

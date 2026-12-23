@@ -4,6 +4,7 @@ import type { WorkspaceTeammateCreateInput } from '../WorkspaceShell/WorkspaceTe
 export interface HomePageProps {
   client: DiscoClient | null;
   connected?: boolean;
+  guideAvailable?: boolean;
   currentUser?: User | null;
   creating?: boolean;
   mobileMinimal?: boolean;

@@ -1,4 +1,4 @@
-import type { DiscoClient, CodexAuthImportResult } from '@disco-live/client';
+import type { CodexAuthImportResult, DiscoClient } from '@disco-live/client';
 import { Alert, Button, Input, Space, Typography, theme } from 'antd';
 import { memo, useCallback, useState } from 'react';
 import { useIdentityGuardedAsync } from '../../hooks/useIdentityGuardedAsync';

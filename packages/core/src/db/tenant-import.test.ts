@@ -7,7 +7,7 @@
  * access: if the escaping link is caught first, that proxy is never touched.
  */
 
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -24,6 +24,7 @@ import {
 import type { TenantDatabaseIdentity } from './tenant-catalog';
 import { UnsafeArchivePathError } from './tenant-filesystem';
 import { importTenant } from './tenant-import';
+import { linkFixture } from './tenant-link-fixture';
 
 let scratch: string;
 
@@ -82,7 +83,7 @@ async function writeArchiveWithSymlink(root: string, linkTarget: string): Promis
   await mkdir(dirname(linkOnDisk), { recursive: true });
   // A real symlink so lstat-based integrity classifies it as a symlink; the
   // target string is what the manifest declares (need not resolve on disk).
-  await symlink(linkTarget, linkOnDisk);
+  await linkFixture(linkTarget, linkOnDisk);
   await writeManifest(root, manifest);
 }
 

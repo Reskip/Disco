@@ -318,9 +318,8 @@ describe('Codex generated output discovery', () => {
     expect(agentText).toContain('默认目标是当前智能体');
     expect(agentText).toContain('使用 Disco 托管记忆方法');
     expect(agentText).toContain('不要通过 Shell 直接修改长期记忆文件');
-    expect(agentText).toContain('用户明确表达的稳定偏好');
-    expect(agentText).toContain('携带 expectedUpdatedAt 更新');
-    expect(agentText).toContain('当前 fingerprint 和全部 sourcePaths');
+    expect(agentText).toContain('标记本轮交给后台处理');
+    expect(agentText).not.toMatch(/checkedIds|phase="inspect"|phase="complete"/);
     expect(standaloneText).toContain('Disco 账号通用技能');
     expect(standaloneText).toContain('独立会话不保存人格或长期记忆');
     for (const text of [agentText, standaloneText]) {
@@ -537,7 +536,7 @@ describe('Codex generated output discovery', () => {
     ).toEqual([]);
   });
 
-  it('recognizes a corrected learning summary as a retry of the same task and phase', () => {
+  it('recognizes a corrected learning plan as a retry of the same task and phase', () => {
     const failed = {
       id: 'review-first',
       name: 'disco.disco_execute_tool',
@@ -546,7 +545,7 @@ describe('Codex generated output discovery', () => {
         tool_name: 'disco_agent_learning_review',
         arguments: { taskId: 'task-a', phase: 'complete', memoryDecision: 'saved' },
       },
-      output: 'Memory consolidation is due',
+      output: '请先检查本次记忆快照',
     };
     const success = {
       ...failed,
@@ -559,7 +558,9 @@ describe('Codex generated output discovery', () => {
           taskId: 'task-a',
           phase: 'complete',
           memoryDecision: 'consolidated',
-          consolidation: { content: 'summary' },
+          decisions: [],
+          checkedIds: ['item'],
+          fingerprint: 'snapshot',
         },
       },
     };
@@ -585,6 +586,52 @@ describe('Codex generated output discovery', () => {
         },
       ])
     ).toEqual(['disco_agent_learning_review']);
+  });
+
+  it('clears a rejected review argument only after the same task and inspection page succeed', () => {
+    const tool = 'disco_agent_learning_review';
+    const rejected = {
+      id: 'first',
+      name: 'disco.disco_execute_tool',
+      status: 'failed',
+      input: { tool_name: tool, arguments: { taskId: 'a', action: 'inspect' } },
+      output: 'Invalid arguments',
+    };
+    const retry = (taskId: string, phase: string, cursor = 0) => ({
+      ...rejected,
+      id: 'retry',
+      status: 'completed',
+      input: { tool_name: tool, arguments: { taskId, phase, cursor } },
+      output: '{}',
+    });
+    expect(unrecoveredMethodFailureNames([rejected])).toEqual([tool]);
+    expect(unrecoveredMethodFailureNames([rejected, retry('a', 'inspect')])).toEqual([]);
+    for (const other of [retry('b', 'inspect'), retry('a', 'complete'), retry('a', 'inspect', 2)]) {
+      expect(unrecoveredMethodFailureNames([rejected, other])).toEqual([tool]);
+    }
+  });
+
+  it('clears a corrected recall only for the same task, target and page', () => {
+    const tool = 'disco_agent_learning_review';
+    const call = (status: string, extra: object) => ({
+      id: status,
+      name: 'disco.disco_execute_tool',
+      status,
+      input: {
+        tool_name: tool,
+        arguments: { taskId: 'task', phase: 'recall', targetId: 'rule', ...extra },
+      },
+      output: '',
+    });
+    const failed = call('failed', {});
+    const success = call('completed', { cursor: 0, fingerprint: 'current' });
+    expect(unrecoveredMethodFailureNames([failed, success])).toEqual([]);
+    for (const other of [{ taskId: 'b' }, { targetId: 'b' }, { cursor: 10 }]) {
+      expect(unrecoveredMethodFailureNames([failed, call('completed', other)])).toEqual([tool]);
+    }
+    const content: Array<{ type: string; text?: string }> = [];
+    appendVerifiedToolOutcomeNotices({ content, toolUses: [failed] });
+    expect(content).toEqual([{ type: 'text', text: '有部分记忆未能读取。' }]);
   });
 
   it('does not use an earlier success to hide a later failed method call', () => {
@@ -3061,6 +3108,41 @@ describe('CodexPromptService - event_msg terminal handling (issue #1749)', () =>
     );
   });
 
+  it.each([
+    ['disco_widget_confirm', { status: 'waiting_for_user' }, true],
+    ['disco_ask_questions', { status: 'waiting_for_user', widget_id: 'questions' }, true],
+    ['disco_widgets_request_env_vars', { status: 'requested', widget_id: 'form' }, true],
+    ['disco_widget_confirm', { status: 'rejected' }, false],
+    ['disco_ask_questions', { status: 'waiting_for_user' }, false],
+    ['disco_widget_current', { status: 'waiting_for_user' }, false],
+  ] as const)('checks whether %s already posted a message (%j)', async (name, receipt, sent) => {
+    const { service } = await makeInitializedStreamingService();
+    const nested = name === 'disco_ask_questions';
+    mockStreamEvents = [
+      { type: 'turn.started' },
+      {
+        type: 'item.completed',
+        item: {
+          type: 'mcp_tool_call',
+          id: 'call',
+          server: 'disco',
+          status: 'completed',
+          tool: nested ? 'disco_execute_tool' : name,
+          arguments: nested ? { tool_name: name } : {},
+          result: { content: [{ type: 'text', text: JSON.stringify(receipt) }] },
+        },
+      },
+      nested
+        ? { type: 'event_msg', payload: { type: 'task_complete', last_agent_message: '' } }
+        : { type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } },
+    ];
+    const events = await drain(service);
+    const last = events.filter((e) => e.type === 'complete').at(-1);
+    const content = last?.content as Array<{ type: string }>;
+    expect(content.some((block) => block.type === 'tool_result')).toBe(true);
+    expect(content.some((block) => block.type === 'text')).toBe(!sent);
+  });
+
   it('surfaces a visible recovery message when a terminal event has no text or media', async () => {
     const service = makeStreamingService();
     const serviceWithPrivates = service as any;
@@ -3088,7 +3170,7 @@ describe('CodexPromptService - event_msg terminal handling (issue #1749)', () =>
     expect(content).toEqual([
       expect.objectContaining({
         type: 'text',
-        text: expect.stringContaining('没有返回可展示的文字或媒体结果'),
+        text: '这次没有收到回复，请再试一次。',
       }),
     ]);
   });

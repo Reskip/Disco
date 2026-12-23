@@ -45,7 +45,7 @@ describe('StickyTodoRenderer', () => {
 
   it.each([TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.STOPPED, TaskStatus.TIMED_OUT])(
     'removes the live plan as soon as the task settles (%s)',
-    taskStatus => {
+    (taskStatus) => {
       const messages = [
         {
           message_id: 'stale-plan-message',

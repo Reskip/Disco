@@ -135,19 +135,54 @@
   font-size: 32px;
   color: var(--ant-color-primary-text);
 }
+/* The toolbar and the scrolling board reserve the same scrollbar gutter.
+   Outside the scroller, the toolbar covers the full pane including tile overhang. */
+.home-scroll,
+.home-tools-bar {
+  scrollbar-gutter: stable;
+  overflow: hidden;
+}
+
+.home-scroll {
+  overflow-y: auto;
+  isolation: isolate;
+}
+
+.home-tools-bar {
+  background: var(--ant-color-bg-layout);
+  position: relative;
+  z-index: 1;
+  flex: none;
+  container-type: inline-size;
+}
+
+.home-tools,
+.disco-home-content {
+  box-sizing: border-box;
+  width: min(1180px, 100%);
+  margin-inline: auto;
+  padding-inline: clamp(18px, 3vw, 38px);
+}
+
+.disco-home-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-block: clamp(22px, 3vw, 38px) 52px;
+}
+
+.home-tools-bar + .home-scroll .disco-home-content {
+  padding-top: 22px;
+}
+
 .home-tools {
-  position: sticky;
-  z-index: 15;
-  top: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   row-gap: 8px;
-  padding: 10px 0;
-  margin: -8px 0 18px;
+  padding-block: 10px;
   min-height: 64px;
-  background: var(--ant-color-bg-layout);
 }
 .home-tools > div {
   display: flex;
@@ -158,7 +193,8 @@
   gap: 8px;
 }
 .home-tools strong {
-  font-size: 22px;
+  font-size: var(--ant-font-size-heading-4);
+  line-height: 1.4;
   letter-spacing: -0.02em;
   margin-right: 8px;
 }
@@ -189,11 +225,11 @@
   gap: 6px;
   align-items: center;
   justify-content: space-between;
-  font-size: 18px;
+  font-size: var(--ant-font-size-lg);
   min-height: 32px;
 }
 .home-shelf-title .ant-typography {
-  font-size: 16px;
+  font-size: inherit;
   flex: 1;
 }
 .home-shelf .ant-input-affix-wrapper,
@@ -331,7 +367,7 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  color: white;
+  color: var(--ant-color-text-light-solid);
   cursor: pointer;
 }
 .home-remove .anticon {
@@ -446,7 +482,7 @@
 }
 @container (max-width: 860px) {
   .home-tools strong {
-    font-size: 18px;
+    font-size: var(--ant-font-size-lg);
     margin-right: 0;
   }
   .home-tools > div {
@@ -457,16 +493,6 @@
   }
 }
 @container (max-width: 520px) {
-  .home-tools strong {
-    font-size: 16px;
-    margin-right: 0;
-  }
-  .home-tools > div {
-    gap: 0;
-  }
-  .home-tools .ant-btn {
-    padding-inline: 8px;
-  }
   .home-tools > div:last-child {
     gap: 4px;
   }
@@ -733,19 +759,22 @@
   margin: 0 auto;
   width: 100%;
 }
-.studio-proposals figure.is-inactive { display: none; }
-.studio-proposals figure:only-child,
-.studio-proposals figure.is-focused { grid-column: 1/-1; }
-.studio-proposals figure:not(:only-child):not(.is-focused) .ant-image-img {
-  max-height: calc(50cqh - 42px);
+.studio-proposals figure.is-inactive {
+  display: none;
 }
-.studio-proposals figcaption, .studio-image-letter {
+.studio-proposals figure:only-child,
+.studio-proposals figure.is-focused {
+  grid-column: 1 / -1;
+}
+.studio-proposals figcaption,
+.studio-image-letter {
   font-weight: 600;
   color: var(--ant-color-primary);
   margin: 0 0 6px 2px;
   font-size: 14px;
 }
-.studio-proposals [data-photo], .studio-proposals .ant-image {
+.studio-proposals [data-photo],
+.studio-proposals .ant-image {
   display: block !important;
   height: auto !important;
   width: 100%;
@@ -756,6 +785,9 @@
   width: 100%;
   object-fit: contain;
   border-radius: 12px;
+}
+.studio-proposals figure:not(:only-child):not(.is-focused) .ant-image-img {
+  max-height: calc(50cqh - 42px);
 }
 
 .widget-studio-box {
@@ -768,7 +800,8 @@
   gap: 10px;
   border: 1px dashed;
   border-radius: 12px;
-  font-size: 15px;
+  font-size: var(--disco-reading-size);
+  line-height: var(--disco-reading-line);
 }
 .widget-studio-history {
   min-height: 50px;
@@ -800,5 +833,108 @@
 @media (max-width: 840px), (max-width: 960px) and (max-height: 500px) {
   .widget-preview-label {
     display: none;
+  }
+}
+
+/* The dialog's top layer keeps the spotlight above the sidebar and widget frames.
+   Its own coordinates follow the root zoom, the backdrop covers the viewport. */
+.home-guide {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  font: inherit;
+}
+.home-guide::backdrop {
+  background: transparent;
+}
+.home-guide-spot {
+  position: absolute;
+  border-radius: var(--ant-border-radius-lg);
+  box-shadow:
+    0 0 0 2px var(--ant-color-primary),
+    0 0 14px 2px color-mix(in srgb, var(--ant-color-primary) 28%, transparent),
+    0 0 0 200vmax var(--ant-color-bg-mask);
+}
+.home-guide-card {
+  position: absolute;
+  width: min(356px, 100% - 24px);
+  background: var(--ant-color-bg-elevated);
+  border: 1px solid var(--ant-color-border);
+  border-radius: var(--ant-border-radius-lg);
+  box-shadow: var(--ant-box-shadow-secondary);
+}
+.home-guide-card::before {
+  content: "";
+  position: absolute;
+  left: clamp(14px, var(--guide-tip) - 8px, 100% - 30px);
+  width: 14px;
+  height: 14px;
+  top: -8px;
+  background: inherit;
+  border: inherit;
+  border-right: none;
+  border-bottom: none;
+  transform: rotate(45deg);
+}
+.home-guide-card[data-above="true"]::before {
+  top: auto;
+  bottom: -8px;
+  transform: rotate(225deg);
+}
+.home-guide-panel {
+  padding: 14px 20px 16px;
+  max-height: var(--guide-height);
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+.home-guide-title,
+.home-guide-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.home-guide-title {
+  font-size: var(--ant-font-size-lg);
+}
+.home-guide-title .ant-btn {
+  margin: 0 -8px 0 auto;
+  color: var(--ant-color-text-secondary);
+}
+.home-guide-panel p {
+  font-size: var(--ant-font-size);
+  line-height: 1.7;
+  margin: 6px 0 14px;
+  text-wrap: pretty;
+}
+.home-guide-actions {
+  border-top: 1px solid var(--ant-color-border-secondary);
+  padding-top: 12px;
+}
+.home-guide-actions > span {
+  margin-right: auto;
+  color: var(--ant-color-text-secondary);
+  font-size: var(--ant-font-size-sm);
+  white-space: nowrap;
+}
+@media (max-width: 480px), (pointer: coarse) {
+  .home-guide-panel {
+    padding: 10px 16px 14px;
+  }
+  .home-guide-actions {
+    gap: 4px;
+  }
+  .home-guide .ant-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline: 10px;
   }
 }

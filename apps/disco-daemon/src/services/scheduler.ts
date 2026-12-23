@@ -37,13 +37,7 @@
  *   Schedule context.
  */
 
-import type { HomeWidgetUsage } from '@disco/core/types';
-import { textBlocks } from '../home-widgets/conversations.js';
-import { WidgetError } from '../home-widgets/schema.js';
-import type { KnowledgeRuntime } from '../knowledge/runtime.js';
-import { HomeWidgetService } from '../home-widgets/service.js';
 import { mkdir } from 'node:fs/promises';
-
 import { materializeAgenticToolConfiguration } from '@disco/agentic-tools/config';
 import {
   resolveDiscoAgentSessionWorkingDirectory,
@@ -57,11 +51,11 @@ import {
 import { analyticsLogger } from '@disco/core/analytics';
 import {
   type DeploymentAgenticToolPolicy,
+  getUserWorkspacesRoot,
   InvalidScheduleAgenticToolConfigError,
   isDeploymentAgenticToolAvailable,
   isTenantAgenticToolEnabled,
   normalizePersistedScheduleAgenticToolConfig,
-  getUserWorkspacesRoot,
   unixUserModeRequiresExecutionHomeKey,
 } from '@disco/core/config';
 import {
@@ -76,10 +70,10 @@ import {
   generateId,
   getCurrentTenantId,
   isDatabaseUniqueConstraintError,
+  MessagesRepository,
   runWithSystemDatabaseScope,
   runWithTenantContext,
   runWithTenantDatabaseScope,
-  MessagesRepository,
   ScheduleRepository,
   SessionMCPServerRepository,
   SessionRepository,
@@ -89,6 +83,7 @@ import {
 import { BadRequest, Forbidden } from '@disco/core/feathers';
 import type {
   Agent,
+  HomeWidgetUsage,
   MCPServerID,
   PersistedScheduleAgenticToolConfig,
   Schedule,
@@ -119,6 +114,10 @@ import {
 } from '@disco/core/utils/cron';
 import Handlebars from 'handlebars';
 import type { Application } from '../declarations';
+import { textBlocks } from '../home-widgets/conversations.js';
+import { WidgetError } from '../home-widgets/schema.js';
+import { HomeWidgetService } from '../home-widgets/service.js';
+import type { KnowledgeRuntime } from '../knowledge/runtime.js';
 import {
   materializedAgenticToolConfigurationToScheduleConfig,
   scheduleAgenticToolConfigToSource,
@@ -131,6 +130,7 @@ import {
   type StructuredLogValue,
   structuredLogErrorCode,
 } from '../utils/structured-log.js';
+import { backgroundSchedules } from './background-schedules.js';
 
 function isSQLiteBusyError(err: unknown): boolean {
   if (!err) return false;
@@ -301,6 +301,7 @@ interface SchedulerTickStats {
 }
 
 export class SchedulerService {
+  readonly background: ReturnType<typeof backgroundSchedules>;
   private app: Application;
   private db: TenantScopeAwareDatabase;
   private config: ResolvedSchedulerConfig;
@@ -317,6 +318,7 @@ export class SchedulerService {
 
   constructor(db: TenantScopeAwareDatabase, app: Application, config: SchedulerConfig = {}) {
     this.app = app;
+    this.background = backgroundSchedules(app);
     this.db = db;
     const workIdentity = config.workIdentity ?? app.get('distributedWorkIdentity');
     if (!workIdentity) {
@@ -393,6 +395,7 @@ export class SchedulerService {
   start(): void {
     if (this.isRunning) return;
     this.isRunning = true;
+    this.background.start();
 
     const initialDelay = initialWorkOffset(this.config.tickInterval, this.config.random());
     this.scheduleNextTick(initialDelay);
@@ -411,6 +414,7 @@ export class SchedulerService {
   stop(): void {
     if (!this.isRunning) return;
     this.isRunning = false;
+    void this.background.stop();
 
     if (this.timerHandle) {
       clearTimeout(this.timerHandle);
@@ -588,10 +592,8 @@ export class SchedulerService {
     now: number
   ): Promise<Array<{ scheduleId: ScheduleID; tenantId?: TenantID | string }>> {
     const findDue = async (tenantId?: TenantID | string) => {
-      const dueSchedules = await this.scheduleRepo.findDueRefs(
-        now + this.config.gracePeriod,
-        this.config.scanBatchSize
-      );
+      // Grace is for late cron runs only. Future cursors must not saturate a scan.
+      const dueSchedules = await this.scheduleRepo.findDueRefs(now, this.config.scanBatchSize);
       return dueSchedules.map((schedule) => ({
         scheduleId: schedule.schedule_id,
         tenantId: tenantId ?? schedule.tenant_id,
@@ -627,6 +629,19 @@ export class SchedulerService {
    * rendering, and executor launch never run while that lock is held.
    */
   private async processSchedule(schedule: Schedule, now: number): Promise<void> {
+    // Account checks use the persisted cursor even after downtime. A missed
+    // hour coalesces into one check. No grace-window skip or chat fallback.
+    if (schedule.agentic_tool_config.background) {
+      if (!schedule.enabled || (schedule.next_run_at ?? 0) > now) return;
+      const runtime = this.app.get('knowledgeRuntime') as KnowledgeRuntime | undefined;
+      const tenantId = getCurrentTenantId();
+      if (schedule.agentic_tool_config.background === 'knowledge' && runtime && tenantId)
+        await runtime.runScheduledCheck(
+          { tenantId, userId: schedule.created_by },
+          schedule.schedule_id
+        );
+      return;
+    }
     const tz = resolveScheduleTz(schedule.timezone_mode, schedule.timezone);
     const nowDate = new Date(now);
 
@@ -773,6 +788,7 @@ export class SchedulerService {
     if (!schedule) {
       throw new ScheduleNotReadyError('schedule_incomplete', `Schedule not found: ${scheduleId}`);
     }
+    if (schedule.agentic_tool_config.background) throw new BadRequest('此计划由系统调度');
     if (schedule.agentic_tool_config.widget) throw new BadRequest('此任务由主页控件自动执行');
     if (!schedule.enabled) {
       throw new ScheduleNotReadyError(

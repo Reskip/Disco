@@ -1,24 +1,15 @@
 import type { LeaderboardEntry } from '@disco-live/client';
-import type { DailyTokenCell } from './tokenData';
-import { DAY_MS } from './tokenData';
+import { type DailyTokenCell, startOfLocalWeek } from './tokenData';
 
 export const HISTORY_MAX_WEEKS = 52;
 const HISTORY_MIN_WEEKS = 8;
 export const HEATMAP_CELL_SIZE = 12;
 export const HEATMAP_CELL_GAP = 3;
-function utcDateKey(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
 
-function utcStartOfDay(date: Date): Date {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
-
-export function mondayOfUtcWeek(date: Date): Date {
-  const result = utcStartOfDay(date);
-  const day = result.getUTCDay();
-  result.setUTCDate(result.getUTCDate() - (day === 0 ? 6 : day - 1));
-  return result;
+export function historyStart(now: Date, weeks: number): Date {
+  const start = startOfLocalWeek(now);
+  start.setDate(start.getDate() - (weeks - 1) * 7);
+  return start;
 }
 
 export function tokenIntensityLevel(value: number, maximum: number): 0 | 1 | 2 | 3 | 4 {
@@ -38,26 +29,32 @@ export function buildDailyTokenCells(
   const totalsByDay = new Map<string, number>();
   for (const entry of entries) {
     if (!entry.bucket) continue;
-    const parsed = new Date(entry.bucket);
-    if (Number.isNaN(parsed.getTime())) continue;
-    const key = utcDateKey(parsed);
+    // A calendar key has no offset. Do not parse it as a UTC instant in western zones.
+    const key = entry.bucket.slice(0, 10);
     totalsByDay.set(key, (totalsByDay.get(key) ?? 0) + entry.totalTokens);
   }
 
-  const start = mondayOfUtcWeek(now);
-  start.setUTCDate(start.getUTCDate() - (weeks - 1) * 7);
-  const today = utcStartOfDay(now).getTime();
+  const start = historyStart(now, weeks);
+  const calendar = new Intl.DateTimeFormat('sv-SE', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const today = calendar.format(now);
   const maximum = Math.max(0, ...totalsByDay.values());
 
   return Array.from({ length: weeks * 7 }, (_, index) => {
-    const date = new Date(start.getTime() + index * DAY_MS);
-    const tokens = totalsByDay.get(utcDateKey(date)) ?? 0;
+    // Advance calendar dates, not fixed 24-hour intervals across DST.
+    const date = new Date(start);
+    date.setDate(start.getDate() + index);
+    const dateKey = calendar.format(date);
+    const tokens = totalsByDay.get(dateKey) ?? 0;
     return {
       date,
-      dateKey: utcDateKey(date),
+      dateKey,
       tokens,
       level: tokenIntensityLevel(tokens, maximum),
-      future: date.getTime() > today,
+      future: dateKey > today,
     };
   });
 }
@@ -74,7 +71,7 @@ export function weeksForHeatmapWidth(width: number): number {
 /** Center each label over the weeks containing its visible days, including partial months. */
 export function heatmapMonthLabels(days: DailyTokenCell[], gridWidth: number) {
   const starts = days.flatMap(({ date }, index) =>
-    index === 0 || date.getUTCDate() === 1 ? [index] : []
+    index === 0 || date.getDate() === 1 ? [index] : []
   );
   if (!starts.length) return [];
   const stride = HEATMAP_CELL_SIZE + HEATMAP_CELL_GAP;

@@ -41,7 +41,11 @@ export function NextScheduledRun({ schedule }: { schedule: Schedule }) {
       <ClockCircleOutlined style={{ color: token.colorPrimary }} />
       <Typography.Text type="secondary">预计下次运行</Typography.Text>
       <Typography.Text strong>
-        {next ? <time dateTime={new Date(next).toISOString()}>{localTime.format(next)}</time> : status}
+        {next ? (
+          <time dateTime={new Date(next).toISOString()}>{localTime.format(next)}</time>
+        ) : (
+          status
+        )}
       </Typography.Text>
     </Space>
   );

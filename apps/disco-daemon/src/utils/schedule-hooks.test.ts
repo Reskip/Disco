@@ -494,3 +494,51 @@ describe('recomputeNextRunAt', () => {
     expect((ctx.data as Partial<Schedule>).next_run_at).toBeUndefined();
   });
 });
+
+it('permits only the owner to toggle system plans and prevents injecting or retargeting them', async () => {
+  const row = makeSchedule({
+    agentic_tool_config: { agentic_tool: 'codex', background: 'knowledge' },
+    enabled: false,
+  });
+  const ctx = makeContext({
+    method: 'patch',
+    cachedSchedule: row,
+    data: { enabled: true },
+    user: { user_id: row.created_by },
+    provider: 'rest',
+  });
+  ensureScheduleRunsAsCaller()(ctx);
+  await validateScheduleConfig()(ctx);
+  await recomputeNextRunAt()(ctx);
+  expect((ctx.data as Schedule).next_run_at).toBeLessThanOrEqual(Date.now());
+  for (const method of ['remove', 'create'] as const) {
+    expect(() => ensureScheduleRunsAsCaller()({ ...ctx, method } as HookContext)).toThrow();
+  }
+  await expect(
+    validateScheduleConfig()(
+      makeContext({ method: 'create', data: { agentic_tool_config: row.agentic_tool_config } })
+    )
+  ).rejects.toThrow();
+  await expect(
+    validateScheduleConfig()(
+      makeContext({
+        method: 'patch',
+        cachedSchedule: row,
+        data: { enabled: true, prompt: 'change' },
+      })
+    )
+  ).rejects.toThrow();
+  for (const user of [{ user_id: 'other' }, { user_id: row.created_by, _isServiceAccount: true }]) {
+    expect(() =>
+      ensureScheduleRunsAsCaller()(
+        makeContext({
+          method: 'patch',
+          cachedSchedule: row,
+          data: { enabled: false },
+          provider: 'rest',
+          user,
+        })
+      )
+    ).toThrow();
+  }
+});

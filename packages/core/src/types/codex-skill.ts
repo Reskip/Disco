@@ -3,12 +3,7 @@ export type CodexSkillSource = 'codex-sync' | 'disco-local' | 'agent-generated';
 export type DiscoSkillScope = 'shared' | 'agent';
 export type DiscoSkillStatus = 'enabled' | 'disabled' | 'uninstalled';
 export type DiscoSkillOrigin = 'disco-shared' | 'agent-installed' | 'agent-generated';
-export type DiscoSkillAuditAction =
-  | 'install'
-  | 'update'
-  | 'enable'
-  | 'disable'
-  | 'uninstall';
+export type DiscoSkillAuditAction = 'install' | 'update' | 'enable' | 'disable' | 'uninstall';
 
 export interface DiscoSkillLifecycleRecord {
   id: string;

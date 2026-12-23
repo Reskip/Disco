@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { BackgroundSchedules } from './background-schedules.js';
 
 const discovery = vi.hoisted(() => ({
   dispatch: vi.fn(),
@@ -285,7 +286,9 @@ describe('TaskRuntimeReconciler', () => {
         random: () => 0.25,
       });
 
-      reconciler.start();
+      const jobs = new BackgroundSchedules();
+      reconciler.register(jobs);
+      jobs.start();
       await vi.advanceTimersByTimeAsync(249);
       expect(discovery.dispatch).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
@@ -296,7 +299,7 @@ describe('TaskRuntimeReconciler', () => {
       expect(discovery.dispatch).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(discovery.dispatch).toHaveBeenCalledTimes(2);
-      reconciler.stop();
+      await jobs.stop();
     } finally {
       vi.useRealTimers();
     }
@@ -311,7 +314,9 @@ describe('TaskRuntimeReconciler', () => {
         maxIdleIntervalMs: 4000,
         random: () => 0.5,
       });
-      reconciler.start();
+      const jobs = new BackgroundSchedules();
+      reconciler.register(jobs);
+      jobs.start();
       await vi.advanceTimersByTimeAsync(0);
       expect(discovery.dispatch).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(999);
@@ -322,7 +327,7 @@ describe('TaskRuntimeReconciler', () => {
       expect(discovery.dispatch).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1);
       expect(discovery.dispatch).toHaveBeenCalledTimes(3);
-      reconciler.stop();
+      await jobs.stop();
     } finally {
       vi.useRealTimers();
     }

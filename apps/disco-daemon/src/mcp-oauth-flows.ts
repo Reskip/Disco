@@ -146,7 +146,7 @@ export function createOAuthFlows(ctx: RegisterServicesContext) {
 
   // Standalone cleanup remains process-local. PostgreSQL cleanup is a
   // fleet-safe, idempotent state-machine transition plus terminal retention.
-  const oauthCleanupTimer = setInterval(() => {
+  async function maintainOAuth() {
     const now = Date.now();
     const tenMinutes = 10 * 60 * 1000;
     for (const [state, flow] of pendingOAuthFlows.entries()) {
@@ -171,14 +171,9 @@ export function createOAuthFlows(ctx: RegisterServicesContext) {
     }
 
     if (durableOAuthFlows) {
-      runWithoutTenantDatabaseScope(() => durableOAuthFlows.maintain()).catch(() => {
-        // PostgreSQL remains authoritative; another daemon or the next sweep
-        // retries. Never log DB errors that may carry bound sealed material.
-        console.warn('[OAuth Maintenance] Pending-flow maintenance failed');
-      });
+      await runWithoutTenantDatabaseScope(() => durableOAuthFlows.maintain());
     }
-  }, 60_000);
-  oauthCleanupTimer.unref();
+  }
 
   /**
    * Shared helper for starting the daemon's two-phase MCP OAuth flow.
@@ -890,6 +885,7 @@ export function createOAuthFlows(ctx: RegisterServicesContext) {
     tenantIdFromParams,
     durableOAuthFlows,
     pendingOAuthFlows,
+    maintainOAuth,
     markLocalOAuthAttempt,
     oauthFetch,
     startTwoPhaseMCPOAuthFlowAndAwaitToken,

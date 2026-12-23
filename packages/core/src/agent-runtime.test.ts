@@ -55,6 +55,12 @@ afterEach(() => {
 });
 
 describe('Disco agent runtime preload', () => {
+  it('can start the next chat even if the background checkpoint cannot be parsed', () => {
+    const files = fixture();
+    writeFileSync(path.join(files.agentWorkspace, '.disco', 'learning.json'), '{broken');
+    expect(prepareDiscoAgentRuntimeContext(files).content).toContain('家庭管家');
+  });
+
   it('materializes canonical identity, enabled memory, and enabled skills for a nested session', () => {
     const { agentWorkspace, sessionWorkspace } = fixture();
     const snapshot = prepareDiscoAgentRuntimeContext({
@@ -74,7 +80,7 @@ describe('Disco agent runtime preload', () => {
     expect(snapshot.content).toContain('家庭设备检查');
     expect(snapshot.content).not.toContain('先检查连通性，再修改配置');
     expect(snapshot.content).toContain('以下为当前有效资料');
-    expect(snapshot.content).toContain('完整技能说明在任务相关时按需加载');
+    expect(snapshot.content).toContain('先用 disco_skills_list 读取对应已启用技能的完整步骤');
     expect(snapshot.content).toContain('## 身份\n\n- 名称：家庭管家');
     expect(snapshot.content).not.toContain('## 身份\n\n# 身份');
     expect(snapshot.content).not.toContain('## 当前职责摘要');
@@ -152,6 +158,35 @@ describe('Disco agent runtime preload', () => {
     expect(snapshot.content).not.toContain('192.168.1.10');
     expect(snapshot.content).not.toContain('先检查连通性');
     expect(snapshot.content).not.toContain('耐心、简洁');
+  });
+
+  it('loads all enabled rules including long documents and exceptions, without reference indexes', () => {
+    const { agentWorkspace, sessionWorkspace } = fixture();
+    const save = (name: string, body: string, status = 'active') =>
+      writeFileSync(
+        path.join(agentWorkspace, '.disco', 'memory', name + '.md'),
+        `---\ntopic: ${name}\nsource: user-explicit\nstatus: ${status}\n---\n${body}`
+      );
+    const whole =
+      '起始条件' + '旧记录'.repeat(5000) + '中间例外' + '记录'.repeat(6500) + '结尾条件';
+    save('old', whole);
+    save('材料索引', '附件清单', 'reference');
+    const rule = '每次核对文稿后更新目录。草稿除外。保存后复查。';
+    save('约定', rule);
+    for (let i = 0; i < 100; i++) save('other' + i, '其他内容'.repeat(10));
+    const preload = () =>
+      prepareDiscoAgentRuntimeContext({ agentWorkspace, sessionWorkspace }).content;
+    for (const content of [preload(), preload()]) {
+      const memory = content.split('## 已启用长期记忆')[1]?.split('## 已启用技能')[0]?.trim();
+      expect(memory).toContain(whole);
+      expect(memory).toContain(rule);
+      expect(memory?.match(/### other\d+\n/gu)).toHaveLength(100);
+      expect(content).toContain('记忆整理和写入由后台在回复后完成');
+      expect(content).not.toContain('本轮结束前核对全部有效记忆');
+      expect(memory).not.toMatch(/材料索引|附件清单|超出预算/);
+    }
+    save('约定', rule, 'archived');
+    expect(preload()).not.toContain(rule);
   });
 
   it('does not load an empty placeholder as long-term memory', () => {

@@ -47,9 +47,7 @@ export interface AppLike {
  * not a per-account preference. Hosted/auth-resolved tenancy must never take
  * this path because it requires an independently routed credential home.
  */
-export function usesServerSharedCodexAuth(
-  config: DeepReadonly<DiscoConfig> | undefined
-): boolean {
+export function usesServerSharedCodexAuth(config: DeepReadonly<DiscoConfig> | undefined): boolean {
   if (!config) return false;
   return (
     (config.execution?.unix_user_mode ?? 'simple') === 'simple' &&

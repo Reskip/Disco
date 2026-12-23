@@ -1,4 +1,4 @@
-import { ReloadOutlined } from '@ant-design/icons';
+import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import type { RuntimeCapabilityCatalog, RuntimeCapabilityDefinition } from '@disco/core';
 import { Alert, Button, Input, Select, Space, Spin, Tag, Typography } from 'antd';
 import { type FC, useMemo, useState } from 'react';
@@ -71,9 +71,6 @@ export const RuntimeCapabilitiesPanel: FC<RuntimeCapabilitiesPanelProps> = ({
           <Typography.Title level={4} style={{ margin: 0 }}>
             运行能力目录
           </Typography.Title>
-          <Typography.Paragraph type="secondary" style={{ margin: '6px 0 0' }}>
-            直接来自当前后端的真实注册结果，只读展示 Codex、Disco MCP、动态工具和网页能力。
-          </Typography.Paragraph>
         </div>
         <Button
           aria-label="刷新运行能力目录"
@@ -97,7 +94,8 @@ export const RuntimeCapabilitiesPanel: FC<RuntimeCapabilitiesPanelProps> = ({
       )}
 
       <div className="disco-runtime-capabilities-toolbar">
-        <Input.Search
+        <Input
+          prefix={<SearchOutlined />}
           allowClear
           aria-label="搜索运行能力"
           placeholder="搜索方法、范围或输出类型"

@@ -8,7 +8,9 @@ describe('shared dashboard colors', () => {
   it.each(['light', 'dark', 'custom'] as const)(
     'uses %s in the card, preview shell and frame',
     (mode) => {
-      const config = discoTheme(mode, { token: { colorPrimary: '#00633c' } });
+      const config = discoTheme(mode, {
+        token: { colorPrimary: theme.getDesignToken().colorSuccess },
+      });
       const token = theme.getDesignToken(config);
       const frame = widgetPalette(token, mode !== 'light');
       const shell = widgetThemeVariables(token);

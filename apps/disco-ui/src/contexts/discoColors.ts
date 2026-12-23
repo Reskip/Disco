@@ -19,3 +19,6 @@ export function discoColors(dark: boolean) {
     colorTextSecondary: dark ? 'rgba(233, 235, 239, 0.74)' : 'rgba(32, 33, 36, 0.73)',
   };
 }
+
+export const discoFontFamily =
+  "'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, Arial, sans-serif";

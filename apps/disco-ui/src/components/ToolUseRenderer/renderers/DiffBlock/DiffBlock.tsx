@@ -297,7 +297,7 @@ export const DiffBlock: React.FC<DiffBlockProps> = ({
           <Typography.Text
             code
             style={{
-              fontSize: token.fontSizeSM - 1,
+              fontSize: token.fontSizeSM,
               minWidth: 0,
               flex: '1 1 auto',
               overflow: 'hidden',
@@ -313,12 +313,18 @@ export const DiffBlock: React.FC<DiffBlockProps> = ({
 
         {/* Stats */}
         {diff.stats.additions > 0 && (
-          <span style={{ color: addColor, fontWeight: 600, fontSize: 11 }}>
+          <span style={{ color: addColor, fontWeight: 600, fontSize: token.fontSizeSM }}>
             +{diff.stats.additions}
           </span>
         )}
         {diff.stats.deletions > 0 && (
-          <span style={{ color: removeColor, fontWeight: 600, fontSize: 11 }}>
+          <span
+            style={{
+              color: removeColor,
+              fontWeight: 600,
+              fontSize: token.fontSizeSM,
+            }}
+          >
             -{diff.stats.deletions}
           </span>
         )}

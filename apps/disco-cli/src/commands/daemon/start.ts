@@ -180,7 +180,9 @@ export default class DaemonStart extends Command {
     // Development mode: resolve to daemon's main.ts via tsx
     // This won't be used in production — dev users run `pnpm dev` directly
     this.log(
-      chalk.yellow('Development mode detected. Use `pnpm dev` in apps/disco-daemon/ for hot-reload.')
+      chalk.yellow(
+        'Development mode detected. Use `pnpm dev` in apps/disco-daemon/ for hot-reload.'
+      )
     );
     this.log(chalk.yellow('Starting daemon without watch mode...'));
 

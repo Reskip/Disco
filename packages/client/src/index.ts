@@ -43,9 +43,9 @@ import {
 } from './reactive-session';
 
 export type {
+  ClientInput,
   DiscoClient,
   DiscoService,
-  ClientInput,
   FindResult,
   LeaderboardService,
   MessagesService,

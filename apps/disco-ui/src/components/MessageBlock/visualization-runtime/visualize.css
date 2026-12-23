@@ -1,3 +1,6 @@
+/* biome-ignore-all lint/plugin/noFirstPartyCss: Sandboxed diagrams load this standalone stylesheet without React or Ant. */
+/* biome-ignore-all lint/plugin/noHardcodedCssColor: The standalone document defines its own light/dark fallbacks and chart series palette. */
+/* biome-ignore-all lint/complexity/noImportantStyles: The frame bounds, canvas and chart controls must override model-authored inline styles. */
 :root {
   color-scheme: light dark;
   background-color: var(
@@ -6,75 +9,33 @@
   ) !important;
 
   /* Agent-facing contract; keep in sync with SKILL.md. */
-  --background: var(
-    --color-background-primary,
-    light-dark(rgb(255 255 255), rgb(24 24 24))
-  );
-  --foreground: var(
-    --color-text-primary,
-    light-dark(rgb(26 28 31), rgb(255 255 255))
-  );
+  --background: var(--color-background-primary, light-dark(rgb(255 255 255), rgb(24 24 24)));
+  --foreground: var(--color-text-primary, light-dark(rgb(26 28 31), rgb(255 255 255)));
   --card: color-mix(in oklab, var(--foreground) 5%, var(--background));
-  --card-foreground: var(
-    --color-text-primary,
-    light-dark(rgb(26 28 31), rgb(255 255 255))
-  );
-  --popover: var(
-    --color-background-secondary,
-    light-dark(rgb(255 255 255), rgb(45 45 45))
-  );
-  --popover-foreground: var(
-    --color-text-primary,
-    light-dark(rgb(26 28 31), rgb(255 255 255))
-  );
-  --primary: var(
-    --color-text-info,
-    light-dark(rgb(51 156 255), rgb(131 195 255))
-  );
-  --primary-foreground: var(
-    --color-text-inverse,
-    light-dark(rgb(255 255 255), rgb(13 13 13))
-  );
+  --card-foreground: var(--color-text-primary, light-dark(rgb(26 28 31), rgb(255 255 255)));
+  --popover: var(--color-background-secondary, light-dark(rgb(255 255 255), rgb(45 45 45)));
+  --popover-foreground: var(--color-text-primary, light-dark(rgb(26 28 31), rgb(255 255 255)));
+  --primary: var(--color-text-info, light-dark(rgb(51 156 255), rgb(131 195 255)));
+  --primary-foreground: var(--color-text-inverse, light-dark(rgb(255 255 255), rgb(13 13 13)));
   --secondary: var(
     --color-background-secondary,
     light-dark(rgb(255 255 255 / 96%), rgb(54 54 54 / 96%))
   );
-  --secondary-foreground: var(
-    --color-text-primary,
-    light-dark(rgb(26 28 31), rgb(255 255 255))
-  );
+  --secondary-foreground: var(--color-text-primary, light-dark(rgb(26 28 31), rgb(255 255 255)));
   --muted: color-mix(in srgb, var(--foreground) 10%, transparent);
   --muted-foreground: var(
     --color-text-secondary,
     light-dark(rgb(26 28 31 / 49.4%), rgb(255 255 255 / 49.8%))
   );
-  --accent: var(
-    --color-background-info,
-    light-dark(rgb(229 242 255), rgb(13 39 63))
-  );
-  --accent-foreground: var(
-    --color-text-info,
-    light-dark(rgb(51 156 255), rgb(131 195 255))
-  );
-  --destructive: var(
-    --color-text-warning,
-    light-dark(rgb(226 85 7), rgb(255 133 73))
-  );
-  --border: var(
-    --color-border-secondary,
-    light-dark(rgb(26 28 31 / 8%), rgb(255 255 255 / 8.2%))
-  );
+  --accent: var(--color-background-info, light-dark(rgb(229 242 255), rgb(13 39 63)));
+  --accent-foreground: var(--color-text-info, light-dark(rgb(51 156 255), rgb(131 195 255)));
+  --destructive: var(--color-text-warning, light-dark(rgb(226 85 7), rgb(255 133 73)));
+  --border: var(--color-border-secondary, light-dark(rgb(26 28 31 / 8%), rgb(255 255 255 / 8.2%)));
   --input: var(
     --color-border-primary,
-    light-dark(
-      rgb(26 28 31 / 11.8%),
-      color-mix(in oklab, rgb(0 0 0) 10%, transparent)
-    )
+    light-dark(rgb(26 28 31 / 11.8%), color-mix(in oklab, rgb(0 0 0) 10%, transparent))
   );
-  --ring: var(
-    --color-ring-primary,
-    light-dark(rgb(51 156 255), rgb(131 195 255 / 76%))
-  );
+  --ring: var(--color-ring-primary, light-dark(rgb(51 156 255), rgb(131 195 255 / 76%)));
   --font-size-base: var(--font-text-md-size, 14px);
   --blue: light-dark(rgb(51 156 255), rgb(51 156 255));
   --orange: light-dark(rgb(226 85 7), rgb(251 106 34));
@@ -92,8 +53,7 @@
   /* Internal implementation variables; not part of the agent contract. */
   --font-sans: -apple-system, system-ui, "Segoe UI", sans-serif;
   --font-mono:
-    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono",
-    monospace;
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --font-size-normal: max(11px, var(--font-size-base));
   --font-size-tooltip: calc(var(--font-size-base) - 1px);
   --font-size-small: max(11px, calc(var(--font-size-base) - 2px));
@@ -141,18 +101,9 @@
 
 html > body {
   /* Preserve MCP aliases for older inline renderers without creating :root cycles. */
-  --color-background-primary: var(
-    --background,
-    light-dark(rgb(255 255 255), rgb(24 24 24))
-  );
-  --color-text-primary: var(
-    --foreground,
-    light-dark(rgb(26 28 31), rgb(255 255 255))
-  );
-  --color-border-secondary: var(
-    --border,
-    light-dark(rgb(26 28 31 / 8%), rgb(255 255 255 / 8.2%))
-  );
+  --color-background-primary: var(--background, light-dark(rgb(255 255 255), rgb(24 24 24)));
+  --color-text-primary: var(--foreground, light-dark(rgb(26 28 31), rgb(255 255 255)));
+  --color-border-secondary: var(--border, light-dark(rgb(26 28 31 / 8%), rgb(255 255 255 / 8.2%)));
 
   margin: 0;
   padding: 5px;
@@ -331,15 +282,8 @@ code:not(pre code) {
   top: 0;
   left: 0;
   width: max-content;
-  max-width: min(
-    20rem,
-    var(--tooltip-available-width, calc(100vw - 10px)),
-    calc(100vw - 10px)
-  );
-  max-height: min(
-    var(--tooltip-available-height, calc(100vh - 10px)),
-    calc(100vh - 10px)
-  );
+  max-width: min(20rem, var(--tooltip-available-width, calc(100vw - 10px)), calc(100vw - 10px));
+  max-height: min(var(--tooltip-available-height, calc(100vh - 10px)), calc(100vh - 10px));
   padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -436,6 +380,12 @@ small,
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.form-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--foreground);
 }
 
 .viz-controls > .form-label {
@@ -538,12 +488,6 @@ a.btn {
 
 [data-lucide] {
   stroke-width: 1.6;
-}
-
-.form-label {
-  display: block;
-  margin-bottom: 6px;
-  color: var(--foreground);
 }
 
 .form-control {
@@ -684,8 +628,7 @@ textarea.form-control {
   box-shadow: var(--shadow-sm);
 }
 
-.form-check:not(.form-switch)
-  .form-check-input:not(:disabled):not(:checked):hover {
+.form-check:not(.form-switch) .form-check-input:not(:disabled):not(:checked):hover {
   background-color: var(--card);
 }
 
@@ -694,8 +637,7 @@ textarea.form-control {
   background-color: var(--primary);
 }
 
-.form-check:not(.form-switch)
-  .form-check-input[type="checkbox"]:checked::before {
+.form-check:not(.form-switch) .form-check-input[type="checkbox"]:checked::before {
   display: block;
   width: 100%;
   height: 100%;
@@ -713,33 +655,21 @@ textarea.form-control {
 .form-check-input[type="radio"]:checked {
   border: 2px solid var(--primary);
   background:
-    radial-gradient(circle, var(--primary-foreground) 0 2.5px, transparent 3px),
-    var(--primary);
-}
-
-.form-check:not(.form-switch) .form-check-input:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-.form-check:not(.form-switch) .form-check-input:disabled {
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-.form-check:not(.form-switch) .form-check-input:disabled + .form-check-label {
-  cursor: not-allowed;
-}
-
-.form-switch .form-check-input:disabled,
-.form-switch .form-check-input:disabled + .form-check-label {
-  cursor: not-allowed;
-  opacity: 0.6;
+    radial-gradient(circle, var(--primary-foreground) 0 2.5px, transparent 3px), var(--primary);
 }
 
 .form-check-label {
   color: var(--foreground);
   cursor: var(--cursor-interaction, default);
+}
+
+@media (pointer: coarse) {
+  .form-check-label {
+    display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+  }
 }
 
 .form-switch .form-check-input {
@@ -780,6 +710,25 @@ textarea.form-control {
 .form-switch .form-check-input:focus-visible {
   box-shadow: 0 0 0 2px var(--ring);
 }
+.form-check:not(.form-switch) .form-check-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.form-switch .form-check-input:disabled,
+.form-switch .form-check-input:disabled + .form-check-label {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.form-check:not(.form-switch) .form-check-input:disabled {
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.form-check:not(.form-switch) .form-check-input:disabled + .form-check-label {
+  cursor: not-allowed;
+}
 
 .form-range {
   appearance: none;
@@ -792,7 +741,8 @@ textarea.form-control {
   outline: none;
   border: 0;
   accent-color: var(--primary);
-  background: linear-gradient(
+  background:
+    linear-gradient(
       color-mix(in srgb, var(--foreground) 7%, transparent),
       color-mix(in srgb, var(--foreground) 7%, transparent)
     )
@@ -842,11 +792,7 @@ textarea.form-control {
   opacity: 0.4;
 }
 
-.btn:not(.btn-primary, .viz-tile):is(
-  [aria-pressed="true"],
-  [aria-selected="true"],
-  .is-selected
-) {
+.btn:not(.btn-primary, .viz-tile):is([aria-pressed="true"], [aria-selected="true"], .is-selected) {
   border-color: var(--primary);
   color: var(--primary-foreground);
   background: var(--primary);
@@ -914,13 +860,6 @@ textarea.form-control {
     height: 44px;
     content: "";
     transform: translate(-50%, -50%);
-  }
-
-  .form-check-label {
-    display: inline-flex;
-    min-width: 44px;
-    min-height: 44px;
-    align-items: center;
   }
 
   .form-range {

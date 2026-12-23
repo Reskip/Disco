@@ -8,8 +8,8 @@
  * is a gate rather than a panel.
  */
 
-import type { MCPCatalogEntry, Session } from '@disco/core/types';
 import { ThunderboltOutlined } from '@ant-design/icons';
+import type { MCPCatalogEntry, Session } from '@disco/core/types';
 import {
   Alert,
   Avatar,
@@ -24,8 +24,8 @@ import {
   Typography,
   theme,
 } from 'antd';
-import { getDiscoPortalContainer } from '@/utils/portalContainer';
 import { useEffect, useMemo, useState } from 'react';
+import { getDiscoPortalContainer } from '@/utils/portalContainer';
 import { capabilityLabel, connectStatus, entryTitle } from './catalogPresentation';
 
 const { Title, Paragraph, Text, Link } = Typography;
@@ -47,10 +47,7 @@ export interface CatalogDetailDrawerProps {
    * `acknowledgedDisclosure` is the exact text this drawer put on screen, so
    * what the connect request claims was shown cannot drift from what was.
    */
-  onConnect: (input: {
-    sessionId: string;
-    acknowledgedDisclosure: string;
-  }) => void;
+  onConnect: (input: { sessionId: string; acknowledgedDisclosure: string }) => void;
 }
 
 export const CatalogDetailDrawer: React.FC<CatalogDetailDrawerProps> = ({

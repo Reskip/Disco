@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  CodexSkillSettingsRepository,
   AgentRepository,
+  CodexSkillSettingsRepository,
   SkillLifecycleRepository,
   type TenantScopeAwareDatabase,
 } from '@disco/core/db';
@@ -167,8 +167,12 @@ describe('Codex skills catalog', () => {
 
     try {
       await expect(service.find()).rejects.toThrow(/Authentication/);
-      expect(await service.find({user:{user_id:'ordinary-admin',role:'admin'}} as never)).toEqual([]);
-      const entries = await service.find({user:{user_id:'admin-1',role:'superadmin'}} as never);
+      expect(
+        await service.find({ user: { user_id: 'ordinary-admin', role: 'admin' } } as never)
+      ).toEqual([]);
+      const entries = await service.find({
+        user: { user_id: 'admin-1', role: 'superadmin' },
+      } as never);
       const documents = entries.find((entry) => entry.name === 'documents');
       expect(documents).toBeDefined();
       expect(documents).not.toHaveProperty('skillPath');
@@ -207,13 +211,26 @@ describe('Codex skills catalog', () => {
     await mkdir(nestedSession, { recursive: true });
     vi.spyOn(CodexSkillSettingsRepository.prototype, 'find').mockResolvedValue({});
     vi.spyOn(SkillLifecycleRepository.prototype, 'findRecords').mockResolvedValue([]);
-    vi.spyOn(AgentRepository.prototype,'findOwnedById').mockImplementation(async (_,owner) =>
-      owner === 'owner' ? {agent_id:'agt',created_by:owner,state:'ready',workspace_path:root,display_name:'Agent'} as never : null);
+    vi.spyOn(AgentRepository.prototype, 'findOwnedById').mockImplementation(async (_, owner) =>
+      owner === 'owner'
+        ? ({
+            agent_id: 'agt',
+            created_by: owner,
+            state: 'ready',
+            workspace_path: root,
+            display_name: 'Agent',
+          } as never)
+        : null
+    );
     try {
-      const other = await resolveCodexSkillRuntimeEntries({} as TenantScopeAwareDatabase, {ownerUserId:'other',agentId:'agt'});
-      expect(other.map(e=>e.path)).not.toContain(path.resolve(skillPath));
+      const other = await resolveCodexSkillRuntimeEntries({} as TenantScopeAwareDatabase, {
+        ownerUserId: 'other',
+        agentId: 'agt',
+      });
+      expect(other.map((e) => e.path)).not.toContain(path.resolve(skillPath));
       const enabled = await resolveCodexSkillRuntimeEntries({} as TenantScopeAwareDatabase, {
-        ownerUserId:'owner',agentId:'agt',
+        ownerUserId: 'owner',
+        agentId: 'agt',
       });
       expect(enabled).toEqual(
         expect.arrayContaining([
@@ -230,7 +247,8 @@ describe('Codex skills catalog', () => {
         'utf8'
       );
       const disabled = await resolveCodexSkillRuntimeEntries({} as TenantScopeAwareDatabase, {
-        ownerUserId:'owner',agentId:'agt',
+        ownerUserId: 'owner',
+        agentId: 'agt',
       });
       expect(disabled).toEqual(
         expect.arrayContaining([

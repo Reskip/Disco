@@ -11,6 +11,7 @@ describe('executor command registry', () => {
       'codex.auth-file',
       'codex.models',
       'codex.generate-title',
+      'codex.review-memory',
       'codex.lookup-token-pricing',
     ]);
   });

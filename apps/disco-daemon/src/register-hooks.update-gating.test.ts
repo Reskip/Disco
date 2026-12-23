@@ -93,9 +93,10 @@ describe('current service update gating', () => {
 
   it('keeps every explicit no-update exemption attached to a current service', () => {
     for (const [path, reason] of Object.entries(UPDATE_NOT_ROUTED)) {
-      expect(captured.has(path), `${path} no longer registers hooks; remove ${String(reason)}`).toBe(
-        true
-      );
+      expect(
+        captured.has(path),
+        `${path} no longer registers hooks; remove ${String(reason)}`
+      ).toBe(true);
       expect(captured.get(path)?.before.update ?? []).toEqual([]);
     }
   });
@@ -108,8 +109,8 @@ describe('current service update gating', () => {
   });
 
   it.each(
-    Object.entries(UPDATE_NOT_ROUTED).filter(
-      (entry): entry is [string, readonly string[]] => Array.isArray(entry[1])
+    Object.entries(UPDATE_NOT_ROUTED).filter((entry): entry is [string, readonly string[]] =>
+      Array.isArray(entry[1])
     )
   )('%s transport omits update', (_path, methods) => {
     expect(methods).not.toContain('update');

@@ -1,10 +1,10 @@
-import type { User } from '@disco-live/client';
 import {
   LogoutOutlined,
   SoundOutlined,
   TranslationOutlined,
   UserOutlined,
 } from '@ant-design/icons';
+import type { User } from '@disco-live/client';
 import type { MenuProps } from 'antd';
 import { Button, Dropdown, Space, Tooltip, theme } from 'antd';
 import type React from 'react';

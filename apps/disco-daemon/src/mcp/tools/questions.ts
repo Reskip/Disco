@@ -63,7 +63,8 @@ export async function requestQuestions(ctx: McpContext, params: QuestionsParams)
     );
     return textResult({
       status: 'waiting_for_user',
-      message: '方案表和确认问题已经作为你的普通聊天消息发出。现在结束本轮，无需再写表格、问题或操作说明。下次收到用户回复时检查最新方案状态。',
+      message:
+        '方案表和确认问题已经作为你的普通聊天消息发出。现在结束本轮，无需再写表格、问题或操作说明。下次收到用户回复时检查最新方案状态。',
     });
   }
   await runWithMcpTenantDatabaseScope(ctx, (db) =>

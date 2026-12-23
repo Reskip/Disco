@@ -17,7 +17,7 @@
   position: relative;
 }
 .ki-sequence button:not(:last-child)::after {
-  content: '';
+  content: "";
   position: absolute;
   inset-inline-start: calc(100% + 5px);
   top: 50%;
@@ -39,9 +39,9 @@
   border-radius: 50%;
   background: var(--ki-fill);
 }
-[aria-current='step'] .ki-step-number {
+[aria-current="step"] .ki-step-number {
   color: var(--ki-white);
-  background: color-mix(in srgb, var(--ki-gold), #000 34%);
+  background: color-mix(in srgb, var(--ki-gold), var(--ki-shade) 34%);
 }
 .ki-cause {
   display: grid;
@@ -114,7 +114,7 @@
 .ki-cut > .ki-note {
   margin-bottom: 8px;
 }
-.ki-figure input[type='range'] {
+.ki-figure input[type="range"] {
   width: 100%;
   margin: 0;
   min-height: 28px;
@@ -271,7 +271,7 @@
   background: var(--ki-white);
 }
 .ki-divider::after {
-  content: '‹  ›';
+  content: "‹  ›";
   display: grid;
   place-items: center;
   position: absolute;
@@ -287,7 +287,7 @@
   font-weight: 650;
   box-shadow: var(--ki-shadow);
 }
-.ki-compare input[type='range'] {
+.ki-compare input[type="range"] {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -338,12 +338,12 @@
   background: var(--ki-plot);
   border-radius: 4px 4px 0 0;
 }
-.ki-figure .ki-gaps button[aria-pressed='true'] {
+.ki-figure .ki-gaps button[aria-pressed="true"] {
   color: var(--ki-highlight);
   background: var(--ki-focus);
   font-weight: 600;
 }
-.ki-gaps button[aria-pressed='true'] span {
+.ki-gaps button[aria-pressed="true"] span {
   background: var(--ki-gold);
 }
 .ki-gaps button:hover {
@@ -386,7 +386,7 @@
   font-weight: 500;
 }
 @container (max-width: 460px) {
-  .ki-figure[data-interactive='roofline'] [role='group'] {
+  .ki-figure[data-interactive="roofline"] [role="group"] {
     display: grid;
     width: 100%;
     grid-template-columns: repeat(2, minmax(0, 1fr));

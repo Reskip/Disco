@@ -84,9 +84,7 @@ describe('MarkdownRenderer', () => {
     rerender(<MarkdownRenderer content={doc.replace('Add semantic', 'Add amazing semantic')} />);
 
     expect(
-      await screen.findByText(
-        'Add amazing semantic search once indexing is configured.'
-      )
+      await screen.findByText('Add amazing semantic search once indexing is configured.')
     ).toBeInTheDocument();
     expect(
       screen.queryByText('Add semantic search once indexing is configured.')
@@ -187,9 +185,7 @@ describe('MarkdownRenderer', () => {
   });
 
   it('renders host-local Markdown links as readable text beside published downloads', async () => {
-    render(
-      <MarkdownRenderer content={'已创建：[下载报告](E:\\Disco\\workspace\\报告.txt)'} />
-    );
+    render(<MarkdownRenderer content={'已创建：[下载报告](E:\\Disco\\workspace\\报告.txt)'} />);
 
     expect(await screen.findByText('下载报告')).toBeInTheDocument();
     expect(screen.queryByText(/Blocked URL/i)).not.toBeInTheDocument();
@@ -342,7 +338,9 @@ describe('MarkdownRenderer', () => {
       />
     );
 
-    await waitFor(() => expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(3));
+    await waitFor(() =>
+      expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(3)
+    );
     expect(container).toHaveTextContent('\\(literal\\)');
   });
 

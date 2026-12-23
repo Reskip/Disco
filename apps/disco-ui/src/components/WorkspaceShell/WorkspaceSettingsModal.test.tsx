@@ -1,5 +1,5 @@
 import type { CodexModelCatalog, DiscoClient, TokenPricingRate, User } from '@disco-live/client';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import { LocaleProvider } from '../../contexts/LocaleContext';
@@ -213,15 +213,17 @@ describe('WorkspaceSettingsModal', () => {
       </AntApp>
     );
 
-    expect(screen.getByRole('tab', { name: /个人资料/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /模型与思考/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /界面/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /账号与安全/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Codex 连接/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /家庭账号/ })).toBeInTheDocument();
+    const tabs = screen.getAllByRole('tab');
+    const tab = (label: string) => {
+      const matching = tabs.filter((element) => element.textContent?.includes(label));
+      expect(matching).toHaveLength(1);
+      expect(matching[0]).toHaveAccessibleName(new RegExp(label));
+      return matching[0]!;
+    };
+    for (const label of ['个人资料', '界面', '家庭账号']) tab(label);
     expect(screen.getByRole('combobox', { name: '设置页面' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: /模型与思考/ }));
+    fireEvent.click(tab('模型与思考'));
     await waitFor(() =>
       expect(screen.getByTestId('default-model-value')).toHaveTextContent('gpt-5.6-sol')
     );
@@ -231,13 +233,13 @@ describe('WorkspaceSettingsModal', () => {
       screen.getByText('仅用于之后新建的对话。已有对话可在输入区单独调整。')
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: /账号与安全/ }));
+    fireEvent.click(tab('账号与安全'));
     expect(screen.getByLabelText('新密码')).toBeDisabled();
     expect(screen.queryByText('共享 Codex 连接')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '编辑登录密码' }));
     expect(screen.getByLabelText('新密码')).toBeEnabled();
 
-    fireEvent.click(screen.getByRole('tab', { name: /Codex 连接/ }));
+    fireEvent.click(tab('Codex 连接'));
     expect(await screen.findByText('共享 Codex 连接')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '设备码登录' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '导入 auth.json' })).toBeInTheDocument();
@@ -253,6 +255,7 @@ describe('WorkspaceSettingsModal', () => {
         <LocaleProvider>
           <WorkspaceSettingsModal
             open
+            initialTab="security"
             currentUser={ADMIN}
             users={[ADMIN]}
             onClose={onClose}
@@ -263,20 +266,21 @@ describe('WorkspaceSettingsModal', () => {
       </AntApp>
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: /账号与安全/ }));
-    fireEvent.click(screen.getByRole('button', { name: '编辑登录密码' }));
+    fireEvent.click(await screen.findByLabelText('编辑登录密码'));
     fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'new-password-123' } });
     fireEvent.change(screen.getByLabelText('确认新密码'), {
       target: { value: 'new-password-123' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '更新密码' }));
-    fireEvent.click(await screen.findByRole('button', { name: '确认更新' }));
+    fireEvent.click(screen.getByText('更新密码'));
+    expect(onUpdateUser).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText('确认更新'));
 
-    await waitFor(() =>
-      expect(onUpdateUser).toHaveBeenCalledWith('admin-1', { password: 'new-password-123' })
-    );
+    await waitFor(() => expect(onLogout).toHaveBeenCalledTimes(1));
+    expect(onUpdateUser).toHaveBeenCalledExactlyOnceWith('admin-1', {
+      password: 'new-password-123',
+    });
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onLogout).toHaveBeenCalledTimes(1);
+    expect(onUpdateUser).toHaveBeenCalledBefore(onLogout);
   });
 
   it('展示两种来源的技能，并允许超级管理员启停可用技能', async () => {
@@ -346,7 +350,7 @@ describe('WorkspaceSettingsModal', () => {
                 description: '只属于指定智能体',
                 source: 'agent-generated',
                 source_detail: '智能体 · 轨迹',
-                agent: { id:'agent-1',name:'轨迹',capabilityId:'cap-1' },
+                agent: { id: 'agent-1', name: '轨迹', capabilityId: 'cap-1' },
                 available: true,
                 enabled: true,
                 lifecycle: {
@@ -384,7 +388,7 @@ describe('WorkspaceSettingsModal', () => {
         <LocaleProvider>
           <WorkspaceSettingsModal
             open
-            currentUser={{...ADMIN,role:'superadmin'}}
+            currentUser={{ ...ADMIN, role: 'superadmin' }}
             users={[ADMIN]}
             client={client}
             onClose={() => {}}
@@ -399,45 +403,79 @@ describe('WorkspaceSettingsModal', () => {
     expect(screen.getAllByText('Codex 官方同步').length).toBeGreaterThan(0);
     expect(screen.getAllByText('账号通用').length).toBeGreaterThan(0);
     expect(screen.getByText('agent-private-helper')).toBeInTheDocument();
-    expect(screen.getByRole('switch',{name:'启用 agent-private-helper · 轨迹'})).toBeEnabled();
+    expect(screen.getByRole('switch', { name: '启用 agent-private-helper · 轨迹' })).toBeEnabled();
     expect(screen.getByRole('switch', { name: '启用 browser' })).toBeDisabled();
 
-    const documentsRow = screen
-      .getAllByText('documents')
-      .find((element) => element.tagName.toLowerCase() === 'strong')
-      ?.closest('button');
-    expect(documentsRow).not.toBeNull();
-    fireEvent.click(documentsRow as HTMLButtonElement);
-    expect(document.querySelector('.disco-skill-manager-shell')).toHaveClass('is-mobile-detail');
+    const list = screen.getByLabelText('技能列表', { selector: 'ul' });
+    const shell = list.closest('.disco-skill-manager-shell');
+    const row = within(list).getByText('documents', { selector: 'strong' }).closest('button');
+    expect(row).toBeInTheDocument();
+    fireEvent.click(row as HTMLButtonElement);
+    await waitFor(() => expect(shell).toHaveClass('is-mobile-detail'));
     fireEvent.click(screen.getByLabelText('返回技能列表'));
-    expect(document.querySelector('.disco-skill-manager-shell')).toHaveClass('is-mobile-list');
+    expect(shell).toHaveClass('is-mobile-list');
 
     fireEvent.click(screen.getByRole('switch', { name: '启用 documents' }));
     await waitFor(() => expect(patch).toHaveBeenCalledWith('skill_documents', { enabled: false }));
   });
 
-  it('普通管理员只看到自己的技能及智能体归属，能直接切换专属技能',async()=>{
+  it('普通管理员只看到自己的技能及智能体归属，能直接切换专属技能', async () => {
     let enabled = true;
-    const patch = vi.fn(async()=>{enabled=false;});
-    const client = {service:(path:string)=>{
-      if (path==='codex-skills') return {find: async()=>[
-        {id:'cap1',name:'运动',source:'agent-generated',agent:{id:'a1',name:'教练',capabilityId:'cap1'},source_detail:'智能体 · 教练',available:true,enabled},
-        {id:'hidden',name:'官方测试',source:'codex-sync',available:true,enabled:true}
-      ]};
-      if (path==='agent-capabilities') return {patch};
-      if (path==='users') return {get:async()=>ADMIN};
-      return {find:async()=>[]};
-    }} as unknown as DiscoClient;
-    render(<AntApp><LocaleProvider><WorkspaceSettingsModal open currentUser={ADMIN} users={[ADMIN]} client={client}
-      onClose={()=>{}} onUpdateUser={vi.fn(async()=>{})}/></LocaleProvider></AntApp>);
-    fireEvent.click(screen.getByRole('tab',{name:/技能管理/}));
-    const button=await screen.findByRole('switch',{name:'启用 运动 · 教练'});
+    const patch = vi.fn(async () => {
+      enabled = false;
+    });
+    const client = {
+      service: (path: string) => {
+        if (path === 'codex-skills')
+          return {
+            find: async () => [
+              {
+                id: 'cap1',
+                name: '运动',
+                source: 'agent-generated',
+                agent: { id: 'a1', name: '教练', capabilityId: 'cap1' },
+                source_detail: '智能体 · 教练',
+                available: true,
+                enabled,
+              },
+              {
+                id: 'hidden',
+                name: '官方测试',
+                source: 'codex-sync',
+                available: true,
+                enabled: true,
+              },
+            ],
+          };
+        if (path === 'agent-capabilities') return { patch };
+        if (path === 'users') return { get: async () => ADMIN };
+        return { find: async () => [] };
+      },
+    } as unknown as DiscoClient;
+    render(
+      <AntApp>
+        <LocaleProvider>
+          <WorkspaceSettingsModal
+            open
+            currentUser={ADMIN}
+            users={[ADMIN]}
+            client={client}
+            onClose={() => {}}
+            onUpdateUser={vi.fn(async () => {})}
+          />
+        </LocaleProvider>
+      </AntApp>
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /技能管理/ }));
+    const button = await screen.findByRole('switch', { name: '启用 运动 · 教练' });
     expect(screen.queryByText('全部来源')).not.toBeInTheDocument();
     expect(screen.queryByText('官方测试')).not.toBeInTheDocument();
     expect(screen.queryByText('Codex 连接')).not.toBeInTheDocument();
     fireEvent.click(button);
-    await waitFor(()=>expect(patch).toHaveBeenCalledWith('cap1',{enabled:false},{query:{agent_id:'a1'}}));
-    await waitFor(()=>expect(button).not.toBeChecked());
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith('cap1', { enabled: false }, { query: { agent_id: 'a1' } })
+    );
+    await waitFor(() => expect(button).not.toBeChecked());
   });
   it('从后端真实注册目录只读展示运行能力，不维护第二份方法清单', async () => {
     const findRuntimeCapabilities = vi.fn(async () => ({

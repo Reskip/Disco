@@ -7,8 +7,8 @@
 import type { DiscoClient, Schedule, Session } from '@disco-live/client';
 import { Button, Drawer, Empty, Spin, Table, Tag } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
-import { NextScheduledRun } from './NextScheduledRun';
 import { getDiscoPortalContainer } from '@/utils/portalContainer';
+import { NextScheduledRun } from './NextScheduledRun';
 
 const RUNS_LIMIT = 20;
 

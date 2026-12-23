@@ -22,4 +22,3 @@ export function completionCallbackTaskId(sourceTaskId: TaskID, targetSessionId: 
 export function widgetAutoResumeTaskId(widgetId: MessageID): TaskID {
   return stableTaskId(widgetId, 'widget_auto_resume');
 }
-

@@ -500,9 +500,35 @@ export class MessagesRepository {
     return rows.map((r: MessageRow) => this.rowToMessage(r));
   }
 
-  /**
-   * Get all messages for a task (ordered by index)
-   */
+  // Read only possible tool markers, never hydrate long command output for a learning check.
+  async hasMemorySignal(taskId: TaskID, sessionId: SessionID): Promise<boolean> {
+    const marker = 'disco_agent_memory_save';
+    const rows = await select(this.db, { data: messages.data })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.task_id, taskId),
+          eq(messages.session_id, sessionId),
+          eq(messages.role, 'assistant'),
+          sql`cast(${messages.data} as text) like ${'%' + marker + '%'}`
+        )
+      )
+      .all();
+    return rows.some(({ data }: Pick<MessageRow, 'data'>) =>
+      (data as Pick<Message, 'tool_uses'>)?.tool_uses?.some((tool) => {
+        const name = tool.name.split('.').at(-1);
+        const args =
+          name === 'disco_execute_tool' && tool.input?.tool_name === marker
+            ? tool.input.arguments
+            : name === marker
+              ? tool.input
+              : null;
+        return !!args && typeof args === 'object' && 'taskId' in args && args.taskId === taskId;
+      })
+    );
+  }
+
+  /** Get all messages for a task (ordered by index). */
   async findByTaskId(taskId: TaskID): Promise<Message[]> {
     const rows = await select(this.db)
       .from(messages)

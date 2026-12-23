@@ -2,6 +2,7 @@ import { theme } from 'antd';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { getDaemonUrl } from '../../config/daemon';
 import { useOptionalTheme } from '../../contexts/ThemeContext';
+import { occurrenceKey } from '../../utils/occurrenceKey';
 import { type WikiConfig, wikiDocument } from './wikiDocument';
 
 type Layout = { height: number; rows: number[]; slots: number[] };
@@ -69,6 +70,7 @@ function Frame({
   const [layout, setLayout] = useState<Layout>();
   const sent = useRef(false);
   const hydrated = !!layout;
+  const paragraphKey = occurrenceKey();
   const transmit = () => {
     const child = frame.current?.contentWindow;
     if (sent.current || !child) return;
@@ -141,23 +143,22 @@ function Frame({
           visibility: layout ? 'visible' : 'hidden',
         }}
       />
-      {layout &&
-        layout.rows.map((top, i) => (
-          <div
-            key={i}
-            data-kw-paragraph={i}
-            aria-hidden="true"
-            style={{
-              position: 'absolute',
-              pointerEvents: 'none',
-              top,
-              height: Math.max(
-                1,
-                (layout.rows.slice(i + 1).find((y) => y > top) ?? layout.height) - top
-              ),
-            }}
-          />
-        ))}
+      {layout?.rows.map((top, i) => (
+        <div
+          key={paragraphKey(anchors[i])}
+          data-kw-paragraph={i}
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            pointerEvents: 'none',
+            top,
+            height: Math.max(
+              1,
+              (layout.rows.slice(i + 1).find((y) => y > top) ?? layout.height) - top
+            ),
+          }}
+        />
+      ))}
       {layout &&
         media.map(({ index, node }, i) => (
           <div

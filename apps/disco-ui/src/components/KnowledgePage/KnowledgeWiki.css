@@ -8,14 +8,15 @@
   overflow: hidden;
   color: var(--kw-ink);
   background: var(--kw-paper);
-  font-size: 15px;
-  line-height: 1.55;
+  font-family: var(--ant-font-family);
+  font-size: var(--ant-font-size);
+  line-height: var(--ant-line-height);
   overflow-wrap: anywhere;
 }
 .knowledge-wiki :where(.kw-domains, .kw-workspace) button:not([class*="ant-"]),
 .knowledge-wiki button.kw-home {
   font: inherit;
-  line-height: 1.45;
+  line-height: inherit;
   overflow-wrap: anywhere;
   color: inherit;
   text-align: left;
@@ -44,7 +45,7 @@
   background: var(--kw-rail);
   box-sizing: border-box;
   border-right: 1px solid var(--kw-line);
-  font-size: 15px;
+  font-size: var(--ant-font-size);
   color: var(--kw-ink);
 }
 .knowledge-wiki .kw-home,
@@ -128,7 +129,7 @@
   min-width: 120px;
   height: 40px;
   gap: 6px;
-  font-size: 15px;
+  font-size: var(--ant-font-size);
 }
 .knowledge-wiki .kw-head button.kw-control {
   display: inline-flex;
@@ -152,9 +153,9 @@
   scroll-padding-top: 14px;
 }
 .knowledge-wiki .kw-content > h1 {
-  font-size: clamp(25px, 2.1vw, 32px);
-  line-height: 1.35;
-  font-weight: 650;
+  font-size: var(--ant-font-size-heading-4);
+  line-height: 1.4;
+  font-weight: var(--ant-font-weight-strong);
   letter-spacing: 0.01em;
   margin: 0 0 26px;
 }
@@ -170,11 +171,11 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 19px;
-  font-weight: 600;
+  font-size: var(--ant-font-size-lg);
+  font-weight: var(--ant-font-weight-strong);
   margin: 0;
   padding-bottom: 13px;
-  line-height: 1.35;
+  line-height: var(--ant-line-height);
   border-bottom: 1px solid var(--kw-line);
 }
 .knowledge-wiki .kw-terms {
@@ -200,7 +201,7 @@
 .knowledge-wiki .kw-titles button[type="button"],
 .knowledge-wiki .kw-content button.kw-back {
   color: var(--kw-gold);
-  font-size: 16px;
+  font-size: var(--ant-font-size);
   padding-block: 3px;
   max-width: 100%;
 }
@@ -272,11 +273,9 @@
     font-size: 16px;
   }
   .knowledge-wiki .kw-content > h1 {
-    font-size: 24px;
     margin-bottom: 21px;
   }
   .knowledge-wiki .kw-domain > h2 {
-    font-size: 18px;
     padding-bottom: 10px;
   }
   .knowledge-wiki .kw-terms {
@@ -284,14 +283,8 @@
     gap: 10px;
     margin-top: 10px;
   }
-  .knowledge-wiki .kw-category {
-    font-size: 14px;
-  }
   .knowledge-wiki .kw-titles {
     gap: 3px 14px;
-  }
-  .knowledge-wiki .kw-titles button[type="button"] {
-    font-size: 15px;
   }
 }
 @container (max-width: 375px) {

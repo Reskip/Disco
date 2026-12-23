@@ -4,12 +4,7 @@ import { select } from '../db/database-wrapper';
 import { decryptApiKey } from '../db/encryption';
 import { SessionEnvSelectionRepository } from '../db/repositories/session-env-selections';
 import { users } from '../db/schema';
-import type {
-  AgenticToolName,
-  SessionID,
-  StoredAgenticTools,
-  UserID,
-} from '../types';
+import type { AgenticToolName, SessionID, StoredAgenticTools, UserID } from '../types';
 import { filterEnv } from './env-blocklist';
 import { normalizeStoredEnvMap, type StoredEnvVar } from './env-vars';
 

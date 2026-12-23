@@ -48,6 +48,39 @@ class SummaryFailure(ValueError):
         self.code = code
         self.diagnostic = diagnostic
 
+MODEL_ERRORS = {'model_not_found', 'unsupported_model', 'model_not_supported', 'model_retired',
+                'model_deprecated', 'model_decommissioned'}
+
+
+def unavailable(code, message):
+    if re.search(r'\b(?:quota|capacity|rate.limit|temporarily|unauthorized|aborted|cancelled)\b', str(message), re.I):
+        return False
+    return code in MODEL_ERRORS or bool(re.search(
+        r'\bmodel (?:[^\s]{1,90} )?(?:is (?:not (?:supported|available|found)|no longer (?:available|supported)|retired)|has been (?:retired|removed|deprecated)|does not exist)\b',
+        str(message), re.I))
+
+
+def model_plans():
+    return json.loads(os.environ.get('DISCO_BACKGROUND_MODELS') or '{}')
+
+
+def routed_request(plans, job, run, report):
+    plan = plans.get(job)
+    if plan is None:
+        return run(None)
+    while plan['models']:
+        model = plan['models'][0]
+        try:
+            return run(model)
+        except Exception as error:
+            if error_code(error) != 'SUMMARY_MODEL_UNAVAILABLE':
+                raise
+            failed = plan.setdefault('failed', [])
+            failed.append(plan['models'].pop(0))
+            report(dict(type='background_model', job=job, revision=plan['revision'], failed=list(failed)))
+    raise SummaryFailure('SUMMARY_MODEL_UNAVAILABLE', phase='configuration')
+
+
 def error_code(error: BaseException) -> str:
     seen = set()
     fallback = "SUMMARY_FAILED"
@@ -68,12 +101,14 @@ def error_code(error: BaseException) -> str:
         names = {base.__name__ for base in type(error).__mro__}
         if "CodexAuthError" in names: fallback = "SUMMARY_AUTH_REQUIRED"
         if isinstance(error, TimeoutError) or any("Timeout" in name for name in names): return "SUMMARY_TIMEOUT"
-        if code and code != "SUMMARY_NETWORK": return code
         status = getattr(error, "status_code", None)
         if status in (401, 403): return "SUMMARY_AUTH_REQUIRED"
         if status == 429: return "SUMMARY_RATE_LIMITED"
         if status in (408, 504): return "SUMMARY_TIMEOUT"
         if isinstance(status, int) and status >= 500: return "SUMMARY_SERVICE_UNAVAILABLE"
+        if kind in MODEL_ERRORS or unavailable(getattr(error, "code", None), str(error) if status in (400, 404, 410) else ""):
+            return "SUMMARY_MODEL_UNAVAILABLE"
+        if code and code != "SUMMARY_NETWORK": return code
         if names & {"ConnectionError", "ConnectError", "NetworkError", "TransportError", "ProtocolError", "APIConnectionError"}: return "SUMMARY_NETWORK"
         if code == "SUMMARY_NETWORK": fallback = code
         error = error.__cause__ or error.__context__
@@ -122,6 +157,8 @@ def checked_events(stream, counters=None, on_usage=None):
                     "authentication_error": "SUMMARY_AUTH_REQUIRED", "model_not_found": "SUMMARY_MODEL_UNAVAILABLE",
                     "context_length_exceeded": "SUMMARY_INPUT_TOO_LARGE", "content_filter": "SUMMARY_CONTENT_BLOCKED",
                 }.get(provider_code, "SUMMARY_SERVICE_UNAVAILABLE")
+                if code == "SUMMARY_SERVICE_UNAVAILABLE" and unavailable(provider_code, _field(error, 'message', '')):
+                    code = "SUMMARY_MODEL_UNAVAILABLE"
                 raise SummaryFailure(code, phase="stream")
             if kind == "response.incomplete":
                 reason = _field(_field(response, "incomplete_details"), "reason", "")
@@ -160,7 +197,12 @@ def checked_codex_responses(counters=None, *, cache_dir=None):
                      kwargs.get('stream') is not True):
             raise SummaryFailure('SUMMARY_CONFIGURATION', phase='configuration')
         kwargs['timeout'] = httpx.Timeout(None if wiki else 120, connect=15, write=30, pool=15)
-        result = original(client, *args, **kwargs)
+        try:
+            result = original(client, *args, **kwargs)
+        except Exception as error:
+            if error_code(error) == 'SUMMARY_MODEL_UNAVAILABLE':
+                raise SummaryFailure('SUMMARY_MODEL_UNAVAILABLE', phase='request') from error
+            raise
         # A terminal SSE event may be followed by a validation error. Persist
         # it before validation, independently of the regenerable content cache.
         usage = counters if wiki else dict(model=kwargs.get('model'))
@@ -283,7 +325,8 @@ class SummaryYield(Exception):
 def wiki_stage(system, raw_html=False):
     # Match only prompts defined by our worker, never content or model names
     # in transcripts. Unknown prompts stay on Sol.
-    if system == getattr(knowledge_editorial, 'DECIDE', None):
+    if system in (getattr(knowledge_editorial, 'DECIDE', None), getattr(knowledge_editorial, 'DIRECTORY', None),
+                  getattr(knowledge_editorial, 'ICONS', None)):
         return 'decide'
     if system == knowledge_editorial.GROUPING:
         return 'group'
@@ -319,6 +362,24 @@ def metered_request(counters, cache_dir, tombstone):
         counters['status'] = 'completed'
     except Exception as error:
         counters['status'] = error_code(error)
+        # Only fixed validation codes go into the owner-scoped usage log.
+        # Keys, field values and model text may all contain private material.
+        if (counters.get('operation') == 'directory' and counters['status'] == 'SUMMARY_FAILED'
+                and isinstance(error, (ValueError, TypeError, KeyError))):
+            counters['status'] = 'SUMMARY_FIELDS_INVALID'
+            counters['validation'] = {
+                'missing groups': 'missing_groups',
+                'missing chapters': 'missing_members',
+                'duplicate chapter': 'duplicate_member',
+                'invalid decision reference': 'invalid_reference',
+                'empty topic': 'empty_topic',
+                'duplicate topic': 'duplicate_topic',
+                'missing directory path': 'missing_path',
+                'invalid directory path': 'invalid_path',
+                'missing text': 'missing_text',
+                'question heading': 'question_heading',
+                'unsafe markup': 'unsafe_markup',
+            }.get(str(error), 'invalid_fields')
         raise
     finally:
         counters['elapsedMs'] = round((time.monotonic() - started) * 1000)
@@ -382,15 +443,24 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
         if on_progress: on_progress(value)
         return value
 
-    def complete(payload: dict, stage: str, completed: int, total: int, level: int = 0, *,
+    plans = model_plans() if wiki else {}
+    def complete(payload, stage, completed, total, level=0, **options):
+        route = wiki_stage(options.get('system', SYSTEM_PROMPT), options.get('raw_html', False)) if wiki else None
+        job = 'wikiDecision' if route in ('decide', 'group') else 'wikiWriting'
+        def run(model):
+            return attempt(payload, stage, completed, total, level, model=model, route=route, **options)
+        return routed_request(plans, job, run, lambda event: print(json.dumps(event), file=sys.stderr, flush=True))
+
+    def attempt(payload: dict, stage: str, completed: int, total: int, level: int = 0, *, model, route,
                  system=SYSTEM_PROMPT, validate=None, numbered=None, raw_html=False) -> dict:
         nonlocal completions
         if tombstone and tombstone.exists():
             raise SummaryFailure("CANCELLED", phase="cancel")
         if raw_html and (not wiki or not validate):
             raise SummaryFailure('SUMMARY_CONFIGURATION', phase='configuration')
-        route = wiki_stage(system, raw_html) if wiki else None
         settings = wiki_provider(provider, route) if wiki else provider
+        if model:
+            settings['model'] = model
         # The v3 numbered prompt contains its own extraction instructions.
         legacy_hint = numbered is not None and system != getattr(knowledge_editorial, 'EXTRACT_V3', None)
         prompt = system + (knowledge_editorial.LINE_HINT if legacy_hint else '')
@@ -410,7 +480,8 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
             cache_payload = (dict(original, vocabulary=[]) if system == knowledge_editorial.EXTRACT
                              else original)
         key = summary_cache_key(cache_payload, settings, instructions + (prompt if wiki or validate else ''))
-        cache_file = cache_dir / (key + ".json") if cache_dir else None
+        # The daemon persists accepted paths. Do not replay a path that failed geometry validation.
+        cache_file = cache_dir / (key + ".json") if cache_dir and (not wiki or editorial.get('kind') != 'icons') else None
         if cache_file and cache_file.is_file():
             try:
                 value = (parse_object if validate else parse_summary)(cache_file.read_text("utf-8"))
@@ -434,6 +505,8 @@ def summarize(content: str, configuration: dict, *, instructions: str = "", cach
         counters = dict(stage=route, model=settings['model'], effort=settings['reasoning_effort'],
                         promptHash=hashlib.sha256(prompt.encode('utf-8')).hexdigest(),
                         requestKey=key) if wiki else None
+        if wiki and editorial.get('kind') in ('directory', 'icons'):
+            counters['operation'] = editorial['kind']
         meter = metered_request(counters, cache_dir, tombstone) if wiki else contextlib.nullcontext()
         with meter, checked_codex_responses(counters, cache_dir=cache_dir):
             response = client.get_completion(messages=[

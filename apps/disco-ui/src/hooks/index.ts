@@ -6,9 +6,9 @@
 // biome-ignore lint/suspicious/noExplicitAny: Bridge type for FeathersJS event handler compatibility
 export type FeathersEventHandler = (...args: any[]) => void;
 
-export * from './useDiscoClient';
 export * from './useAuth';
 export * from './useAuthConfig';
+export * from './useDiscoClient';
 export * from './useIdentityGuardedAsync';
 export * from './useInitialLoaderPhase';
 export * from './useLocalStorage';

@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 /**
  * Executor Spawning Utility
  *
@@ -40,6 +41,7 @@ import {
   trackExecutorProcess,
   untrackExecutorProcess,
 } from '../executor-tracking.js';
+import { modelEnvironment, watchModelReports } from '../services/background-models.js';
 import { withResolvedConfig } from './build-resolved-config-slice.js';
 import { buildSandboxWrap, type SandboxRuntimePaths } from './sandbox-wrap.js';
 
@@ -511,14 +513,16 @@ function spawnExecutorLocal(payload: Record<string, unknown>, options: SpawnExec
     observeExitCallback(options.onExit, code, { mode: 'local' }, logPrefix);
   };
 
+  const reportModels = payload.command === 'prompt' && spawnCmd === cmd;
   const executorProcess = spawn(spawnCmd, spawnArgs, {
     cwd,
-    env: { ...spawnEnv },
-    stdio: ['pipe', 'inherit', 'inherit'], // stdin: pipe, stdout/stderr: inherit (show in daemon logs)
+    env: { ...spawnEnv, ...(reportModels ? modelEnvironment('command') : {}) },
+    stdio: reportModels ? ['pipe', 'inherit', 'inherit', 'ipc'] : ['pipe', 'inherit', 'inherit'],
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
 
+  if (reportModels) watchModelReports(executorProcess, 'command');
   const spawnReady = options.onSpawn?.(executorProcess, { mode: 'local' });
 
   executorProcess.on('error', (error) => {
@@ -935,8 +939,9 @@ export function startInteractiveExecutor(
     endInput: input.end,
   };
 
+  const decoder = new StringDecoder('utf8');
   child.stdout?.on('data', (chunk: Buffer) => {
-    const text = chunk.toString();
+    const text = decoder.write(chunk);
     stdout += text;
     lineBuffer += text;
     const lines = lineBuffer.split(/\r?\n/);
@@ -1116,13 +1121,22 @@ function runExecutorCommandLocal(
     let stderr = '';
     let settled = false;
 
+    const modelJob =
+      payload.command === 'codex.review-memory'
+        ? 'memory'
+        : payload.command === 'codex.generate-title'
+          ? 'title'
+          : payload.command === 'codex.lookup-token-pricing'
+            ? 'pricing'
+            : undefined;
     const child = spawn(cmd, args, {
       cwd,
-      env: { ...envWithDaemonUrl },
-      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...envWithDaemonUrl, ...(modelJob ? modelEnvironment(modelJob) : {}) },
+      stdio: modelJob ? ['pipe', 'pipe', 'pipe', 'ipc'] : ['pipe', 'pipe', 'pipe'],
       detached: false,
       windowsHide: true,
     });
+    if (modelJob) watchModelReports(child, modelJob);
 
     const timer = setTimeout(() => {
       if (settled) return;
@@ -1138,8 +1152,9 @@ function runExecutorCommandLocal(
       });
     }, timeoutMs);
 
+    const decoder = new StringDecoder('utf8');
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
+      stdout += decoder.write(chunk);
       if (!options.sensitiveOutput) logChunkedOutput(logPrefix, 'stdout', chunk);
     });
 
@@ -1236,8 +1251,9 @@ function runExecutorCommandWithTemplate(
       });
     }, timeoutMs);
 
+    const decoder = new StringDecoder('utf8');
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
+      stdout += decoder.write(chunk);
       if (!options.sensitiveOutput) logChunkedOutput(logPrefix, 'stdout', chunk);
     });
 

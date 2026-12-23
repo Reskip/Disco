@@ -16,6 +16,7 @@ function makeClient(
   const requestedServices: string[] = [];
   const listeners = new Map<string, Map<string, Listener[]>>();
   const ioListeners = new Map<string, Listener[]>();
+  const connection = { connected: true };
   const authListeners = new Set<Listener>();
 
   const service = (name: string) => {
@@ -58,6 +59,9 @@ function makeClient(
         if (event === 'authenticated') authListeners.delete(listener);
       },
       io: {
+        get connected() {
+          return connection.connected;
+        },
         on: (event: string, listener: Listener) =>
           ioListeners.set(event, [...(ioListeners.get(event) ?? []), listener]),
         off: (event: string, listener: Listener) =>
@@ -68,6 +72,7 @@ function makeClient(
       },
     } as never,
     requestedServices,
+    connection,
     authenticate: () => {
       for (const listener of authListeners) listener(undefined);
     },
@@ -82,10 +87,12 @@ function makeClient(
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 const runningSession = {
@@ -285,6 +292,65 @@ describe('useConversationData', () => {
     ]);
     act(() => emitService('agents', 'patched', { ...agent, archived: true }));
     expect(views.peekView('sidebar:agents')).toEqual([]);
+  });
+
+  it('keeps the sidebar across a wake and reloads only once after authentication', async () => {
+    views.setViewOwner('daemon', 'tenant', 'me');
+    const agent = { agent_id: 'a', created_by: 'me', display_name: '缓存' };
+    await views.writeView('sidebar:agents', [agent]);
+    const first = deferred<unknown[]>();
+    const next = deferred<unknown[]>();
+    const find = vi.fn().mockReturnValueOnce(first.promise).mockReturnValue(next.promise);
+    const overrides = {
+      get agents() {
+        return find();
+      },
+    };
+    const { client, emitIo, authenticate } = makeClient({}, overrides);
+    const showError = vi.fn();
+    const { result, unmount } = renderHook(() => useSidebarAgents(client, 'me', showError));
+    await act(async () => {
+      emitIo('disconnect');
+      first.reject(new Error('socket has been disconnected'));
+    });
+    expect(showError).not.toHaveBeenCalled();
+    act(() => emitIo('connect'));
+    expect(result.current[0]?.display_name).toBe('缓存');
+    expect(find).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      authenticate();
+      authenticate();
+      next.resolve([{ ...agent, display_name: '更新' }]);
+    });
+    expect(find).toHaveBeenCalledTimes(2);
+    expect(result.current[0]?.display_name).toBe('更新');
+    unmount();
+    emitIo('disconnect');
+    authenticate();
+    expect(find).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits offline, rejects stale results and surfaces current agent service errors', async () => {
+    const stale = deferred<unknown[]>();
+    const failure = deferred<unknown[]>();
+    const overrides = { agents: stale.promise };
+    const { client, emitIo, authenticate, connection } = makeClient({}, overrides);
+    connection.connected = false;
+    const showError = vi.fn();
+    const { result } = renderHook(() => useSidebarAgents(client, 'me', showError));
+    await act(async () => {
+      connection.connected = true;
+      authenticate();
+      emitIo('disconnect');
+      stale.resolve([{ agent_id: 'old', created_by: 'me' }]);
+    });
+    expect(result.current).toEqual([]);
+    overrides.agents = failure.promise;
+    await act(async () => {
+      authenticate();
+      failure.reject(new Error('权限不足'));
+    });
+    expect(showError).toHaveBeenCalledExactlyOnceWith('加载智能体失败：权限不足');
   });
 
   it('cold-loads only current conversation services', async () => {

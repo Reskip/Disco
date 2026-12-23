@@ -68,6 +68,37 @@ function details(second = true) {
   };
   return detail;
 }
+it('opens each original chapter within the same broad topic', () => {
+  const open = vi.fn();
+  const detail = details(false);
+  const directory = [
+    {
+      domain: '艺术',
+      section: '摄影',
+      articles: 1,
+      cases: 0,
+      links: [
+        {
+          id: 'first',
+          kind: 'article' as const,
+          title: '构图',
+          description: '安排主体与留白。',
+          chapters: [
+            { id: 'first', title: '取景' },
+            { id: 'article', title: '裁剪' },
+          ],
+        },
+      ],
+    },
+  ];
+  render(<EditionReader detail={detail} open={open} directory={directory} />);
+  expect(screen.getByRole('heading', { name: '构图' })).toBeInTheDocument();
+  const nav = within(screen.getByRole('navigation', { name: '本篇章节' }));
+  expect(nav.getByText('裁剪').closest('button')).toHaveAttribute('aria-current', 'page');
+  fireEvent.click(nav.getByText('取景'));
+  expect(open).toHaveBeenCalledWith('first');
+});
+
 function reader(second = true) {
   return render(<EditionReader detail={details(second)} open={vi.fn()} />);
 }

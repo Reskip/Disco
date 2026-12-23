@@ -8,8 +8,8 @@
  * anywhere.
  */
 
-import type { MCPCatalogEntry } from '@disco/core/types';
 import { CheckCircleOutlined, LockOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import type { MCPCatalogEntry } from '@disco/core/types';
 import { Avatar, Card, Flex, Space, Tag, Tooltip, Typography, theme } from 'antd';
 import { memo } from 'react';
 import { capabilityLabel, connectStatus, entryTitle } from './catalogPresentation';

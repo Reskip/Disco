@@ -161,7 +161,8 @@ export class ToolRegistry {
   }
 
   count(audiences?: readonly ToolAudience[]): number {
-    return Array.from(this.tools.values()).filter(entry => this.isVisibleTo(entry, audiences)).length;
+    return Array.from(this.tools.values()).filter((entry) => this.isVisibleTo(entry, audiences))
+      .length;
   }
 
   /** Stable content fingerprint used to invalidate cached capability snapshots. */
@@ -171,7 +172,7 @@ export class ToolRegistry {
 
   /** Normalized callable Disco methods for the cross-provider runtime catalog. */
   toRuntimeCapabilities(): RuntimeCapabilityDefinition[] {
-    return Array.from(this.tools.values()).map(entry => ({
+    return Array.from(this.tools.values()).map((entry) => ({
       id: `disco-mcp:${entry.name}`,
       name: entry.name,
       provider: 'disco-mcp',
@@ -229,8 +230,8 @@ export class ToolRegistry {
   /** Names that must have request-local handlers for the selected audience. */
   listDispatchableNames(audiences: readonly ToolAudience[]): string[] {
     return [...this.tools.values()]
-      .filter(entry => !ALWAYS_VISIBLE.has(entry.name) && this.isVisibleTo(entry, audiences))
-      .map(entry => entry.name)
+      .filter((entry) => !ALWAYS_VISIBLE.has(entry.name) && this.isVisibleTo(entry, audiences))
+      .map((entry) => entry.name)
       .sort((left, right) => left.localeCompare(right, 'en'));
   }
 
@@ -254,20 +255,20 @@ export class ToolRegistry {
     const domains: DomainInfo[] = [];
     for (const [domain, entries] of grouped) {
       const domainGovernance = this.domains.get(domain);
-      if (!domainGovernance) throw new Error(`Missing governance metadata for MCP domain ${domain}`);
-      const audienceSet = new Set(entries.flatMap(entry => entry.governance.audiences));
-      const outputSet = new Set(entries.flatMap(entry => entry.governance.outputKinds));
-      const dependencySet = new Set(entries.flatMap(entry => entry.governance.dependencies));
-      const ownershipSet = new Set(entries.map(entry => entry.governance.ownership));
-      const lifecycleSet = new Set(entries.map(entry => entry.governance.lifecycle));
+      if (!domainGovernance)
+        throw new Error(`Missing governance metadata for MCP domain ${domain}`);
+      const audienceSet = new Set(entries.flatMap((entry) => entry.governance.audiences));
+      const outputSet = new Set(entries.flatMap((entry) => entry.governance.outputKinds));
+      const dependencySet = new Set(entries.flatMap((entry) => entry.governance.dependencies));
+      const ownershipSet = new Set(entries.map((entry) => entry.governance.ownership));
+      const lifecycleSet = new Set(entries.map((entry) => entry.governance.lifecycle));
       domains.push({
         domain,
         description: domainGovernance.description,
         count: entries.length,
         provider: 'disco-mcp',
         audiences: [...audienceSet].sort(),
-        ownership:
-          ownershipSet.size === 1 ? [...ownershipSet][0]! : 'context-dependent',
+        ownership: ownershipSet.size === 1 ? [...ownershipSet][0]! : 'context-dependent',
         outputKinds: [...outputSet].sort(),
         lifecycle: lifecycleSet.size === 1 ? [...lifecycleSet][0]! : 'managed',
         dependencies: [...dependencySet].sort(),
@@ -278,7 +279,7 @@ export class ToolRegistry {
 
   private isVisibleTo(entry: ToolEntry, audiences?: readonly ToolAudience[]): boolean {
     if (!audiences || audiences.length === 0) return true;
-    return entry.governance.audiences.some(audience => audiences.includes(audience));
+    return entry.governance.audiences.some((audience) => audiences.includes(audience));
   }
 
   /** Apply domain and annotation filters, returning matching entries. */
@@ -286,17 +287,17 @@ export class ToolRegistry {
     let entries = Array.from(this.tools.values());
 
     if (options?.audiences?.length) {
-      entries = entries.filter(entry => this.isVisibleTo(entry, options.audiences));
+      entries = entries.filter((entry) => this.isVisibleTo(entry, options.audiences));
     }
 
     if (options?.domain) {
-      entries = entries.filter(e => e.domain === options.domain);
+      entries = entries.filter((e) => e.domain === options.domain);
     }
     if (options?.readOnly !== undefined) {
-      entries = entries.filter(e => e.annotations?.readOnlyHint === options.readOnly);
+      entries = entries.filter((e) => e.annotations?.readOnlyHint === options.readOnly);
     }
     if (options?.destructive !== undefined) {
-      entries = entries.filter(e => e.annotations?.destructiveHint === options.destructive);
+      entries = entries.filter((e) => e.annotations?.destructiveHint === options.destructive);
     }
 
     return entries;
@@ -315,7 +316,7 @@ export class ToolRegistry {
     const terms = query
       .toLowerCase()
       .split(/\s+/)
-      .filter(t => t.length > 0);
+      .filter((t) => t.length > 0);
 
     const scored: Array<{ entry: ToolEntry; score: number }> = [];
 
@@ -339,12 +340,12 @@ export class ToolRegistry {
     }
 
     scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, maxResults).map(s => s.entry);
+    return scored.slice(0, maxResults).map((s) => s.entry);
   }
 
   /** Convert entries to summary format (list detail level). */
   static toSummaries(entries: ToolEntry[]): ToolSummary[] {
-    return entries.map(e => ({
+    return entries.map((e) => ({
       name: e.name,
       description: e.description,
       domain: e.domain,

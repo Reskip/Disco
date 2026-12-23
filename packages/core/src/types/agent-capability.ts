@@ -3,7 +3,51 @@ import type { AgentID } from './id';
 
 export type AgentCapabilityKind = 'profile' | 'memory' | 'skill';
 
+export interface MemoryChange {
+  id: string;
+  at: string;
+}
+
+export interface AgentMemoryView {
+  brief?: string;
+  body: string;
+  scope: string;
+  expiresAt?: string;
+  revision: string;
+  undo?: MemoryChange;
+}
+
+export interface MemoryDecision {
+  /** Stable capability id, never a path supplied by the model. */
+  id: string;
+  brief?: string;
+  action: 'revise' | 'merge' | 'remove' | 'withdraw' | 'disable';
+  absorb?: string[];
+  content?: string;
+  topic?: string;
+  scope?: string;
+  reason: string;
+  quote?: string;
+  sensitive?: boolean;
+}
+
+export interface ProfileSource {
+  id: string;
+  /** Omit only when the whole rule belongs to the profile. */
+  remaining?: string;
+  topic?: string;
+}
+
+export interface AgentProfileView {
+  field: 'identity' | 'responsibilities' | 'soul';
+  body: string;
+  summary?: string;
+  revision: string;
+}
+
 export interface AgentCapabilityEntry {
+  profile?: AgentProfileView;
+  memory?: AgentMemoryView;
   id: string;
   agent_id: AgentID;
   kind: AgentCapabilityKind;
@@ -21,7 +65,12 @@ export interface AgentCapabilityEntry {
 export interface AgentCapabilityPatch {
   enabled?: boolean;
   content?: string;
-  action?: 'uninstall';
+  action?: 'uninstall' | 'undo';
+  revision?: string;
+  changeId?: string;
+  scope?: string;
+  topic?: string;
+  expiresAt?: string | null;
   confirmation?: string;
 }
 
@@ -29,9 +78,15 @@ export interface AgentMemoryUpsertInput {
   kind: 'memory';
   topic: string;
   content: string;
-  operation?: 'append' | 'replace';
-  source?: 'user-explicit' | 'agent-inference';
-  confidence?: number;
+  operation?: 'replace';
+  target_id?: string;
+  fingerprint?: string;
+  scope?: string;
+  expires_at?: string;
+  quote?: string;
+  taskId?: string;
+  reason?: string;
+  sensitive?: boolean;
   source_session_id?: string | null;
   /** Reject replacing a topic changed since it was inspected. */
   expected_updated_at?: string;

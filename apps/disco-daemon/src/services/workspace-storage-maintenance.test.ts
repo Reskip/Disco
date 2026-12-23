@@ -50,17 +50,12 @@ dbTest(
     const worker = new WorkspaceStorageMaintenance(db as never, {});
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(Date.now() + 8 * 86400_000));
-    worker.start();
-    try {
-      await worker.runOnce();
-      for (const file of files) expect(await readFile(file, 'utf8')).toBe('intermediate');
-      await tasks.update(task.task_id, { status: TaskStatus.COMPLETED });
-      await worker.runOnce();
-      await expect(readFile(files[0]!)).rejects.toMatchObject({ code: 'ENOENT' });
-      expect(await readFile(files[1]!, 'utf8')).toBe('intermediate');
-    } finally {
-      await worker.stop();
-    }
+    await worker.runOnce();
+    for (const file of files) expect(await readFile(file, 'utf8')).toBe('intermediate');
+    await tasks.update(task.task_id, { status: TaskStatus.COMPLETED });
+    await worker.runOnce();
+    await expect(readFile(files[0]!)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(files[1]!, 'utf8')).toBe('intermediate');
   }
 );
 
@@ -73,12 +68,7 @@ dbTest(
       { execution: { executor_command_template: 'remote-executor' } },
     ]) {
       const worker = new WorkspaceStorageMaintenance(db as never, config);
-      worker.start();
-      try {
-        await worker.runOnce();
-      } finally {
-        await worker.stop();
-      }
+      await worker.runOnce();
     }
   }
 );

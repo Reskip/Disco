@@ -1,11 +1,11 @@
 import { Readable } from 'node:stream';
-import type { AgentID, SessionID, TenantID, UploadOwner, UserID } from '@disco/core/types';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
+import type { AgentID, SessionID, TenantID, UploadOwner, UserID } from '@disco/core/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MetadataUploadStagingStore } from './metadata-upload-staging-store.js';
 import { parseS3UploadLocation, S3UploadStagingStore } from './s3-upload-staging-store.js';

@@ -13,8 +13,8 @@ import {
   eq,
   generateId,
   insert,
-  select,
   SessionRepository,
+  select,
   sessions,
   tasks,
   taskUsageLedger,
@@ -311,6 +311,70 @@ describe('LeaderboardService permanent accounting lifecycle', () => {
     }
   );
 
+  dbTest(
+    'splits cumulative usage at the requested local midnight, including DST and partial hours',
+    async ({ db }) => {
+      await seedUser(db, 'local', 'Local', 'local@example.test');
+      const service = new LeaderboardService(db);
+      const query = { timeSource: 'samples', groupBy: '', bucket: 'day', sortBy: 'tokens' };
+      const times = [
+        '2026-03-08T04:59:59Z',
+        '2026-03-08T05:00:00Z',
+        '2026-03-09T03:59:59Z',
+        '2026-03-09T04:00:00Z',
+        '2026-12-22T15:59:59Z',
+        '2026-12-22T16:00:00Z',
+        '2026-12-22T18:29:59Z',
+        '2026-12-22T18:30:00Z',
+      ];
+      for (let i = 0; i < times.length; i += 2) {
+        const start = new Date(times[i]);
+        await insert(db, taskUsageLedger)
+          .values({
+            task_id: i === 6 ? 'hc:india' : 'usage-' + i,
+            session_id: 'thread',
+            user_id: 'local',
+            agentic_tool: 'codex',
+            task_created_at: start,
+            task_completed_at: new Date(times[i + 1]),
+            recorded_at: start,
+            updated_at: start,
+            input_tokens: 10,
+            output_tokens: 0,
+            total_tokens: 10,
+            token_usage_samples: times.slice(i, i + 2).map((observedAt, j) => ({
+              observedAt,
+              inputTokens: j ? 10 : 3,
+              outputTokens: 0,
+              totalTokens: j ? 10 : 3,
+            })),
+          })
+          .run();
+      }
+      const buckets = async (timeZone?: string, startDate?: string) =>
+        (await service.find({ query: { ...query, timeZone, startDate } })).data.map((row) => [
+          row.bucket,
+          row.totalTokens,
+        ]);
+      expect((await buckets('Asia/Shanghai')).slice(-2)).toEqual([
+        ['2026-12-22', 3],
+        ['2026-12-23', 17],
+      ]);
+      expect(await buckets('Asia/Shanghai', times[5])).toEqual([['2026-12-23', 17]]);
+      expect((await buckets('Asia/Kolkata')).slice(-2)).toEqual([
+        ['2026-12-22', 13],
+        ['2026-12-23', 7],
+      ]);
+      expect((await buckets('America/New_York')).slice(0, 3)).toEqual([
+        ['2026-03-07', 3],
+        ['2026-03-08', 10],
+        ['2026-03-09', 7],
+      ]);
+      expect((await buckets()).at(-1)).toEqual(['2026-12-22T00:00:00.000Z', 20]);
+      await expect(buckets('Unknown/Timezone')).rejects.toThrow('Invalid timeZone');
+    }
+  );
+
   dbTest('counts host Codex usage without inventing Disco tasks or sessions', async ({ db }) => {
     const now = new Date(BASE_TS);
     await seedUser(db, 'local', 'Local', 'local@example.test');
@@ -530,51 +594,98 @@ describe('LeaderboardService metrics', () => {
 // ---------------------------------------------------------------------------
 
 describe('LeaderboardService bucketing', () => {
-  dbTest('background usage only follows the linked scheduled session', async ({db})=>{
-    await seedUser(db,'test-user','owner','owner@example.test');
-    for(const [sessionId,inputTokens] of [['ad-hoc',72],['scheduled',14]] as const){
-      await seedSession(db,{sessionId,tool:'codex'});
-      await seedTask(db,{sessionId,inputTokens,outputTokens:0,model:'gpt-6.1-sol',createdBy:'test-user',createdAt:tsAt({})});
-    }
-    await update(db,sessions).set({is_scheduled:true}).where(eq(sessions.session_id,'scheduled')).run();
-    const result=await new LeaderboardService(db).find({
-      query:{groupBy:'',userId:'test-user',timeSource:'samples',bucket:'30s',sortBy:'tokens'}
-    });
-    expect(result.data).toMatchObject([{totalTokens:86,knowledgeTokens:14}]);
-  });
-  dbTest('retention keeps sampled and unsampled scheduled usage in the same buckets', async ({ db }) => {
+  dbTest('background usage only follows the linked scheduled session', async ({ db }) => {
     await seedUser(db, 'test-user', 'owner', 'owner@example.test');
-    const repo = new SessionRepository(db);
-    const manualId = generateId();
-    const scheduledId = generateId();
-    for (const sessionId of [manualId, scheduledId]) {
+    for (const [sessionId, inputTokens] of [
+      ['ad-hoc', 72],
+      ['scheduled', 14],
+    ] as const) {
       await seedSession(db, { sessionId, tool: 'codex' });
-      const observed = tsAt({}).getTime();
-      for (const sampled of [false, true]) {
-        await seedTask(db, {
-          sessionId,
-          createdBy: 'test-user',
-          createdAt: tsAt({}),
-          model: 'gpt-6.1-sol',
-          inputTokens: 17,
-          outputTokens: 3,
-          tokenUsageSamples: sampled ? [
-            { observedAt: new Date(observed).toISOString(), inputTokens: 6, outputTokens: 0, totalTokens: 6 },
-            { observedAt: new Date(observed + 45000).toISOString(), inputTokens: 17, outputTokens: 3, totalTokens: 20 },
-          ] : undefined,
-        });
-      }
+      await seedTask(db, {
+        sessionId,
+        inputTokens,
+        outputTokens: 0,
+        model: 'gpt-6.1-sol',
+        createdBy: 'test-user',
+        createdAt: tsAt({}),
+      });
     }
-    await update(db, sessions).set({ is_scheduled: true }).where(eq(sessions.session_id, scheduledId)).run();
-    const read = () => new LeaderboardService(db).find({
-      query: {groupBy: '', userId: 'test-user', timeSource: 'samples', bucket: '30s', sortBy: 'tokens'},
+    await update(db, sessions)
+      .set({ is_scheduled: true })
+      .where(eq(sessions.session_id, 'scheduled'))
+      .run();
+    const result = await new LeaderboardService(db).find({
+      query: {
+        groupBy: '',
+        userId: 'test-user',
+        timeSource: 'samples',
+        bucket: '30s',
+        sortBy: 'tokens',
+      },
     });
-    const before = await read();
-    expect(before.data).toMatchObject([{totalTokens:52,knowledgeTokens:26},{totalTokens:28,knowledgeTokens:14}]);
-    await repo.delete(scheduledId);
-    await repo.delete(manualId);
-    expect((await read()).data).toEqual(before.data);
+    expect(result.data).toMatchObject([{ totalTokens: 86, knowledgeTokens: 14 }]);
   });
+  dbTest(
+    'retention keeps sampled and unsampled scheduled usage in the same buckets',
+    async ({ db }) => {
+      await seedUser(db, 'test-user', 'owner', 'owner@example.test');
+      const repo = new SessionRepository(db);
+      const manualId = generateId();
+      const scheduledId = generateId();
+      for (const sessionId of [manualId, scheduledId]) {
+        await seedSession(db, { sessionId, tool: 'codex' });
+        const observed = tsAt({}).getTime();
+        for (const sampled of [false, true]) {
+          await seedTask(db, {
+            sessionId,
+            createdBy: 'test-user',
+            createdAt: tsAt({}),
+            model: 'gpt-6.1-sol',
+            inputTokens: 17,
+            outputTokens: 3,
+            tokenUsageSamples: sampled
+              ? [
+                  {
+                    observedAt: new Date(observed).toISOString(),
+                    inputTokens: 6,
+                    outputTokens: 0,
+                    totalTokens: 6,
+                  },
+                  {
+                    observedAt: new Date(observed + 45000).toISOString(),
+                    inputTokens: 17,
+                    outputTokens: 3,
+                    totalTokens: 20,
+                  },
+                ]
+              : undefined,
+          });
+        }
+      }
+      await update(db, sessions)
+        .set({ is_scheduled: true })
+        .where(eq(sessions.session_id, scheduledId))
+        .run();
+      const read = () =>
+        new LeaderboardService(db).find({
+          query: {
+            groupBy: '',
+            userId: 'test-user',
+            timeSource: 'samples',
+            bucket: '30s',
+            sortBy: 'tokens',
+          },
+        });
+      const before = await read();
+      expect(before.data).toMatchObject([
+        { totalTokens: 52, knowledgeTokens: 26 },
+        { totalTokens: 28, knowledgeTokens: 14 },
+      ]);
+      await repo.delete(scheduledId);
+      await repo.delete(manualId);
+      expect((await read()).data).toEqual(before.data);
+    }
+  );
 
   dbTest('bucket: "30s" merges tasks inside each half-minute window', async ({ db }) => {
     const { aliceId, claudeSessionId } = await seedCanonicalDataset(db);

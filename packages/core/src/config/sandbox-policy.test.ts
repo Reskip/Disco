@@ -63,11 +63,14 @@ describe('resolveBwrapArgs — shared home', () => {
 
   it('falls back to the current cwd when it is not a managed Disco workspace', () => {
     const external = '/srv/family-project';
-    const args = resolveBwrapArgs({}, {
-      ...CTX,
-      workspacePath: external,
-      userWorkspaceRoot: undefined,
-    });
+    const args = resolveBwrapArgs(
+      {},
+      {
+        ...CTX,
+        workspacePath: external,
+        userWorkspaceRoot: undefined,
+      }
+    );
     expect(hasTriple(args, '--bind', external, external)).toBe(true);
     expect(hasPair(args, '--chdir', external)).toBe(true);
   });
@@ -107,9 +110,7 @@ describe('resolveBwrapArgs — shared home', () => {
   });
 
   it('rejects root or relative workspace grants', () => {
-    expect(() => resolveBwrapArgs({}, { ...CTX, workspacePath: '/' })).toThrow(
-      /workspacePath/i
-    );
+    expect(() => resolveBwrapArgs({}, { ...CTX, workspacePath: '/' })).toThrow(/workspacePath/i);
     expect(() => resolveBwrapArgs({}, { ...CTX, userWorkspaceRoot: 'relative/user' })).toThrow(
       /userWorkspaceRoot/i
     );

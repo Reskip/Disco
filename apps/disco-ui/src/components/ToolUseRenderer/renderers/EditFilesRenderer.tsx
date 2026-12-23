@@ -110,7 +110,7 @@ export const EditFilesRenderer: React.FC<ToolRendererProps> = ({ input, result }
               <Typography.Text
                 code
                 style={{
-                  fontSize: token.fontSizeSM - 1,
+                  fontSize: token.fontSizeSM,
                   minWidth: 0,
                   flex: '1 1 auto',
                   overflow: 'hidden',

@@ -4,10 +4,11 @@
  * Delegated execution requires an explicit persistent-per-user home guarantee.
  * Sandbox auth is routed to the same per-user store mounted for sessions.
  */
+
+import { join, resolve } from 'node:path';
 import { loadConfigSync, resolveEffectiveConfig } from '@disco/core/config';
 import { type TenantScopedDatabase, UsersRepository } from '@disco/core/db';
 import type { UserID } from '@disco/core/types';
-import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@disco/core/config', async (importOriginal) => {
@@ -27,10 +28,7 @@ vi.mock('@disco/core/db', async (importOriginal) => {
   };
 });
 
-import {
-  resolveCodexCredentialRoute,
-  usesServerSharedCodexAuth,
-} from './codex-auth-shared.js';
+import { resolveCodexCredentialRoute, usesServerSharedCodexAuth } from './codex-auth-shared.js';
 
 const loadConfigSyncMock = vi.mocked(loadConfigSync);
 const resolveEffectiveConfigMock = vi.mocked(resolveEffectiveConfig);

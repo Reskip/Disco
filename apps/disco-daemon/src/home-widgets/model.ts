@@ -6,26 +6,31 @@ import type { KnowledgeOwner } from '@disco/core/types';
 import { openVikingAccountId } from '../knowledge/openviking.js';
 import { readKnowledgeConfig } from '../knowledge/runtime.js';
 import { recordModelUsage } from '../knowledge/usage.js';
+import { modelEnvironment, modelPlan, receiveModelReport } from '../services/background-models.js';
 import { checkSize, WidgetError } from './schema.js';
 
 // Reuse the installed, operator-owned, tool-free subscription bridge. No shell,
 // workspace file access, credential tool or wiki job is granted to the model.
-export const widgetModel = 'gpt-6.1-sol';
+export const widgetModel = () => modelPlan('widget').models[0];
 const bridge = `
 import json,runpy,sys
 sys.path.insert(0,sys.argv[2])
 mod=runpy.run_path(sys.argv[1])
 from openviking_cli.utils.config.vlm_config import VLMConfig
 payload=json.load(sys.stdin)
-settings=dict(provider='openai-codex', max_retries=0, max_concurrent=1,model='${widgetModel}',reasoning_effort='high')
-usage=dict(model=settings['model'],effort=settings['reasoning_effort'])
-result=None
-try:
+reports=[]
+usage={}
+def run(model):
+    settings=dict(provider='openai-codex', max_retries=0, max_concurrent=1,model=model,reasoning_effort='high')
+    usage.clear()
+    usage.update(model=model,effort=settings['reasoning_effort'])
     with mod['checked_codex_responses'](usage):
-        result=VLMConfig(**settings).get_completion(messages=payload)
+        return VLMConfig(**settings).get_completion(messages=payload)
+try:
+    result=mod['routed_request'](mod['model_plans'](),'widget',run,reports.append)
 except Exception:
-    pass
-print(json.dumps(dict(text=result,usage=usage),ensure_ascii=False))
+    result=None
+print(json.dumps(dict(text=result,usage=usage,report=reports[-1] if reports else None),ensure_ascii=False))
 `;
 const active = new Set<string>();
 export async function modelText(
@@ -60,6 +65,7 @@ export async function modelText(
           stdio: ['pipe', 'pipe', 'ignore'],
           env: {
             ...process.env,
+            ...modelEnvironment('widget'),
             ...(settings.codexAuthFile
               ? { OPENVIKING_CODEX_BOOTSTRAP_PATH: settings.codexAuthFile }
               : {}),
@@ -83,7 +89,8 @@ export async function modelText(
       );
       child.stdin.end(JSON.stringify(input));
     });
-    const { text, usage } = JSON.parse(raw);
+    const { text, usage, report } = JSON.parse(raw);
+    if (report) receiveModelReport(report, 'widget');
     if (usage?.inputTokens !== undefined && usage.outputTokens !== undefined) {
       const recorded = await recordModelUsage(
         db,

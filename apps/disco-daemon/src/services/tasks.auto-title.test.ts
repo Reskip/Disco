@@ -1,5 +1,7 @@
+import { runWithTenantContext } from '@disco/core/db';
 import { type Session, type Task, TaskStatus } from '@disco/core/types';
 import { describe, expect, it, vi } from 'vitest';
+import { AgentLearningWorker, registerAgentLearning } from './agent-learning.js';
 import { TasksService } from './tasks';
 
 const sessionId = '018f0000-0000-7000-8000-000000000101';
@@ -117,9 +119,34 @@ function statusPatchCall(sessionsPatch: ReturnType<typeof vi.fn>) {
 }
 
 describe('TasksService auto-title', () => {
+  it('commits the reply, releases the queue and returns without waiting for a stalled learning handoff', async () => {
+    const { service, session } = makeService({
+      session: { agent_id: 'agent' as Session['agent_id'], title: 'existing' },
+    });
+    const app = Reflect.get(service, 'app');
+    registerAgentLearning(app, {} as never, {} as never);
+    const worker = vi.spyOn(AgentLearningWorker.prototype, 'enqueue');
+    let finish!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    worker.mockImplementation(() => blocked);
+    try {
+      await runWithTenantContext('default', async () => {
+        await service.patch(taskId, { status: TaskStatus.COMPLETED });
+        expect(session.ready_for_prompt).toBe(true);
+        expect(session.status).toBe('idle');
+        expect(app.service('sessions').triggerQueueProcessing).toHaveBeenCalled();
+      });
+      await vi.waitFor(() => expect(worker).toHaveBeenCalledOnce());
+    } finally {
+      finish();
+      worker.mockRestore();
+    }
+  });
   it.each([TaskStatus.QUEUED, TaskStatus.RUNNING])(
     'auto-titles an untitled session when a %s task is created',
-    async status => {
+    async (status) => {
       const { service, sessionsPatch } = makeService({ session: { title: undefined } });
 
       await service.create(makeTask({ status }), { provider: 'rest' });
@@ -277,7 +304,7 @@ describe('TasksService auto-title', () => {
 
   it.each([TaskStatus.FAILED, TaskStatus.STOPPED])(
     'keeps the create-time title when execution ends %s',
-    async status => {
+    async (status) => {
       const { service, sessionsPatch, session } = makeService({
         session: { title: undefined },
       });
@@ -289,7 +316,9 @@ describe('TasksService auto-title', () => {
       });
 
       expect(session.title).toBe(DERIVED_TITLE);
-      expect(sessionsPatch.mock.calls.filter(call => call[1]?.title !== undefined)).toHaveLength(1);
+      expect(sessionsPatch.mock.calls.filter((call) => call[1]?.title !== undefined)).toHaveLength(
+        1
+      );
     }
   );
 });

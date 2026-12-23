@@ -9,7 +9,7 @@
  */
 
 import { TOOL_API_KEY_NAMES } from '@disco/agentic-tools';
-import { type DiscoConfig, type ApiKeyName, resolveApiKey } from '@disco/core/config';
+import { type ApiKeyName, type DiscoConfig, resolveApiKey } from '@disco/core/config';
 import { runWithTenantDatabaseScope, type TenantScopeAwareDatabase } from '@disco/core/db';
 import { type Application, BadRequest, Forbidden, NotAuthenticated } from '@disco/core/feathers';
 import type {

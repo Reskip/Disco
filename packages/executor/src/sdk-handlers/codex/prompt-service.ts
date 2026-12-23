@@ -1,3 +1,4 @@
+import { backgroundRequest } from './background-request.js';
 /**
  * Codex Prompt Service
  *
@@ -35,7 +36,6 @@ import {
 } from '@disco/core';
 import {
   prepareDiscoAgentRuntimeContext,
-  readDiscoAgentLearningStatus,
   writeDiscoAgentPreloadFailure,
 } from '@disco/core/agent-runtime';
 import { loadManagedAgenticToolSdk } from '@disco/core/agentic-integrations';
@@ -81,7 +81,7 @@ import type { TokenUsage } from '../../types/token-usage.js';
 import type { PermissionMode, SessionID, TaskID, UserID } from '../../types.js';
 import { resolveContextUserId } from '../base/context-user.js';
 import type { TasksService } from '../base/index.js';
-import { buildAgentLearningInstruction, withAgentLearningReview } from './agent-learning.js';
+import { buildAgentLearningInstruction } from './agent-learning.js';
 import { forkCodexThreadViaAppServer } from './app-server-client.js';
 import {
   CodexAppServerThread,
@@ -296,6 +296,29 @@ function parsePublicationPayload(value: unknown): UploadPromptAttachment[] {
   });
 }
 
+// These Disco methods post the visible message in the daemon before returning.
+// An empty model reply is expected after a successful handoff to the user.
+function deliveredInteraction(tool: CompletedToolUse): boolean {
+  if (tool.status !== 'completed' || !tool.name.startsWith('disco.')) return false;
+  const name =
+    tool.name === 'disco.' + DISCO_MCP_METHOD_NAMES.execute
+      ? tool.input.tool_name
+      : tool.name.slice('disco.'.length);
+  const form = name === 'disco_widgets_request_env_vars';
+  if (!form && name !== 'disco_widget_confirm' && name !== DISCO_MCP_METHOD_NAMES.askQuestions)
+    return false;
+  return parsedOutputValues(tool.output).some((value) => {
+    if (!value || typeof value !== 'object' || !('status' in value)) return false;
+    if (name === 'disco_widget_confirm') return value.status === 'waiting_for_user';
+    return (
+      'widget_id' in value &&
+      typeof value.widget_id === 'string' &&
+      !!value.widget_id &&
+      value.status === (form ? 'requested' : 'waiting_for_user')
+    );
+  });
+}
+
 function isExplicitPublicationToolUse(toolUse: CompletedToolUse): boolean {
   const operation = toolUse.name.split('.').at(-1);
   return (
@@ -385,13 +408,30 @@ function methodFailureIdentity(toolUse: CompletedToolUse): { key: string; displa
     typeof methodInput === 'object' &&
     'taskId' in methodInput &&
     typeof methodInput.taskId === 'string' &&
-    'phase' in methodInput &&
-    (methodInput.phase === 'inspect' || methodInput.phase === 'complete')
+    methodInput.taskId
   ) {
-    return {
-      key: `${DISCO_MCP_METHOD_NAMES.agentLearningReview}\u0000${methodInput.taskId}\u0000${methodInput.phase}`,
-      displayName: DISCO_MCP_METHOD_NAMES.agentLearningReview,
-    };
+    // A rejected call may have used "action" instead of "phase". Recognize
+    // the correction only for reporting, never accept it in the tool schema.
+    const failed = toolUse.status === 'failed' || toolUse.status === 'error';
+    const phase =
+      'phase' in methodInput
+        ? methodInput.phase
+        : failed && 'action' in methodInput
+          ? methodInput.action
+          : undefined;
+    if (phase === 'inspect' || phase === 'complete' || phase === 'recall') {
+      const cursor = phase !== 'complete' && 'cursor' in methodInput ? methodInput.cursor : 0;
+      return {
+        key: JSON.stringify([
+          DISCO_MCP_METHOD_NAMES.agentLearningReview,
+          methodInput.taskId,
+          phase,
+          phase === 'recall' && 'targetId' in methodInput ? methodInput.targetId : null,
+          cursor,
+        ]),
+        displayName: DISCO_MCP_METHOD_NAMES.agentLearningReview,
+      };
+    }
   }
   return {
     key: `${displayName}\u0000${JSON.stringify(methodInput)}`,
@@ -444,6 +484,16 @@ export function appendVerifiedToolOutcomeNotices(input: {
     excludedRefs: input.excludedAttachmentRefs,
   });
   const failures = unrecoveredMethodFailureNames(input.toolUses);
+  const memory = failures.indexOf(DISCO_MCP_METHOD_NAMES.agentLearningReview);
+  if (memory >= 0) {
+    failures.splice(memory, 1);
+    input.content.push({ type: 'text', text: '有部分记忆未能读取。' });
+  }
+  const marker = failures.indexOf(DISCO_MCP_METHOD_NAMES.agentMemorySave);
+  if (marker >= 0) {
+    failures.splice(marker, 1);
+    input.content.push({ type: 'text', text: '这次记忆更新请求未能登记。' });
+  }
   const preview = failures.indexOf('disco.disco_widget_preview');
   if (preview >= 0) {
     failures.splice(preview, 1);
@@ -577,8 +627,6 @@ export class CodexPromptService {
   private useNativeAuth: boolean;
   private instructionsFilePaths = new Map<SessionID, string>();
   private activeAppServerThreads = new Map<SessionID, CodexAppServerThread>();
-  private activeLearningReviews = new Set<SessionID>();
-  private steeredLearningReviews = new Set<SessionID>();
   private commandPurposeClassifiers = new Map<string, CommandPurposeClassifier>();
 
   /**
@@ -796,32 +844,34 @@ export class CodexPromptService {
         },
       })
     );
-    const thread = client.startThread({
-      model: 'gpt-5.6-luna',
-      modelReasoningEffort: 'low',
-      sandboxMode: 'read-only',
-      workingDirectory: os.tmpdir(),
-      skipGitRepoCheck: true,
-      approvalPolicy: 'never',
-      networkAccessEnabled: false,
-      webSearchMode: 'disabled',
-    });
     const abortController = new AbortController();
     const timeout = setTimeout(() => abortController.abort(), 12_000);
     try {
-      const result = await thread.run(
-        [
-          '把下面的命令概括成一个 4 到 16 个汉字的用户可见动作短语。',
-          '概括整条复合命令的主要目的，不要只写 PowerShell、Python、Get-Item 等执行器或偶然出现的子命令。',
-          '不要使用“正在”“已经”“已”等状态前缀，不要输出路径、随机 ID、引号或解释。',
-          `本地初步判断：${request.localLabel}`,
-          request.context ? `邻近上下文：${request.context}` : '',
-          `命令：${request.command}`,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-        { outputSchema: COMMAND_PURPOSE_OUTPUT_SCHEMA, signal: abortController.signal }
-      );
+      const result = await backgroundRequest('command', abortController.signal, (model) => {
+        const thread = client.startThread({
+          model,
+          modelReasoningEffort: 'low',
+          sandboxMode: 'read-only',
+          workingDirectory: os.tmpdir(),
+          skipGitRepoCheck: true,
+          approvalPolicy: 'never',
+          networkAccessEnabled: false,
+          webSearchMode: 'disabled',
+        });
+        return thread.run(
+          [
+            '把下面的命令概括成一个 4 到 16 个汉字的用户可见动作短语。',
+            '概括整条复合命令的主要目的，不要只写 PowerShell、Python、Get-Item 等执行器或偶然出现的子命令。',
+            '不要使用“正在”“已经”“已”等状态前缀，不要输出路径、随机 ID、引号或解释。',
+            `本地初步判断：${request.localLabel}`,
+            request.context ? `邻近上下文：${request.context}` : '',
+            `命令：${request.command}`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          { outputSchema: COMMAND_PURPOSE_OUTPUT_SCHEMA, signal: abortController.signal }
+        );
+      });
       const parsed = JSON.parse(result.finalResponse) as {
         label?: unknown;
         confidence?: unknown;
@@ -1597,61 +1647,6 @@ export class CodexPromptService {
     abortController?: AbortController,
     onActivity?: SdkActivityCallback
   ): AsyncGenerator<CodexStreamEvent> {
-    yield* withAgentLearningReview({
-      prompt,
-      taskId,
-      abortController,
-      stopped: () => this.stopRequested.has(sessionId),
-      onReviewStart: () => {
-        this.activeLearningReviews.add(sessionId);
-        this.steeredLearningReviews.delete(sessionId);
-      },
-      onReviewEnd: () => {
-        this.activeLearningReviews.delete(sessionId);
-        this.steeredLearningReviews.delete(sessionId);
-      },
-      wasReviewSteered: () => this.steeredLearningReviews.has(sessionId),
-      run: (text, controller) =>
-        this.promptSessionTurnStreaming(
-          sessionId,
-          text,
-          taskId,
-          permissionMode,
-          controller,
-          onActivity
-        ),
-      loadStatus: async () => {
-        const session = await this.sessionsRepo.findById(sessionId);
-        if (!session?.agent_id || !this.agentsRepo) return null;
-        const agent = await this.agentsRepo.findById(session.agent_id);
-        if (
-          !agent ||
-          agent.created_by !== session.created_by ||
-          agent.state !== 'ready' ||
-          agent.archived
-        )
-          return null;
-        const root =
-          session.working_directory && resolveDiscoUserWorkspaceRoot(session.working_directory);
-        if (
-          !root ||
-          !isPathInsideDiscoUserWorkspace(root, agent.workspace_path) ||
-          !isPathInsideDiscoUserWorkspace(agent.workspace_path, session.working_directory!)
-        )
-          return null;
-        return readDiscoAgentLearningStatus(agent.workspace_path);
-      },
-    });
-  }
-
-  private async *promptSessionTurnStreaming(
-    sessionId: SessionID,
-    prompt: string,
-    taskId?: TaskID,
-    permissionMode?: PermissionMode,
-    abortController?: AbortController,
-    onActivity?: SdkActivityCallback
-  ): AsyncGenerator<CodexStreamEvent> {
     // Get session to check for existing thread ID and working directory
     const session = await this.sessionsRepo.findById(sessionId);
     if (!session) {
@@ -1702,7 +1697,7 @@ export class CodexPromptService {
           sessionWorkspace: workingDirectory,
         }).content;
         if (taskId)
-          agentRuntimeContext += `\n本轮 taskId：${taskId}。有学习价值或复杂任务结束前，通过 ${DISCO_MCP_METHOD_NAMES.agentLearningReview} 的 complete 记录记忆与技能评估；需要纠正原文或集中整理时才先 inspect。用户要求只读或不要记录时跳过。\n`;
+          agentRuntimeContext += `\n本轮 taskId：${taskId}。只用于需要本轮标识的工具。记忆由后台在回复后整理。\n`;
       } catch (error) {
         try {
           writeDiscoAgentPreloadFailure(workingDirectory, error);
@@ -2087,7 +2082,7 @@ export class CodexPromptService {
         [key: string]: unknown;
       }> = [];
       let threadId = session.sdk_session_id || '';
-      const resolvedModel: string | undefined = session.model_config?.model || undefined;
+      const resolvedModel = sessionModel || undefined;
       let allToolUses: CompletedToolUse[] = [];
       let citationUploadRefs = new Set<string>();
       let citationStreamFilters = new Map<string, CodexFileCitationStreamFilter>();
@@ -2193,6 +2188,7 @@ export class CodexPromptService {
       const ensureVisibleCompletion = () => {
         if (
           hasVisibleAssistantText ||
+          allToolUses.some(deliveredInteraction) ||
           currentMessage.some(
             (block) =>
               (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) ||
@@ -2203,7 +2199,7 @@ export class CodexPromptService {
         }
         currentMessage.push({
           type: 'text',
-          text: '本次运行没有返回可展示的文字或媒体结果。会话仍可继续；这通常表示当前 Codex 运行环境没有提供请求所需的工具。',
+          text: '这次没有收到回复，请再试一次。',
         });
         hasVisibleAssistantText = true;
       };
@@ -2848,14 +2844,7 @@ export class CodexPromptService {
     const workingDirectory = path.resolve(session.working_directory);
     await fs.mkdir(workingDirectory, { recursive: true });
     const input = await this.buildTurnInput(sessionId, prompt, workingDirectory);
-    const reviewing = this.activeLearningReviews.has(sessionId);
-    if (reviewing) this.steeredLearningReviews.add(sessionId);
-    try {
-      await thread.steer(input);
-    } catch (error) {
-      if (reviewing) this.steeredLearningReviews.delete(sessionId);
-      throw error;
-    }
+    await thread.steer(input);
   }
 
   /**

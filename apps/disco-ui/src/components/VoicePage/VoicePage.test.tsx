@@ -200,6 +200,11 @@ describe('focused voice archive', () => {
       vi.mocked(voiceApi.control).mock.calls[1][2]
     );
   });
+  async function openRecordings() {
+    fireEvent.click(await screen.findByRole('tab', { name: '录音文件' }));
+    return within(screen.getByRole('tabpanel', { name: '录音文件' }));
+  }
+
   it('uses one daily scope for timeline and files, hiding recordings without text by default', async () => {
     render(<VoicePage mobile onGoHome={vi.fn()} />);
     await screen.findByText('当天还没有谈话');
@@ -252,15 +257,14 @@ describe('focused voice archive', () => {
         total: 3,
       });
     render(<VoicePage onGoHome={vi.fn()} />);
-    await screen.findByText('当天还没有谈话');
-    fireEvent.click(screen.getByRole('tab', { name: '录音文件' }));
-    await waitFor(() => expect(screen.getAllByRole('button', { name: '卧室' })).toHaveLength(1));
+    const files = await openRecordings();
+    expect(await files.findAllByRole('button', { name: '卧室' })).toHaveLength(1);
     expect(voiceApi.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ offset: 1, has_text: true }),
       expect.any(AbortSignal)
     );
-    expect(screen.queryByText('13:32 · 卧室')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '客厅' })).not.toBeInTheDocument();
+    expect(files.queryByText('13:32 · 卧室')).not.toBeInTheDocument();
+    expect(files.queryByRole('button', { name: '客厅' })).not.toBeInTheDocument();
   });
   it('opens each room with only its own recordings and keeps person marking inside the transcript', async () => {
     const row = (
@@ -301,9 +305,7 @@ describe('focused voice archive', () => {
       ],
     }));
     render(<VoicePage onGoHome={vi.fn()} />);
-    await screen.findByText('当天还没有谈话');
-    fireEvent.click(screen.getByRole('tab', { name: '录音文件' }));
-    const files = within(screen.getByRole('tabpanel', { name: '录音文件' }));
+    const files = await openRecordings();
     expect(await files.findByRole('button', { name: '卧室' })).toBeInTheDocument();
     expect(files.getByRole('button', { name: '客厅' })).toBeInTheDocument();
     expect(files.queryByRole('button', { name: '标注人物' })).not.toBeInTheDocument();
@@ -335,10 +337,11 @@ describe('focused voice archive', () => {
   }, 30_000);
   it('keeps people management and runtime details behind one entry without historical enrollment forms', async () => {
     render(<VoicePage onGoHome={vi.fn()} />);
-    await screen.findByText('当天还没有谈话');
+    const manage = screen.getByRole('button', { name: '管理语音档案' });
+    await waitFor(() => expect(manage).toBeEnabled());
     expect(voiceApi.speakers).toHaveBeenCalledOnce();
     expect(screen.queryByText('已标注人物')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '管理语音档案' }));
+    fireEvent.click(manage);
     expect(await screen.findByText('已标注人物')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '登记参考音频' })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '运行状态' })).toBeInTheDocument();

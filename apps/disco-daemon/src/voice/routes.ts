@@ -230,9 +230,8 @@ export function registerVoiceRoutes(input: {
         .catch(() => undefined)
         .then((model) => new VoiceSummaryService(runtime, model, authorizeSummary));
   input.app.set('voiceSummaryRuntime', {
-    start: () => {
-      void summaryReady.then((service) => service.start());
-    },
+    enabled: !!runtime.config,
+    tick: async () => (await summaryReady).tick(),
     stop: async () => {
       playbackSessions.clear();
       await (await summaryReady).stop();
@@ -243,9 +242,8 @@ export function registerVoiceRoutes(input: {
     .catch(() => undefined)
     .then((model) => new VoiceReviewService(runtime, model, authorizeSummary));
   input.app.set('voiceReviewRuntime', {
-    start: () => {
-      void reviewReady.then((service) => service.start());
-    },
+    enabled: !!runtime.config,
+    tick: async () => (await reviewReady).tick(),
     stop: async () => {
       await (await reviewReady).stop();
     },

@@ -1,0 +1,481 @@
+import { memoryField, memoryHash, memoryProvenance, parseMemory } from '@disco/core/agent-runtime';
+import { BadRequest } from '@disco/core/feathers';
+import type {
+  AgentCapabilityEntry,
+  AgentCapabilityPatch,
+  AgentMemoryUpsertInput,
+  AgentMemoryView,
+  MemoryDecision,
+} from '@disco/core/types';
+import {
+  evidenceBatch,
+  evidenceDelta,
+  evidenceHash,
+  orderedEvidence,
+} from '../knowledge/evidence-plan.js';
+
+export type Item = AgentCapabilityEntry & { memory: AgentMemoryView };
+export type Change = {
+  id: string;
+  reason: string;
+  at: string;
+  edits: { id: string; before: string; after: string; disable?: true }[];
+};
+export interface Journal {
+  history: Change[];
+  deleted: string[];
+  dismissed: string[];
+  writing?: Change[];
+  profileWrites?: Change['edits'];
+}
+
+export function key(text: string) {
+  return text.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+}
+function comparable(text: string) {
+  return text.trim().replace(/\r\n/gu, '\n');
+}
+// A matching substring alone could be inside a negation or an example.
+function directStatement(prompt: string, quote: string | undefined) {
+  if (!quote || /[?？]/u.test(quote)) return false;
+  const start = prompt.indexOf(quote);
+  if (start < 0) return false;
+  const before = prompt.slice(0, start).trimEnd();
+  const after = prompt.slice(start + quote.length).trimStart();
+  return (
+    (!before || /[。！？!]\s*$/u.test(before)) &&
+    (!after || /[。！!]$/u.test(quote) || /^[。！!]/u.test(after))
+  );
+}
+function title(value: string) {
+  if (!value.trim() || /[\r\n]/u.test(value)) throw new BadRequest('请填写简短的单行标题');
+  return value.trim();
+}
+function date(value?: string | null) {
+  if (!value) return;
+  if (!Number.isFinite(Date.parse(value))) throw new BadRequest('请填写有效的截止时间');
+  return new Date(value).toISOString();
+}
+export function formatRecord(options: {
+  item?: Item;
+  topic: string;
+  body: string;
+  scope: string;
+  expiresAt?: string | null;
+  brief?: string;
+  session?: string | null;
+  task?: string;
+  operation: string;
+  absorbed?: Item[];
+}) {
+  const { item, operation, task, session } = options;
+  const current = item?.content ?? '';
+  const oldUpdated = Date.parse(item?.updated_at ?? '');
+  const now = new Date(
+    Math.max(Date.now(), Number.isFinite(oldUpdated) ? oldUpdated + 1 : 0)
+  ).toISOString();
+  const topic = title(options.topic);
+  const body = comparable(options.body);
+  if (!body || body === '尚未记录。') throw new BadRequest('记忆正文不能为空');
+  if (/[\r\n]/u.test(options.scope)) throw new BadRequest('请简要填写适用范围');
+  const expiresAt = date(options.expiresAt);
+  const previous = memoryProvenance(current);
+  const provenance = [
+    ...previous,
+    ...evidenceDelta(
+      previous,
+      (options.absorbed ?? []).flatMap((entry) => memoryProvenance(entry.content)),
+      evidenceHash
+    ),
+  ];
+  provenance.push({
+    session_id: session ?? null,
+    task_id: task,
+    operation,
+    recorded_at: now,
+    content_hash: memoryHash(body),
+    from: options.absorbed?.map((x) => x.id),
+  });
+  const values = {
+    version: 2,
+    topic: JSON.stringify(topic),
+    status: 'active',
+    scope: JSON.stringify(options.scope.trim()),
+    created_at: memoryField(current, 'created_at') ?? now,
+    updated_at: now,
+    ...(expiresAt ? { expires_at: expiresAt } : {}),
+    ...(options.brief
+      ? { brief: JSON.stringify(options.brief.trim()), brief_for: memoryHash(body) }
+      : {}),
+    provenance: JSON.stringify(provenance),
+  };
+  const text = [
+    '---',
+    ...Object.entries(values).map(([name, value]) => name + ': ' + value),
+    '---',
+    '# ' + topic,
+    '',
+    body,
+    '',
+  ].join('\n');
+  return text;
+}
+export function change(reason: string, edits: Change['edits']): Change {
+  if (!reason?.trim() || !edits.length) throw new BadRequest('请说明本次整理的依据');
+  const id = evidenceHash(
+    orderedEvidence(edits).map((x) => {
+      if (x.disable || !x.after)
+        return [x.id, memoryHash(x.before), x.disable ? 'disable' : 'remove'];
+      const { topic, body, scope, brief, expiresAt } = parseMemory(x.after, '');
+      return [x.id, memoryHash(x.before), topic, body, scope, brief, expiresAt];
+    })
+  );
+  return { id, reason: reason.trim(), at: new Date().toISOString(), edits };
+}
+export function memoryItems(entries: AgentCapabilityEntry[]): Item[] {
+  return entries.filter((item): item is Item => item.kind === 'memory' && Boolean(item.memory));
+}
+function checkSummary(text: string) {
+  const paragraphs = text
+    .split(/\n+/u)
+    .map(key)
+    .filter((x) => x.length >= 12);
+  if (
+    new Set(paragraphs).size < paragraphs.length ||
+    (text.match(
+      /(?:^|[。！？\n])\s*(?:[-*·]\s*)?用户(?:又|还|曾|随后|再次)?(?:说|表示|提出|指出|要求|反馈|强调|明确)/gu
+    )?.length ?? 0) >= 2
+  )
+    throw new BadRequest('请合并重复表述，直接写现行做法、适用条件和例外。');
+}
+
+export function checkEntries(change: Change, entries: Item[], undo = false) {
+  for (const edit of change.edits) {
+    const item = entries.find((i) => i.id === edit.id);
+    if (!item || item.content !== (undo ? edit.after : edit.before) || !item.enabled)
+      throw new BadRequest('相关记忆已经改变、停用或到期，请刷新后重新核对。');
+  }
+}
+export function decorate(entries: AgentCapabilityEntry[], log: Journal) {
+  const items = memoryItems(entries);
+  for (const c of [...log.history].reverse()) {
+    const item = items.find((x) => x.id === c.edits[0]?.id);
+    if (!item || item.memory.undo) continue;
+    try {
+      checkEntries(c, items, true);
+    } catch {
+      continue;
+    }
+    item.memory.undo = { id: c.id, at: c.at };
+  }
+}
+
+export function manual(
+  item: Item,
+  patch: AgentCapabilityPatch,
+  log: Journal,
+  items: Item[]
+): Change | undefined {
+  if (patch.revision && patch.revision !== item.memory.revision)
+    throw new BadRequest('记忆已更新，请刷新后再编辑。');
+  if (patch.action) {
+    const selected = log.history.find((c) => c.id === patch.changeId && c.edits[0]?.id === item.id);
+    if (!selected || patch.action !== 'undo') throw new BadRequest('此项整理已失效，请刷新。');
+    checkEntries(selected, items, true);
+    log.history = log.history.filter((c) => c !== selected);
+    log.dismissed.push(selected.id);
+    return change(
+      '已撤销整理',
+      selected.edits.map((x) => ({ id: x.id, before: x.after, after: x.before }))
+    );
+  }
+  const m = item.memory;
+  const expiresAt = patch.expiresAt === undefined ? m.expiresAt : patch.expiresAt;
+  if (expiresAt && Date.parse(expiresAt) <= Date.now())
+    throw new BadRequest('请先修改或清除已过期的截止时间');
+  const body =
+    patch.content === undefined
+      ? m.body
+      : patch.content.startsWith('---\n')
+        ? parseMemory(patch.content, item.relative_path).body
+        : patch.content
+            .replace(/^# .+\r?\n/u, (heading) =>
+              heading.trim() === '# ' + item.name ? '' : heading
+            )
+            .trim();
+  const edited =
+    body !== m.body ||
+    (patch.scope !== undefined && patch.scope !== m.scope) ||
+    (patch.topic !== undefined && patch.topic !== item.name);
+  const after = formatRecord({
+    item,
+    topic: patch.topic ?? item.name,
+    body,
+    scope: patch.scope ?? m.scope,
+    brief: edited ? undefined : m.brief,
+    expiresAt,
+    operation: 'manual',
+  });
+  return change('手动修改', [{ id: item.id, before: item.content, after }]);
+}
+
+// Shift only the role. Any remaining user conditions stay active in the same record.
+export function planProfileMoves(
+  items: Item[],
+  from: import('@disco/core/types').ProfileSource[],
+  reason: string
+) {
+  return from.map(({ id, remaining, topic }) => {
+    const item = items.find((x) => x.id === id);
+    const m = item?.memory;
+    if (!item || !m || !item.enabled || m.expiresAt)
+      throw new BadRequest('仅能从启用且长期有效的记忆提取核心设定。');
+    const body = remaining?.trim();
+    if (remaining !== undefined && (!body || body === m.body))
+      throw new BadRequest('请提供拆分后的独立记忆，整条转入时省略剩余正文。');
+    if (body) checkSummary(body);
+    const name = body && topic ? topic.trim() : item.name;
+    const after = body
+      ? formatRecord({ item, topic: name, body, scope: m.scope, operation: 'profile' })
+      : '';
+    return change(reason, [{ id, before: item.content, after }]);
+  });
+}
+
+export function planDecisions(
+  items: Item[],
+  decisions: MemoryDecision[],
+  task: { id: string; session: string; prompt: string }
+) {
+  const consume = evidenceBatch(items, (x) => ({
+    scope: x.agent_id,
+    historical: !x.enabled,
+  }));
+  function take(id: string) {
+    const item = consume(id, items[0]?.agent_id);
+    if (!item) throw new BadRequest('只能整理本次核对过的有效记忆，不可重复选择。');
+    return item;
+  }
+  let skipped = 0;
+  const applied: Change[] = [];
+  for (const d of decisions) {
+    const primary = take(d.id);
+    const m = primary.memory;
+    const other = (d.absorb ?? []).map(take);
+    if (
+      !['merge', 'revise', 'remove', 'withdraw', 'disable'].includes(d.action) ||
+      (d.action === 'merge' && !other.length) ||
+      (other.length && d.action !== 'merge')
+    )
+      throw new BadRequest('请检查整理类型及归并对象');
+    const quote = d.quote?.trim();
+    if (quote && !task.prompt.includes(quote)) throw new BadRequest('当前用户消息未包含所引原文。');
+    // Older callers used withdraw for both operations. A pause must preserve
+    // the document, including when the caller selected the wrong verb.
+    const pause = /^(?:请|帮我|现在|请帮我)?(?:停用|暂停使用|暂时停用)/u.test(quote ?? '');
+    const withdrawal = d.action === 'withdraw' || d.action === 'disable';
+    if (withdrawal && !quote) throw new BadRequest('撤回须提供本轮用户原话。');
+    if (other.some((x) => x.memory.body !== m.body) && !d.content?.trim())
+      throw new BadRequest('不同正文归并时，请提供保留条件和例外的完整新正文。');
+    if (other.some((x) => x.memory.expiresAt !== m.expiresAt || x.memory.scope !== m.scope))
+      throw new BadRequest('适用范围或有效期不同的记忆需要分开保留。');
+    const retiring = d.action === 'remove' || withdrawal;
+    const body = comparable(d.content ?? m.body);
+    const topic = d.topic?.trim() ?? primary.name;
+    const scope = d.scope?.trim() ?? m.scope;
+    if (
+      !other.length &&
+      topic === primary.name &&
+      body === m.body &&
+      !retiring &&
+      scope === m.scope &&
+      (!d.brief || d.brief === m.brief)
+    )
+      continue;
+    const same = scope === m.scope && topic === primary.name;
+    const matchesCommand = Boolean(
+      quote &&
+        directStatement(task.prompt, quote) &&
+        (quote.includes(primary.name) || quote.includes(m.body)) &&
+        (!m.scope || quote.includes(m.scope))
+    );
+    // Only an unambiguous, whole command can take a rule out of service.
+    // Quoting part of a sentence could invert the meaning of a correction.
+    const subject = (quote ?? '').replace(/[。！!]$/u, '');
+    const target = subject.replace(
+      /^(?:请|帮我|现在|请帮我)?(?:撤回|取消|废止|忘掉|不再使用|停用|暂停使用|暂时停用)/u,
+      ''
+    );
+    const clearWithdrawal =
+      withdrawal &&
+      matchesCommand &&
+      (d.action !== 'disable' || pause) &&
+      body === m.body &&
+      target !== subject &&
+      (target === primary.name || target === primary.name + '规则' || target === m.body);
+    // Never turn a withdrawal into a positive rule or shorten away a condition.
+    const cancellation = target !== subject;
+    const unsafe =
+      d.sensitive ||
+      (quote && !directStatement(task.prompt, quote)) ||
+      (withdrawal ? !clearWithdrawal : cancellation) ||
+      (d.brief && !directStatement(body, d.brief)) ||
+      (retiring && (body !== m.body || !same)) ||
+      (body !== m.body && body.startsWith(m.body + '\n\n'));
+    if (unsafe) {
+      skipped++;
+      continue;
+    }
+    if (retiring) {
+      const before = primary.content;
+      applied.push(
+        change(d.reason, [
+          pause
+            ? { id: primary.id, before, after: before, disable: true }
+            : { id: primary.id, before, after: '' },
+        ])
+      );
+
+      continue;
+    }
+    if (body !== m.body) checkSummary(body);
+    const base = { task: task.id, session: task.session, operation: d.action };
+    const after = formatRecord({
+      ...base,
+      item: primary,
+      topic,
+      scope,
+      body,
+      expiresAt: m.expiresAt,
+      absorbed: other,
+      brief: d.brief ?? (body === m.body && same ? m.brief : undefined),
+    });
+    const edits = [
+      { id: primary.id, before: primary.content, after },
+      ...other.map((x) => ({
+        id: x.id,
+        before: x.content,
+        after: '',
+      })),
+    ];
+    applied.push(change(d.reason, edits));
+  }
+  return { applied, skipped };
+}
+
+export function planWrite(
+  items: Item[],
+  input: AgentMemoryUpsertInput,
+  log: Journal,
+  automated: boolean,
+  prompt: string
+) {
+  const topic = title(input.topic);
+  const scope = input.scope?.trim();
+  const incoming = comparable(input.content);
+  if (!incoming) throw new BadRequest('请核实记忆内容');
+  const quote = input.quote?.trim();
+  if (automated && quote && !directStatement(prompt, quote))
+    throw new BadRequest('请引用本轮用户消息中的明确要求。');
+  const named = items.filter((x) => key(x.name) === key(topic));
+  const exact = named.filter((x) => scope === undefined || key(x.memory.scope) === key(scope));
+  const selected = input.target_id ? items.find((x) => x.id === input.target_id) : exact[0];
+  if ((input.target_id && !selected) || (!input.target_id && exact.length > 1))
+    throw new BadRequest('请重新核对记忆编号和适用范围');
+  if (input.expected_updated_at !== undefined && input.expected_updated_at !== selected?.updated_at)
+    throw new BadRequest('Memory changed since it was inspected; read it again before replacing');
+  const sameBody = items.find(
+    (x) => x.memory.body === incoming && x.memory.scope === (scope ?? '')
+  );
+  if (
+    !selected &&
+    sameBody &&
+    sameBody.enabled &&
+    sameBody.memory.expiresAt === date(input.expires_at)
+  )
+    return { item: sameBody };
+  const base = {
+    session: input.source_session_id,
+    task: input.taskId,
+  };
+  if (!selected) {
+    if (automated) checkSummary(incoming);
+    if (automated && input.sensitive) throw new BadRequest('涉及权限或有歧义的新记忆未保存。');
+    if (
+      log.deleted.includes(memoryHash(key(topic))) ||
+      log.deleted.includes(memoryHash(incoming)) ||
+      named.some((x) => !x.enabled) ||
+      input.operation === 'replace' ||
+      sameBody
+    )
+      throw new BadRequest('不可自动重建已删除或停用的记忆。请先核对原条目。');
+    if (input.expires_at && !(Date.parse(input.expires_at) > Date.now()))
+      throw new BadRequest('新增记忆的截止时间必须在未来。');
+    if (automated && !input.reason?.trim())
+      throw new BadRequest('请说明已有记忆无法容纳新内容的原因。');
+    return {
+      topic,
+      newText: formatRecord({
+        ...base,
+        topic,
+        scope: scope ?? '',
+        body: incoming,
+        expiresAt: input.expires_at,
+        operation: 'create',
+      }),
+    };
+  }
+  const m = selected.memory;
+  if (!selected.enabled) {
+    if (!automated) return { item: selected };
+    throw new BadRequest('该记忆已停用，原文已保留。');
+  }
+  if (
+    m.scope !== (scope ?? m.scope) ||
+    (input.expires_at && date(input.expires_at) !== m.expiresAt)
+  )
+    throw new BadRequest('范围或有效期发生变化，请通过整理流程核对。');
+  const replace = input.operation === 'replace';
+  if (m.body === incoming || (!replace && m.body.split(/\n\s*\n/u).includes(incoming)))
+    return { item: selected };
+  if (
+    automated &&
+    (!replace ||
+      input.target_id !== selected.id ||
+      input.expected_updated_at !== selected.updated_at)
+  )
+    throw new BadRequest('请提交完整修订正文、原编号及 expectedUpdatedAt。不能直接追加段落。');
+  if (!replace) throw new BadRequest('更新已有记忆时请提交完整修订内容，不能直接追加段落。');
+  if (automated) {
+    const { applied } = planDecisions(
+      items,
+      [
+        {
+          id: selected.id,
+          action: 'revise',
+          content: incoming,
+          reason: input.reason ?? '更新记忆',
+          sensitive: input.sensitive,
+          quote,
+        },
+      ],
+      { id: input.taskId!, session: input.source_session_id!, prompt }
+    );
+    if (!applied.length) throw new BadRequest('未能核实完整修订内容，已保留原记忆。');
+    return { item: selected, edit: applied[0] };
+  }
+  const body = incoming;
+  const after = formatRecord({
+    ...base,
+    topic: selected.name,
+    body,
+    scope: m.scope,
+    item: selected,
+    expiresAt: m.expiresAt,
+    operation: 'replace',
+  });
+  const edit = change(input.reason ?? '更新记忆', [
+    { id: selected.id, before: selected.content, after },
+  ]);
+  return { item: selected, edit };
+}

@@ -47,11 +47,16 @@ vi.mock('./SessionPanelContent', () => ({
 }));
 
 vi.mock('../../hooks/useSharedReactiveSession', () => ({
-  useSharedReactiveSession: (_client: unknown, _sid: unknown, options: {
-    reactiveOptions: { taskHydration: string; messageView?: string };
-  }) => ({
+  useSharedReactiveSession: (
+    _client: unknown,
+    _sid: unknown,
+    options: {
+      reactiveOptions: { taskHydration: string; messageView?: string };
+    }
+  ) => ({
     handle: null,
-    state: options.reactiveOptions.taskHydration === 'eager' &&
+    state:
+      options.reactiveOptions.taskHydration === 'eager' &&
       options.reactiveOptions.messageView === 'conversation'
         ? reactiveMockState.state
         : { ...reactiveMockState.state, messagesByTask: new Map() },
@@ -180,10 +185,16 @@ describe('SessionPanel composer send', () => {
   });
 
   it('重开控件会话后，从聊天内容取到最新方案，普通回复带上所见方案的标识', async () => {
-    reactiveMockState.state.messagesByTask.set('first', [{
-      type: 'assistant', role: 'assistant', session_id: 'session-1', message_id: 'plan-1',
-      index: 5, metadata: { widget_plan: { name: '阅读' } },
-    }]);
+    reactiveMockState.state.messagesByTask.set('first', [
+      {
+        type: 'assistant',
+        role: 'assistant',
+        session_id: 'session-1',
+        message_id: 'plan-1',
+        index: 5,
+        metadata: { widget_plan: { name: '阅读' } },
+      },
+    ]);
     const onSendPrompt = vi.fn().mockResolvedValue(true);
     renderSessionPanel({
       onSendPrompt,

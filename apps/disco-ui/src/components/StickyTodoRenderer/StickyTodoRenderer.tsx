@@ -72,13 +72,13 @@ export function buildTaskPlanViewModel(
   if (!latestTodos) return null;
   const override = inProgressOverrideFor(taskStatus);
   const todos: RenderableTodoItem[] = override
-    ? latestTodos.map(todo =>
+    ? latestTodos.map((todo) =>
         todo.status === 'in_progress' ? { ...todo, status: override } : todo
       )
     : latestTodos;
-  const completedCount = todos.filter(todo => todo.status === 'completed').length;
-  const inProgressIndex = todos.findIndex(todo => todo.status === 'in_progress');
-  const firstOpenIndex = todos.findIndex(todo => todo.status !== 'completed');
+  const completedCount = todos.filter((todo) => todo.status === 'completed').length;
+  const inProgressIndex = todos.findIndex((todo) => todo.status === 'in_progress');
+  const firstOpenIndex = todos.findIndex((todo) => todo.status !== 'completed');
   const complete = completedCount === todos.length;
   const activeIndex =
     inProgressIndex >= 0 ? inProgressIndex : complete ? todos.length - 1 : firstOpenIndex;

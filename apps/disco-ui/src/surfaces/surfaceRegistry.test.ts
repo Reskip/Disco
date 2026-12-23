@@ -46,7 +46,6 @@ describe('surface route registry', () => {
       expect(routeStartsWorkspaceRuntime(path)).toBe(true);
     }
   );
-
 });
 
 describe('surface branding declarations', () => {

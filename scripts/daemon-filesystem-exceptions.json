@@ -13,7 +13,7 @@
         "id": "DAEMON-FS-HOST-USAGE-001",
         "symbol": "promises",
         "local": "fs",
-        "operation": "call:fs.lstat@startHostUsageSync#1"
+        "operation": "call:fs.lstat@registerHostUsageSync#1"
       }
     ]
   },
@@ -1085,27 +1085,6 @@
     "rationale": "Maintains fixed profile, memory, index, and capability files beneath the authorized agent workspace using bounded discovery and atomic managed writes.",
     "calls": [
       {
-        "id": "DAEMON-FS-CAP-206",
-        "symbol": "readFileSync",
-        "local": "readFileSync",
-        "operation": "call:readFileSync@readAgentCapabilitySettings#1",
-        "rationale": "Reads the per-agent capability enablement manifest from the selected owned agent directory."
-      },
-      {
-        "id": "DAEMON-FS-CAP-209",
-        "symbol": "existsSync",
-        "local": "existsSync",
-        "operation": "call:existsSync@visit#1",
-        "rationale": "Bounds recursive memory discovery to existing directories inside the selected agent workspace."
-      },
-      {
-        "id": "DAEMON-FS-CAP-210",
-        "symbol": "readdirSync",
-        "local": "readdirSync",
-        "operation": "call:readdirSync@visit#1",
-        "rationale": "Enumerates bounded markdown memory files in the selected agent workspace."
-      },
-      {
         "id": "DAEMON-FS-CAP-211",
         "symbol": "existsSync",
         "local": "existsSync",
@@ -1144,8 +1123,8 @@
         "id": "DAEMON-FS-CAP-218",
         "symbol": "rmSync",
         "local": "rmSync",
-        "operation": "call:rmSync@remove#1",
-        "rationale": "Deletes only a previously discovered removable self-generated skill directory after owner authorization."
+        "operation": "call:rmSync@finishWrites#1",
+        "rationale": "Unlinks one owned memory file resolved from discovery after verifying the journal ID and old content. Never accepts a model path or recursively deletes."
       },
       {
         "id": "DAEMON-FS-CAP-252",
@@ -1191,39 +1170,38 @@
       },
       {
         "id": "DAEMON-FS-CAP-259",
-        "symbol": "mkdirSync",
-        "local": "mkdirSync",
-        "operation": "call:mkdirSync@upsertAgentMemory#1"
+        "symbol": "existsSync",
+        "local": "existsSync",
+        "operation": "call:existsSync@readJournal#1",
+        "rationale": "Checks for the fixed memory change ledger in the owned agent workspace."
       },
       {
         "id": "DAEMON-FS-CAP-260",
         "symbol": "readFileSync",
         "local": "readFileSync",
-        "operation": "call:readFileSync@upsertAgentMemory#1"
+        "operation": "call:readFileSync@readJournal#1",
+        "rationale": "Reads revisions only from the fixed owned ledger, after refusing linked files."
       },
       {
         "id": "DAEMON-FS-CAP-261",
-        "symbol": "existsSync",
-        "local": "existsSync",
-        "operation": "call:existsSync@upsertAgentMemory#1"
+        "symbol": "lstatSync",
+        "local": "lstatSync",
+        "operation": "call:lstatSync@upsertAgentMemory#1",
+        "rationale": "Checks the normalized memory filename for collisions including broken links before creation."
       },
       {
         "id": "DAEMON-FS-CAP-262",
-        "symbol": "existsSync",
-        "local": "existsSync",
-        "operation": "call:existsSync@upsertAgentMemory#2"
-      },
-      {
-        "id": "DAEMON-FS-CAP-263",
-        "symbol": "readFileSync",
-        "local": "readFileSync",
-        "operation": "call:readFileSync@upsertAgentMemory#2"
+        "symbol": "lstatSync",
+        "local": "lstatSync",
+        "operation": "call:lstatSync@checkAgentFiles#1",
+        "rationale": "Rejects linked roots, manifests, and memory ledgers before scaffold or recovery."
       },
       {
         "id": "DAEMON-FS-CAP-264",
-        "symbol": "readFileSync",
-        "local": "readFileSync",
-        "operation": "call:readFileSync@renderMemoryIndex#1"
+        "symbol": "existsSync",
+        "local": "existsSync",
+        "operation": "call:existsSync@ensureAgentProfileScaffoldForWorkspace#1",
+        "rationale": "Only creates an absent agent memory index on scaffold. Managed writes refresh the index."
       },
       {
         "id": "DAEMON-FS-CAP-265",
@@ -1244,10 +1222,24 @@
         "operation": "call:readFileSync@ensureAgentProfileScaffoldForWorkspace#1"
       },
       {
+        "id": "DAEMON-FS-SERVICES-AGENT-CAPABILITIES-003",
+        "symbol": "lstatSync",
+        "local": "lstatSync",
+        "operation": "call:lstatSync@ensureAgentProfileScaffoldForWorkspace#1",
+        "rationale": "Rejects a non-file or link at the content-addressed migration destination in the owned memory directory."
+      },
+      {
+        "id": "DAEMON-FS-SERVICES-AGENT-CAPABILITIES-004",
+        "symbol": "readFileSync",
+        "local": "readFileSync",
+        "operation": "call:readFileSync@ensureAgentProfileScaffoldForWorkspace#2",
+        "rationale": "Verifies already imported preference content before retiring the old profile field on a retry."
+      },
+      {
         "id": "DAEMON-FS-CAP-268",
         "symbol": "readFileSync",
         "local": "readFileSync",
-        "operation": "call:readFileSync@updateProfileDocument#1"
+        "operation": "call:readFileSync@readProfile#1"
       }
     ]
   },
@@ -1370,13 +1362,21 @@
         "id": "DAEMON-FS-CAP-231",
         "symbol": "readFileSync",
         "local": "readFileSync",
-        "operation": "call:readFileSync@readCapabilitySettings#1"
+        "operation": "call:readFileSync@readAgentCapabilitySettings#1"
+      },
+      {
+        "id": "DAEMON-FS-CAP-294",
+        "symbol": "lstatSync",
+        "local": "lstatSync",
+        "operation": "call:lstatSync@memoryFiles#1",
+        "rationale": "Rejects a linked .disco parent before reading memory files."
       },
       {
         "id": "DAEMON-FS-CAP-232",
-        "symbol": "existsSync",
-        "local": "existsSync",
-        "operation": "call:existsSync@visit#1"
+        "symbol": "lstatSync",
+        "local": "lstatSync",
+        "operation": "call:lstatSync@visit#1",
+        "rationale": "Enumerates only ordinary directories within the workspace and skips links."
       },
       {
         "id": "DAEMON-FS-CAP-233",
@@ -1437,12 +1437,6 @@
         "symbol": "readFileSync",
         "local": "readFileSync",
         "operation": "call:readFileSync@prepareDiscoAgentRuntimeContext#1"
-      },
-      {
-        "id": "DAEMON-FS-CAP-243",
-        "symbol": "readFileSync",
-        "local": "readFileSync",
-        "operation": "call:readFileSync@prepareDiscoAgentRuntimeContext#2"
       }
     ]
   },
@@ -1820,7 +1814,7 @@
     "class": "A",
     "reviewTarget": null,
     "reviewDate": null,
-    "rationale": "Reads Markdown regular-file entries found within two levels of the fixed memory directory, then filters disabled and inactive documents. Workspace ownership remains the existing caller contract; arbitrary browser paths are not accepted.",
+    "rationale": "Reads Markdown regular-file entries found recursively below the fixed memory directory without following links, then filters disabled and inactive documents. Workspace ownership remains the existing caller contract; arbitrary browser paths are not accepted.",
     "calls": [
       {
         "id": "DAEMON-FS-KNOWLEDGE-REVIEW-001",

@@ -526,7 +526,7 @@ describe('knowledge source archives', () => {
 
   it.skipIf(
     process.platform !== 'win32' ||
-      parse(tmpdir()).root.toLowerCase() === parse(process.cwd()).root.toLowerCase()
+      parse(resolve(tmpdir())).root.toLowerCase() === parse(process.cwd()).root.toLowerCase()
   )('rejects an existing attachment on another Windows volume', async () => {
     const foreignRoot = await mkdtemp(join(process.cwd(), '.kb-cross-volume-'));
     if (!resolve(foreignRoot).startsWith(`${resolve(process.cwd())}\\.kb-cross-volume-`))

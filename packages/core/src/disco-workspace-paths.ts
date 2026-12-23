@@ -1,7 +1,10 @@
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 
 function safeDirectorySegment(value: string, label: string): string {
-  const normalized = value.trim().replace(/[^a-zA-Z0-9_-]/gu, '').toLowerCase();
+  const normalized = value
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/gu, '')
+    .toLowerCase();
   if (!normalized) throw new Error(`${label} cannot be represented as a workspace directory`);
   return normalized;
 }

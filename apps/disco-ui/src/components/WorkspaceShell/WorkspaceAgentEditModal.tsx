@@ -7,6 +7,7 @@ import {
   SmileOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
+import type { AgentCapabilityPatch } from '@disco/core/types';
 import type {
   Agent,
   AgentCapabilityEntry,
@@ -29,11 +30,13 @@ import {
   Typography,
   Upload,
 } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { getDiscoPortalContainer } from '@/utils/portalContainer';
 import { cropAvatarImage } from '../../utils/avatarImage';
 import { useThemedMessage } from '../../utils/message';
+import { MarkdownRenderer } from '../MarkdownRenderer';
 import { COMMON_AGENT_EMOJIS } from './agentEmojis';
+import { MemoryPanel } from './MemoryPanel';
 import './WorkspaceAgentEditModal.css';
 
 interface BasicFormValues {
@@ -54,55 +57,34 @@ const PROFILE_LABELS: Record<string, string> = {
   '.disco/IDENTITY.md': '身份',
   '.disco/RESPONSIBILITIES.md': '长期职责',
   '.disco/SOUL.md': '性格与原则',
-  '.disco/USER.md': '用户偏好',
 };
 
-const RESPONSIBILITY_SUMMARY_START = '<!-- disco:summary:start -->';
-const RESPONSIBILITY_SUMMARY_END = '<!-- disco:summary:end -->';
+const hints: Record<string, string> = {
+  identity: '说明智能体扮演的角色和定位。',
+  responsibilities: '补充长期分工和职责边界。名称与职责摘要可在基础资料里修改。',
+  soul: '说明智能体应怎样沟通、判断和做事。',
+};
 
-export function syncAgentIdentity(content: string, displayName: string): string {
-  const nextLine = `- 名称：${displayName}`;
-  if (/^- 名称：.*$/mu.test(content)) return content.replace(/^- 名称：.*$/mu, nextLine);
-  const heading = content.match(/^# .+$/mu);
-  if (!heading?.index && heading?.index !== 0) return `# 身份\n\n${nextLine}\n\n${content}`;
-  const insertAt = heading.index + heading[0].length;
-  return `${content.slice(0, insertAt)}\n\n${nextLine}${content.slice(insertAt)}`;
+function documentParts(entry: AgentCapabilityEntry | null) {
+  if (!entry) return { body: '', prefix: '' };
+  if (entry.profile) return { body: entry.profile.body, prefix: '' };
+  const prefix =
+    entry.kind === 'skill'
+      ? (entry.content.match(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)\s*/u)?.[0] ?? '')
+      : '';
+  const body = entry.content
+    .slice(prefix.length)
+    .replace(/<!--\s*disco:[\s\S]*?-->/gu, '')
+    .trim();
+  return { body, prefix };
 }
 
-export function syncAgentWorkspaceName(content: string, displayName: string): string {
-  if (/你是“[^”]*”/u.test(content)) return content.replace(/你是“[^”]*”/u, `你是“${displayName}”`);
-  return content;
-}
-
-export function syncAgentResponsibilitySummary(
-  content: string,
-  summary: string,
-  previousSummary?: string
-): string {
-  const normalizedSummary = summary.trim() || '根据用户后续指示维护自己的长期职责。';
-  const managedBlock = `${RESPONSIBILITY_SUMMARY_START}\n## 当前职责摘要\n\n${normalizedSummary}\n${RESPONSIBILITY_SUMMARY_END}`;
-  const managedExpression = new RegExp(
-    `${RESPONSIBILITY_SUMMARY_START.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?${RESPONSIBILITY_SUMMARY_END.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
-    'u'
-  );
-  if (managedExpression.test(content)) return content.replace(managedExpression, managedBlock);
-
-  const headingMatch = content.match(/^# .+$/mu);
-  const existingBody = headingMatch
-    ? content.slice((headingMatch.index ?? 0) + headingMatch[0].length).trim()
-    : content.trim();
-  const replaceableSummaries = new Set(
-    [previousSummary?.trim(), '根据用户后续指示维护自己的长期职责。'].filter(Boolean)
-  );
-  if (!existingBody || replaceableSummaries.has(existingBody)) {
-    return `# 长期职责\n\n${managedBlock}\n`;
-  }
-  if (!headingMatch) return `# 长期职责\n\n${managedBlock}\n\n${content.trim()}\n`;
-  const insertAt = (headingMatch.index ?? 0) + headingMatch[0].length;
-  return `${content.slice(0, insertAt)}\n\n${managedBlock}\n${content.slice(insertAt).replace(/^\s*/u, '\n')}`;
-}
+const skillHeading = /^#[ \t]+([^\r\n]+)(?:\r?\n|$)\s*/u;
 
 function entryLabel(entry: AgentCapabilityEntry): string {
+  if (entry.kind === 'skill') {
+    return documentParts(entry).body.match(skillHeading)?.[1]?.trim() || entry.name;
+  }
   return PROFILE_LABELS[entry.relative_path] || entry.name;
 }
 
@@ -126,7 +108,7 @@ function AgentDocumentManager({
   onRefresh: () => void;
   onPatch: (
     entry: AgentCapabilityEntry,
-    patch: { content?: string; enabled?: boolean },
+    patch: AgentCapabilityPatch,
     options?: { silent?: boolean }
   ) => Promise<boolean>;
   onDelete: (entry: AgentCapabilityEntry) => Promise<void>;
@@ -134,7 +116,12 @@ function AgentDocumentManager({
   const filtered = useMemo(() => entries.filter((entry) => entry.kind === kind), [entries, kind]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = filtered.find((entry) => entry.id === selectedId) ?? filtered[0] ?? null;
-  const [draft, setDraft] = useState(selected?.content ?? '');
+  const { body, prefix } = documentParts(selected);
+  const readingBody = selected?.kind === 'skill' ? body.replace(skillHeading, '') : body;
+  const profile = selected?.profile;
+  const [draft, setDraft] = useState(body);
+  const [revision, setRevision] = useState(profile?.revision);
+  const summaryLabel = profile?.field === 'identity' ? '智能体名称' : '职责摘要';
   const [editing, setEditing] = useState(false);
   const [mobileListOpen, setMobileListOpen] = useState(true);
 
@@ -143,9 +130,12 @@ function AgentDocumentManager({
   }, [selected, selectedId]);
 
   useEffect(() => {
-    setDraft(selected?.id ? (selected.content ?? '') : '');
-    setEditing(false);
-  }, [selected?.content, selected?.id]);
+    if (selected?.id !== selectedId || !editing) {
+      setDraft(body);
+      setRevision(profile?.revision);
+      if (selected?.id !== selectedId) setEditing(false);
+    }
+  }, [body, selected?.id, selectedId, editing, profile?.revision]);
 
   return (
     <div
@@ -156,13 +146,14 @@ function AgentDocumentManager({
       <aside className="disco-agent-document-list" aria-label={`${kind} 文件列表`}>
         <div className="disco-agent-document-list-head">
           <Typography.Text type="secondary">
-            {kind === 'profile' ? '核心资料' : kind === 'memory' ? '记忆文件' : '智能体技能'}
+            {kind === 'profile' ? '角色、分工与做事原则' : '智能体技能'}
           </Typography.Text>
           <Button
             type="text"
             size="small"
             aria-label="刷新智能体资料"
             icon={<ReloadOutlined />}
+            disabled={editing || loading || busyId !== null}
             onClick={onRefresh}
           />
         </div>
@@ -173,6 +164,7 @@ function AgentDocumentManager({
             filtered.map((entry) => (
               <button
                 key={entry.id}
+                disabled={editing || busyId !== null}
                 type="button"
                 className={entry.id === selected?.id ? 'is-active' : ''}
                 onClick={() => {
@@ -182,7 +174,11 @@ function AgentDocumentManager({
               >
                 <span>
                   <strong>{entryLabel(entry)}</strong>
-                  {entry.description && <small>{entry.description}</small>}
+                  <small>
+                    {entry.profile?.summary ||
+                      entry.description ||
+                      (entry.profile && hints[entry.profile.field])}
+                  </small>
                 </span>
                 {!entry.enabled && <em>停用</em>}
               </button>
@@ -199,23 +195,28 @@ function AgentDocumentManager({
                 aria-label="返回列表"
                 icon={<ArrowLeftOutlined />}
                 className="disco-agent-document-mobile-back"
+                disabled={editing}
                 onClick={() => setMobileListOpen(true)}
               >
                 返回列表
               </Button>
               <div className="disco-agent-document-title">
-                <Typography.Title level={5}>{entryLabel(selected)}</Typography.Title>
+                <Typography.Title level={4}>{entryLabel(selected)}</Typography.Title>
               </div>
               <div className="disco-agent-document-enable">
-                <span>{selected.enabled ? '参与后续任务' : '当前已停用'}</span>
+                <span>{selected.enabled ? '启用' : '停用'}</span>
                 <Switch
                   size="small"
-                  aria-label="参与后续任务"
+                  aria-label={`启用${entryLabel(selected)}`}
                   checked={selected.enabled}
                   loading={busyId === selected.id}
-                  disabled={busyId !== null}
+                  disabled={editing || busyId !== null}
                   onChange={(checked) =>
-                    void onPatch(selected, { enabled: checked }, { silent: true })
+                    void onPatch(
+                      selected,
+                      { enabled: checked, ...(profile && { revision: profile.revision }) },
+                      { silent: true }
+                    )
                   }
                 />
                 <Button
@@ -226,25 +227,56 @@ function AgentDocumentManager({
                   aria-hidden={editing}
                   tabIndex={editing ? -1 : 0}
                   className={editing ? 'disco-edit-trigger is-placeholder' : 'disco-edit-trigger'}
+                  disabled={loading || busyId !== null}
                   onClick={() => setEditing(true)}
                 >
                   编辑
                 </Button>
               </div>
             </header>
-            <Input.TextArea
-              aria-label={`${entryLabel(selected)}内容`}
-              value={draft}
-              readOnly={!editing}
-              onChange={(event) => setDraft(event.target.value)}
-              spellCheck={false}
-            />
+            {editing ? (
+              <div className="disco-document-draft">
+                {profile?.summary && (
+                  <div>
+                    <Typography.Text type="secondary">
+                      {summaryLabel} · 在基础资料中修改
+                    </Typography.Text>
+                    <p className="disco-document-summary">{profile.summary}</p>
+                    <Typography.Text type="secondary">
+                      {profile.field === 'identity' ? '角色定位' : '职责补充与边界'}
+                    </Typography.Text>
+                  </div>
+                )}
+                <Input.TextArea
+                  autoFocus
+                  aria-label={`${entryLabel(selected)}内容`}
+                  placeholder={profile ? hints[profile.field] : '填写适用场景、操作步骤和验证方法'}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  spellCheck={false}
+                />
+              </div>
+            ) : (
+              <article key={selected.id} className="disco-document-reader">
+                {profile?.summary && (
+                  <>
+                    <h5>{summaryLabel}</h5>
+                    <p className="disco-document-summary">{profile.summary}</p>
+                  </>
+                )}
+                {!profile && selected.description && selected.description !== body && (
+                  <p className="disco-skill-summary">{selected.description}</p>
+                )}
+                {readingBody && <MarkdownRenderer content={readingBody} showControls={false} />}
+                {profile && !readingBody && !profile.summary && (
+                  <Typography.Text type="secondary">{hints[profile.field]}</Typography.Text>
+                )}
+              </article>
+            )}
             <footer className={editing ? 'is-editing' : 'is-placeholder'} aria-hidden={!editing}>
               {editing && (
                 <>
-                  <Typography.Text type="secondary">
-                    修改从下一次任务开始生效，不影响正在运行的对话。
-                  </Typography.Text>
+                  <Typography.Text type="secondary">修改从下一次任务开始生效。</Typography.Text>
                   <div>
                     {selected.removable && (
                       <Popconfirm
@@ -268,7 +300,7 @@ function AgentDocumentManager({
                       aria-label={`取消编辑${entryLabel(selected)}`}
                       disabled={busyId !== null}
                       onClick={() => {
-                        setDraft(selected.content);
+                        setDraft(body);
                         setEditing(false);
                       }}
                     >
@@ -278,14 +310,11 @@ function AgentDocumentManager({
                       type="primary"
                       icon={<SaveOutlined />}
                       loading={busyId === selected.id}
-                      disabled={
-                        busyId !== null && busyId !== selected.id
-                          ? true
-                          : draft === selected.content
-                      }
+                      disabled={busyId !== null && busyId !== selected.id ? true : draft === body}
                       onClick={() =>
                         void onPatch(selected, {
-                          content: draft,
+                          content: prefix + draft,
+                          revision,
                         }).then((saved) => {
                           if (saved) setEditing(false);
                         })
@@ -305,6 +334,32 @@ function AgentDocumentManager({
     </div>
   );
 }
+
+// The same ornament works for any agent. It sits below the text, including long summaries.
+const foregroundWave = (i: number) =>
+  `M-10 ${76 - i * 4} C220 ${185 - i * 7} 313 ${12 + i * 3} 561 ${87 - i * 3} S838 ${38 + i * 10} 1010 ${2 + i * 5}`;
+
+const profileWaves = (
+  <svg
+    aria-hidden="true"
+    className="disco-profile-waves"
+    viewBox="0 0 1000 130"
+    preserveAspectRatio="none"
+    fill="none"
+    stroke="currentColor"
+  >
+    <path
+      opacity="0.1"
+      d={Array.from(
+        { length: 15 },
+        (_, i) =>
+          `M-10 ${12 + i * 4} C180 ${14 + i * 6} 255 ${106 + i * 3} 443 ${91 + i} S750 ${12 + i * 6} 1010 ${17 + i * 7}`
+      ).join(' ')}
+    />
+    <path opacity="0.12" d={Array.from({ length: 12 }, (_, i) => foregroundWave(i)).join(' ')} />
+    <path opacity="0.86" strokeWidth="1.45" d={foregroundWave(6)} />
+  </svg>
+);
 
 export function WorkspaceAgentEditModal({
   open,
@@ -333,20 +388,29 @@ export function WorkspaceAgentEditModal({
   const [skillUninstallConfirmation, setSkillUninstallConfirmation] = useState('');
   const [uninstallingSkill, setUninstallingSkill] = useState(false);
 
+  const agentId = agent?.agent_id;
+  const listVersion = useRef(0);
   const loadEntries = useCallback(async () => {
-    if (!client || !agent) return;
+    if (!client || !agentId) return;
+    const request = ++listVersion.current;
     setLoading(true);
     try {
       const result = await client.service('agent-capabilities').find({
-        query: { agent_id: agent.agent_id },
+        query: { agent_id: agentId },
       });
-      setEntries(Array.isArray(result) ? (result as AgentCapabilityEntry[]) : []);
+      if (request !== listVersion.current) return;
+      setEntries(
+        Array.isArray(result)
+          ? (result as AgentCapabilityEntry[]).filter((x) => x.agent_id === agentId)
+          : []
+      );
     } catch (error) {
-      showError(`加载智能体资料失败：${error instanceof Error ? error.message : String(error)}`);
+      if (request === listVersion.current)
+        showError(`加载智能体资料失败：${error instanceof Error ? error.message : String(error)}`);
     } finally {
-      setLoading(false);
+      if (request === listVersion.current) setLoading(false);
     }
-  }, [agent, client, showError]);
+  }, [agentId, client, showError]);
 
   const resetBasicDraft = useCallback(() => {
     if (!agent) return;
@@ -358,17 +422,33 @@ export function WorkspaceAgentEditModal({
     setAvatarUrl(agent.avatar_url || undefined);
   }, [agent, form]);
 
+  // A cached sidebar snapshot can be replaced while the user is typing.
+  // Only opening or switching agents should reset the whole editor.
+  const initializeDraft = useEffectEvent(resetBasicDraft);
   useEffect(() => {
-    if (!open || !agent) return;
-    resetBasicDraft();
+    if (!open || !agentId) return;
+    initializeDraft();
+    setEntries([]);
     setBasicEditing(false);
     setActiveTab('basic');
     setEmojiPickerOpen(false);
     setDeleteConfirmation('');
     setPendingSkillUninstall(null);
     setSkillUninstallConfirmation('');
+  }, [agentId, open]);
+
+  const draftInUse = useEffectEvent(() => basicEditing || savingBasic);
+  useEffect(() => {
+    if (open && !draftInUse()) resetBasicDraft();
+  }, [open, resetBasicDraft]);
+
+  useEffect(() => {
+    if (!open) return;
     void loadEntries();
-  }, [agent, loadEntries, open, resetBasicDraft]);
+    return () => {
+      listVersion.current++;
+    };
+  }, [loadEntries, open]);
 
   const saveBasic = useCallback(async () => {
     if (!client || !agent) return;
@@ -382,49 +462,11 @@ export function WorkspaceAgentEditModal({
         avatar_url: avatarUrl || null,
         emoji: avatarUrl ? null : emoji,
       });
-      const profilePatches = entries
-        .map((entry): { entry: AgentCapabilityEntry; content: string } | null => {
-          if (entry.relative_path === 'AGENTS.md') {
-            return {
-              entry,
-              content: syncAgentWorkspaceName(entry.content, values.displayName.trim()),
-            };
-          }
-          if (entry.relative_path === '.disco/IDENTITY.md') {
-            return { entry, content: syncAgentIdentity(entry.content, values.displayName.trim()) };
-          }
-          if (entry.relative_path === '.disco/RESPONSIBILITIES.md') {
-            return {
-              entry,
-              content: syncAgentResponsibilitySummary(
-                entry.content,
-                values.description?.trim() || '',
-                agent.description?.trim()
-              ),
-            };
-          }
-          return null;
-        })
-        .filter((patch): patch is { entry: AgentCapabilityEntry; content: string } =>
-          Boolean(patch)
-        )
-        .filter((patch) => patch.content !== patch.entry.content);
-      const updatedProfiles = await Promise.all(
-        profilePatches.map(
-          ({ entry, content }) =>
-            client
-              .service('agent-capabilities')
-              .patch(
-                entry.id,
-                { content },
-                { query: { agent_id: agent.agent_id } }
-              ) as Promise<AgentCapabilityEntry>
-        )
-      );
-      if (updatedProfiles.length > 0) {
-        const updatedById = new Map(updatedProfiles.map((entry) => [entry.id, entry]));
-        setEntries((previous) => previous.map((entry) => updatedById.get(entry.id) ?? entry));
-      }
+      form.setFieldsValue({
+        displayName: values.displayName.trim(),
+        description: values.description?.trim(),
+      });
+      await loadEntries();
       showSuccess('智能体资料已保存');
       setBasicEditing(false);
     } catch (error) {
@@ -432,22 +474,25 @@ export function WorkspaceAgentEditModal({
     } finally {
       setSavingBasic(false);
     }
-  }, [agent, avatarUrl, client, emoji, entries, form, showError, showSuccess]);
+  }, [agent, avatarUrl, client, emoji, loadEntries, form, showError, showSuccess]);
 
   const patchEntry = useCallback(
     async (
       entry: AgentCapabilityEntry,
-      patch: { content?: string; enabled?: boolean },
+      patch: AgentCapabilityPatch,
       options?: { silent?: boolean }
     ) => {
       if (!client || !agent) return false;
+      const previousVersion = listVersion.current;
       setBusyId(entry.id);
       try {
         const updated = (await client.service('agent-capabilities').patch(entry.id, patch, {
           query: { agent_id: agent.agent_id },
         })) as AgentCapabilityEntry;
+        if (previousVersion !== listVersion.current) return false;
         setEntries((previous) => previous.map((item) => (item.id === entry.id ? updated : item)));
-        if (!options?.silent) showSuccess('已保存');
+        if (entry.memory && patch.action) await loadEntries();
+        if (!options?.silent) showSuccess(patch.action === 'undo' ? '已撤销' : '已保存');
         return true;
       } catch (error) {
         showError(`保存失败：${error instanceof Error ? error.message : String(error)}`);
@@ -456,7 +501,7 @@ export function WorkspaceAgentEditModal({
         setBusyId(null);
       }
     },
-    [agent, client, showError, showSuccess]
+    [agent, client, showError, showSuccess, loadEntries]
   );
 
   const deleteEntry = useCallback(
@@ -470,7 +515,10 @@ export function WorkspaceAgentEditModal({
       setBusyId(entry.id);
       try {
         await client.service('agent-capabilities').remove(entry.id, {
-          query: { agent_id: agent.agent_id },
+          query: {
+            agent_id: agent.agent_id,
+            ...(entry.memory ? { revision: entry.memory.revision } : {}),
+          },
         });
         setEntries((previous) => previous.filter((item) => item.id !== entry.id));
         showSuccess('已删除');
@@ -515,17 +563,29 @@ export function WorkspaceAgentEditModal({
     }
   }, [agent, client, pendingSkillUninstall, showError, showSuccess, skillUninstallConfirmation]);
 
-  const documentPanel = (kind: AgentCapabilityKind) => (
-    <AgentDocumentManager
-      kind={kind}
-      entries={entries}
-      loading={loading}
-      busyId={busyId}
-      onRefresh={() => void loadEntries()}
-      onPatch={patchEntry}
-      onDelete={deleteEntry}
-    />
-  );
+  const profileTab = '核心设定';
+  const documentPanel = (kind: AgentCapabilityKind) =>
+    kind === 'memory' ? (
+      <MemoryPanel
+        key={agent?.agent_id}
+        entries={entries}
+        loading={loading}
+        busyId={busyId}
+        onRefresh={() => void loadEntries()}
+        onPatch={patchEntry}
+        onDelete={deleteEntry}
+      />
+    ) : (
+      <AgentDocumentManager
+        kind={kind}
+        entries={entries}
+        loading={loading}
+        busyId={busyId}
+        onRefresh={() => void loadEntries()}
+        onPatch={patchEntry}
+        onDelete={deleteEntry}
+      />
+    );
 
   const title = agent?.display_name || '智能体';
   const requiredDeleteConfirmation = `删除智能体 ${title}`;
@@ -557,9 +617,8 @@ export function WorkspaceAgentEditModal({
     <>
       <Modal
         getContainer={getDiscoPortalContainer}
-        title={`编辑智能体 · ${title}`}
+        title={<span title={title}>编辑智能体 · {title}</span>}
         open={open && Boolean(agent)}
-        centered
         width="min(920px, calc(var(--disco-effective-vw, 100vw) - 32px))"
         footer={null}
         onCancel={onClose}
@@ -567,7 +626,7 @@ export function WorkspaceAgentEditModal({
         className="disco-agent-edit-modal"
         styles={{
           body: {
-            height: 'min(540px, calc(var(--disco-effective-vh, 100vh) - 112px))',
+            height: 'min(540px, calc(var(--disco-effective-vh, 100dvh) - 112px))',
             minHeight: 0,
             overflow: 'hidden',
           },
@@ -580,7 +639,7 @@ export function WorkspaceAgentEditModal({
             value={activeTab}
             options={[
               { value: 'basic', label: '基础资料' },
-              { value: 'profile', label: '核心设定' },
+              { value: 'profile', label: profileTab },
               { value: 'memory', label: '长期记忆' },
               { value: 'skill', label: '技能' },
               { value: 'danger', label: '删除智能体' },
@@ -597,113 +656,115 @@ export function WorkspaceAgentEditModal({
               label: '基础资料',
               children: (
                 <div className="disco-agent-basic-panel">
-                  <div className="disco-agent-edit-section-heading">
-                    <div>
-                      <Typography.Title level={5}>基础资料</Typography.Title>
-                      <Typography.Text type="secondary">编辑头像、名称和职责摘要。</Typography.Text>
-                    </div>
-                    <Button
-                      type="text"
-                      icon={<EditOutlined />}
-                      aria-label="编辑基础资料"
-                      aria-hidden={basicEditing}
-                      tabIndex={basicEditing ? -1 : 0}
-                      className={
-                        basicEditing ? 'disco-edit-trigger is-placeholder' : 'disco-edit-trigger'
-                      }
-                      onClick={() => setBasicEditing(true)}
-                    >
-                      编辑
-                    </Button>
-                  </div>
                   <Form<BasicFormValues> form={form} layout="vertical" requiredMark={false}>
-                    <div className="disco-agent-edit-avatar-row">
-                      <Avatar size={74} src={avatarUrl} className="disco-agent-avatar-circle">
-                        {!avatarUrl && emoji}
-                      </Avatar>
-                      <div>
-                        <Typography.Text strong>头像</Typography.Text>
-                        <Typography.Text type="secondary">
-                          使用 Emoji，或上传后自动居中裁剪成圆形图片。
-                        </Typography.Text>
-                        <div>
-                          <Button
-                            icon={<SmileOutlined />}
-                            disabled={!basicEditing}
-                            onClick={() => setEmojiPickerOpen(true)}
-                          >
-                            选择 Emoji
-                          </Button>
-                          <Upload
-                            accept="image/*"
-                            disabled={!basicEditing}
-                            showUploadList={false}
-                            beforeUpload={(file) => {
-                              setUploadingAvatar(true);
-                              void cropAvatarImage(file)
-                                .then(setAvatarUrl)
-                                .catch((error) =>
-                                  showError(error instanceof Error ? error.message : '头像处理失败')
-                                )
-                                .finally(() => setUploadingAvatar(false));
-                              return Upload.LIST_IGNORE;
-                            }}
-                          >
+                    {!basicEditing ? (
+                      <Form.Item noStyle shouldUpdate>
+                        {() => (
+                          <div className="disco-basic-reader">
+                            <Avatar src={avatarUrl} className="disco-agent-avatar-circle">
+                              {!avatarUrl && emoji}
+                            </Avatar>
+                            <dl>
+                              <dt>智能体名称</dt>
+                              <dd>{form.getFieldValue('displayName') ?? agent?.display_name}</dd>
+                            </dl>
                             <Button
-                              icon={<UploadOutlined />}
-                              loading={uploadingAvatar}
-                              disabled={!basicEditing}
+                              type="text"
+                              icon={<EditOutlined />}
+                              aria-label="编辑基础资料"
+                              onClick={() => setBasicEditing(true)}
                             >
-                              上传图片
+                              编辑
                             </Button>
-                          </Upload>
+                            <dl className="disco-basic-summary">
+                              <dt>职责摘要</dt>
+                              <dd>{form.getFieldValue('description') || '尚未填写'}</dd>
+                            </dl>
+                            {profileWaves}
+                          </div>
+                        )}
+                      </Form.Item>
+                    ) : (
+                      <>
+                        <div className="disco-agent-edit-avatar-row">
+                          <Avatar size={74} src={avatarUrl} className="disco-agent-avatar-circle">
+                            {!avatarUrl && emoji}
+                          </Avatar>
+                          <div>
+                            <Typography.Text strong>头像</Typography.Text>
+                            <Typography.Text type="secondary">
+                              使用 Emoji，或上传后自动居中裁剪成圆形图片。
+                            </Typography.Text>
+                            <div>
+                              <Button
+                                icon={<SmileOutlined />}
+                                onClick={() => setEmojiPickerOpen(true)}
+                              >
+                                选择 Emoji
+                              </Button>
+                              <Upload
+                                accept="image/*"
+                                showUploadList={false}
+                                beforeUpload={(file) => {
+                                  setUploadingAvatar(true);
+                                  void cropAvatarImage(file)
+                                    .then(setAvatarUrl)
+                                    .catch((error) =>
+                                      showError(
+                                        error instanceof Error ? error.message : '头像处理失败'
+                                      )
+                                    )
+                                    .finally(() => setUploadingAvatar(false));
+                                  return Upload.LIST_IGNORE;
+                                }}
+                              >
+                                <Button icon={<UploadOutlined />} loading={uploadingAvatar}>
+                                  上传图片
+                                </Button>
+                              </Upload>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                    <Form.Item
-                      name="displayName"
-                      label="智能体名称"
-                      rules={[{ required: true, whitespace: true, message: '请输入智能体名称' }]}
-                    >
-                      <Input maxLength={64} autoComplete="off" disabled={!basicEditing} />
-                    </Form.Item>
-                    <Form.Item name="description" label="职责摘要">
-                      <Input.TextArea
-                        autoSize={{ minRows: 3, maxRows: 5 }}
-                        disabled={!basicEditing}
-                      />
-                    </Form.Item>
-                    <div
-                      className={`disco-agent-basic-actions${basicEditing ? ' is-editing' : ''}`}
-                      aria-hidden={!basicEditing}
-                    >
-                      {basicEditing && (
-                        <div>
-                          <Button
-                            aria-label="取消编辑基础资料"
-                            disabled={savingBasic}
-                            onClick={() => {
-                              resetBasicDraft();
-                              setBasicEditing(false);
-                            }}
-                          >
-                            取消
-                          </Button>
-                          <Button
-                            type="primary"
-                            loading={savingBasic}
-                            onClick={() => void saveBasic()}
-                          >
-                            保存基础资料
-                          </Button>
+                        <Form.Item
+                          name="displayName"
+                          label="智能体名称"
+                          rules={[
+                            { required: true, whitespace: true, message: '请输入智能体名称' },
+                          ]}
+                        >
+                          <Input autoFocus maxLength={64} autoComplete="off" />
+                        </Form.Item>
+                        <Form.Item name="description" label="职责摘要">
+                          <Input.TextArea autoSize={{ minRows: 3, maxRows: 5 }} />
+                        </Form.Item>
+                        <div className="disco-agent-basic-actions">
+                          <div>
+                            <Button
+                              aria-label="取消编辑基础资料"
+                              disabled={savingBasic}
+                              onClick={() => {
+                                resetBasicDraft();
+                                setBasicEditing(false);
+                              }}
+                            >
+                              取消
+                            </Button>
+                            <Button
+                              type="primary"
+                              loading={savingBasic}
+                              onClick={() => void saveBasic()}
+                            >
+                              保存基础资料
+                            </Button>
+                          </div>
                         </div>
-                      )}
-                    </div>
+                      </>
+                    )}
                   </Form>
                 </div>
               ),
             },
-            { key: 'profile', label: '核心设定', children: documentPanel('profile') },
+            { key: 'profile', label: profileTab, children: documentPanel('profile') },
             { key: 'memory', label: '长期记忆', children: documentPanel('memory') },
             { key: 'skill', label: '技能', children: documentPanel('skill') },
             {
@@ -712,43 +773,61 @@ export function WorkspaceAgentEditModal({
               children: (
                 <div className="disco-agent-danger-panel">
                   <div className="disco-agent-danger-content">
-                    <Typography.Title level={4}>永久删除“{title}”</Typography.Title>
-                    <Typography.Paragraph type="secondary">
-                      删除后，这个智能体的全部对话、长期记忆、能力资料和工作区文件都会一并移除，且无法恢复。
-                    </Typography.Paragraph>
-                    <Typography.Text strong>请输入以下确认文本：</Typography.Text>
-                    <Typography.Text code copyable>
-                      {requiredDeleteConfirmation}
-                    </Typography.Text>
-                    <Input
-                      value={deleteConfirmation}
-                      status={
-                        deleteConfirmation && !deleteConfirmationMatches ? 'error' : undefined
-                      }
-                      placeholder={requiredDeleteConfirmation}
-                      autoComplete="off"
-                      disabled={deletingAgent}
-                      onChange={(event) => setDeleteConfirmation(event.target.value)}
-                    />
-                    <Popconfirm
-                      title="最终确认删除这个智能体？"
-                      description="此操作不可撤销。"
-                      okText="永久删除"
-                      cancelText="取消"
-                      okButtonProps={{ danger: true, loading: deletingAgent }}
-                      disabled={!deleteConfirmationMatches || deletingAgent}
-                      onConfirm={() => void deleteAgent()}
-                    >
-                      <Button
-                        danger
-                        type="primary"
-                        icon={<DeleteOutlined />}
-                        loading={deletingAgent}
-                        disabled={!deleteConfirmationMatches || deletingAgent}
+                    <div className="disco-delete-heading">
+                      <Avatar
+                        src={agent?.avatar_url || undefined}
+                        className="disco-agent-avatar-circle"
                       >
-                        删除智能体
-                      </Button>
-                    </Popconfirm>
+                        {agent?.emoji || '🤖'}
+                      </Avatar>
+                      <div>
+                        <Typography.Title level={4}>
+                          <DeleteOutlined aria-hidden="true" />
+                          永久删除「{title}」
+                        </Typography.Title>
+                        <Typography.Paragraph className="disco-delete-warning">
+                          全部对话、长期记忆、核心设定、专属技能和工作区文件将一并删除，无法恢复。
+                        </Typography.Paragraph>
+                      </div>
+                    </div>
+                    <div className="disco-delete-label">
+                      <label htmlFor="agent-delete-confirmation">请输入以下文字确认删除</label>
+                      <Typography.Text copyable={{ text: requiredDeleteConfirmation }}>
+                        {requiredDeleteConfirmation}
+                      </Typography.Text>
+                    </div>
+                    <div className="disco-delete-controls">
+                      <Input
+                        id="agent-delete-confirmation"
+                        value={deleteConfirmation}
+                        status={
+                          deleteConfirmation && !deleteConfirmationMatches ? 'error' : undefined
+                        }
+                        placeholder={requiredDeleteConfirmation}
+                        autoComplete="off"
+                        disabled={deletingAgent}
+                        onChange={(event) => setDeleteConfirmation(event.target.value)}
+                      />
+                      <Popconfirm
+                        title="最终确认删除这个智能体？"
+                        description="此操作不可撤销。"
+                        okText="永久删除"
+                        cancelText="取消"
+                        okButtonProps={{ danger: true, loading: deletingAgent }}
+                        disabled={!deleteConfirmationMatches || deletingAgent}
+                        onConfirm={() => void deleteAgent()}
+                      >
+                        <Button
+                          danger
+                          aria-label="删除智能体"
+                          icon={<DeleteOutlined />}
+                          loading={deletingAgent}
+                          disabled={!deleteConfirmationMatches || deletingAgent}
+                        >
+                          删除智能体
+                        </Button>
+                      </Popconfirm>
+                    </div>
                   </div>
                 </div>
               ),

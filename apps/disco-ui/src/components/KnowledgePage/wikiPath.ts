@@ -28,6 +28,7 @@ export type WikiDomain = { name: string; topics: Map<string, WikiLink[]>; count:
 export function wikiDirectory(items: KnowledgeDirectoryItem[]) {
   const roots = new Map<string, WikiBranch>();
   const entries = new Map<string, WikiLink>();
+  const parents = new Map<string, string>();
   for (const item of items) {
     if (!item.articles) continue;
     const path = wikiPath(item);
@@ -35,6 +36,7 @@ export function wikiDirectory(items: KnowledgeDirectoryItem[]) {
       if (!path.length || link.kind !== 'article' || entries.has(link.id)) continue;
       const entry = { id: link.id, title: link.title, path };
       entries.set(link.id, entry);
+      for (const c of link.chapters ?? []) parents.set(c.id, link.id);
       let branches = roots;
       for (const [index, name] of path.entries()) {
         const branch: WikiBranch = branches.get(name) ?? {
@@ -49,7 +51,7 @@ export function wikiDirectory(items: KnowledgeDirectoryItem[]) {
       }
     }
   }
-  return { roots, entries };
+  return { roots, entries, parents };
 }
 
 export function compactBranch(branch: WikiBranch): WikiBranch | WikiLink {

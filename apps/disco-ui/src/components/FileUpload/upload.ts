@@ -42,7 +42,7 @@ export async function uploadFilesToSession({
 }: UploadFilesToSessionOptions): Promise<UploadFilesToSessionResult> {
   const formData = new FormData();
 
-  files.forEach(file => {
+  files.forEach((file) => {
     formData.append('files', file);
   });
   formData.append('notifyAgent', String(notifyAgent));
@@ -69,7 +69,7 @@ export async function uploadFilesToSession({
         request.open('POST', uploadUrl);
         request.responseType = 'json';
         if (accessToken) request.setRequestHeader('Authorization', `Bearer ${accessToken}`);
-        request.upload.addEventListener('progress', event => {
+        request.upload.addEventListener('progress', (event) => {
           const total = event.lengthComputable
             ? event.total
             : files.reduce((n, file) => n + file.size, 0);

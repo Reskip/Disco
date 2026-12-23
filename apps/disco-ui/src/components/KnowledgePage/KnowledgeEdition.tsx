@@ -8,6 +8,7 @@ import { Button, Collapse, Flex, Image, Space, Typography, theme } from 'antd';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { viewScope, writeView } from '../../utils/viewCache';
 import { usePhotoGroup, usePhotoPreview } from '../PhotoViewer';
+import { CitationPane, containsHit, numberEvidence, Quotation } from './KnowledgeCitations';
 import { KnowledgeInteractive } from './KnowledgeInteractive';
 import { KnowledgeNoteContent } from './KnowledgeNoteContent';
 import { knowledgeApi } from './knowledgeApi';
@@ -25,7 +26,6 @@ import {
 } from './wikiCache';
 import { wikiPath } from './wikiPath';
 
-import { containsHit, numberEvidence, Quotation, CitationPane } from './KnowledgeCitations';
 type Open = (id: string, match?: KnowledgeEntry['searchMatch']) => void;
 type Row = KnowledgeEdition['paragraphs'][number];
 function readableExpression(value: string) {
@@ -170,7 +170,12 @@ export function EditionReader({
     const labels = new Map<string, string>();
     for (const section of directory ?? [])
       for (const link of section.links ?? []) {
-        if (link.kind !== 'article' || link.id === detail.entry.id || link.title.length < 2)
+        if (
+          link.kind !== 'article' ||
+          link.id === detail.entry.id ||
+          link.chapters?.some((c) => c.id === detail.entry.id) ||
+          link.title.length < 2
+        )
           continue;
         labels.set(link.title, labels.has(link.title) ? '' : link.id);
       }
@@ -295,7 +300,6 @@ export function EditionReader({
     const formula = row.calculation;
     const body = detail.markdown.slice(row.start, row.end);
     const bytes = !image && !row.interactive && vectorBytes(body, formula);
-    const lead = !i && !title && edition.kind === 'article';
     return (
       <div
         key={row.start}
@@ -317,7 +321,8 @@ export function EditionReader({
               paddingBottom: token.paddingXS,
               scrollMarginTop: token.marginLG,
               borderBottom: `1px solid ${token.colorBorderSecondary}`,
-              fontSize: row.supplement ? token.fontSizeHeading5 : token.fontSizeHeading4,
+              fontSize: token.fontSizeLG,
+              lineHeight: token.lineHeight,
             }}
           >
             {title}
@@ -325,8 +330,8 @@ export function EditionReader({
         )}
         <Typography.Paragraph
           style={{
-            fontSize: lead ? token.fontSizeHeading5 : token.fontSizeLG,
-            lineHeight: 1.95,
+            fontSize: 'var(--disco-reading-size)',
+            lineHeight: 'var(--disco-reading-line)',
             whiteSpace: 'pre-line',
             overflowWrap: 'anywhere',
             marginBottom: token.marginXS,
@@ -393,7 +398,11 @@ export function EditionReader({
     );
   };
 
-  const path = wikiPath(edition);
+  const shelf = directory?.find((row) =>
+    row.links?.some((l) => l.chapters?.some((c) => c.id === detail.entry.id))
+  );
+  const topic = shelf?.links?.find((l) => l.chapters?.some((c) => c.id === detail.entry.id));
+  const path = wikiPath(shelf ?? edition);
   const html = !wikiFailed && edition.wikiHtml;
   const links: Record<string, { index: number; number: number }> = {};
   if (html) {
@@ -436,6 +445,8 @@ export function EditionReader({
       <Typography.Title
         level={2}
         style={{
+          fontSize: token.fontSizeHeading4,
+          lineHeight: 1.4,
           marginTop: token.marginMD,
           marginBottom: token.marginLG,
           borderBottom: `1px solid ${token.colorBorderSecondary}`,
@@ -443,8 +454,51 @@ export function EditionReader({
           overflowWrap: 'anywhere',
         }}
       >
-        {detail.entry.title}
+        {topic?.title ?? detail.entry.title}
       </Typography.Title>
+      {topic && (
+        <>
+          {topic.description && (
+            <Typography.Paragraph type="secondary">{topic.description}</Typography.Paragraph>
+          )}
+          {(topic.chapters?.length ?? 0) > 1 ? (
+            <nav
+              aria-label="本篇章节"
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: token.marginXS,
+                marginBottom: token.marginLG,
+              }}
+            >
+              {topic.chapters?.map((c) => (
+                <Button
+                  key={c.id}
+                  autoInsertSpace={false}
+                  type={c.id === detail.entry.id ? 'default' : 'text'}
+                  style={{
+                    color: c.id === detail.entry.id ? token.colorPrimary : token.colorTextSecondary,
+                    maxWidth: '100%',
+                    height: 'auto',
+                    whiteSpace: 'normal',
+                    overflowWrap: 'anywhere',
+                  }}
+                  aria-current={c.id === detail.entry.id ? 'page' : undefined}
+                  onClick={() => {
+                    if (c.id !== detail.entry.id) open(c.id);
+                  }}
+                >
+                  {c.title}
+                </Button>
+              ))}
+            </nav>
+          ) : (
+            topic.title !== detail.entry.title && (
+              <Typography.Title level={4}>{detail.entry.title}</Typography.Title>
+            )
+          )}
+        </>
+      )}
       {showWiki && html ? (
         <>
           <WikiArticle
@@ -483,7 +537,10 @@ export function EditionReader({
               <p
                 key={row.start}
                 data-kw-paragraph={index}
-                style={{ lineHeight: 1.93, fontSize: token.fontSizeLG }}
+                style={{
+                  lineHeight: 'var(--disco-reading-line)',
+                  fontSize: 'var(--disco-reading-size)',
+                }}
               >
                 {detail.markdown.slice(row.start, row.end)}
               </p>

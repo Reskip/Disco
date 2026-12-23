@@ -30,24 +30,29 @@ function rows(result: Awaited<ReturnType<SessionsService['find']>>): Session[] {
 }
 
 describe('SessionsService.find direct ownership', () => {
-  dbTest('returns only Sessions directly owned by the authenticated user marker', async ({ db }) => {
-    const service = new SessionsService(db, STUB_APP);
-    const ownerA = generateId() as UUID;
-    const ownerB = generateId() as UUID;
-    const first = await createSession(db, ownerA);
-    const second = await createSession(db, ownerA);
-    await createSession(db, ownerB);
+  dbTest(
+    'returns only Sessions directly owned by the authenticated user marker',
+    async ({ db }) => {
+      const service = new SessionsService(db, STUB_APP);
+      const ownerA = generateId() as UUID;
+      const ownerB = generateId() as UUID;
+      const first = await createSession(db, ownerA);
+      const second = await createSession(db, ownerA);
+      await createSession(db, ownerB);
 
-    const result = await service.find({
-      _discoSqlSessionOwnerUserId: ownerA,
-      query: { $limit: 100 },
-    });
+      const result = await service.find({
+        _discoSqlSessionOwnerUserId: ownerA,
+        query: { $limit: 100 },
+      });
 
-    expect(rows(result).map((session) => session.session_id).sort()).toEqual(
-      [first.session_id, second.session_id].sort()
-    );
-    expect(rows(result).every((session) => session.created_by === ownerA)).toBe(true);
-  });
+      expect(
+        rows(result)
+          .map((session) => session.session_id)
+          .sort()
+      ).toEqual([first.session_id, second.session_id].sort());
+      expect(rows(result).every((session) => session.created_by === ownerA)).toBe(true);
+    }
+  );
 
   dbTest('never exposes retired Branch or Board carrier fields', async ({ db }) => {
     const owner = generateId() as UUID;
@@ -78,9 +83,11 @@ describe('SessionsService.find direct ownership', () => {
       query: { session_id: { $in: [first.session_id, third.session_id] }, $limit: 100 },
     });
 
-    expect(rows(result).map((session) => session.session_id).sort()).toEqual(
-      [first.session_id, third.session_id].sort()
-    );
+    expect(
+      rows(result)
+        .map((session) => session.session_id)
+        .sort()
+    ).toEqual([first.session_id, third.session_id].sort());
   });
 });
 

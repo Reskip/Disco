@@ -4,10 +4,20 @@
  * idempotent deletion. Uses real temp directories; no database required.
  */
 
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { dirname, join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   assertSafeRelativePath,
   assertSymlinkTargetWithinRoot,
@@ -21,6 +31,13 @@ import {
   UnsafeArchivePathError,
   walkTenantFilesystemTree,
 } from './tenant-filesystem';
+
+import { linkFixture } from './tenant-link-fixture';
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  return { ...fs, symlink: vi.fn(fs.symlink) };
+});
 
 let scratch: string;
 
@@ -123,8 +140,9 @@ describe('walkTenantFilesystemTree', () => {
     const root = join(scratch, 'tenant');
     await mkdir(join(root, 'sub'), { recursive: true });
     await writeFile(join(root, 'sub', 'real.txt'), 'real');
-    await symlink('real.txt', join(root, 'sub', 'inside.link'));
-    await symlink('../../../../etc/passwd', join(root, 'sub', 'escape.link'));
+    await mkdir(join(root, 'sub', 'real-dir'));
+    await linkFixture('real.txt', join(root, 'sub', 'inside.link'), 'real-dir');
+    await linkFixture('../../outside', join(root, 'sub', 'escape.link'));
     const walk = await walkTenantFilesystemTree(root);
     const linkPaths = walk.entries.filter((e) => e.type === 'symlink').map((e) => e.path);
     expect(linkPaths).toContain('sub/inside.link');
@@ -138,19 +156,23 @@ describe('walkTenantFilesystemTree', () => {
     await mkdir(join(root, 'uploads'), { recursive: true });
     await writeFile(join(root, 'uploads', 'real.txt'), 'real');
     // An ABSOLUTE target that happens to live inside the source root.
-    await symlink(join(root, 'uploads', 'real.txt'), join(root, 'sub', 'abs.link'));
+    const kind = await linkFixture(
+      join(root, 'uploads', 'real.txt'),
+      join(root, 'sub', 'abs.link'),
+      join(root, 'uploads')
+    );
     const walk = await walkTenantFilesystemTree(root);
     const link = walk.entries.find((e) => e.path === 'sub/abs.link');
     expect(link?.type).toBe('symlink');
     // Stored as a canonical link-relative POSIX path, not the absolute target.
-    expect(link?.linkTarget).toBe('../uploads/real.txt');
+    expect(link?.linkTarget).toBe(kind === 'file' ? '../uploads/real.txt' : '../uploads');
     expect(walk.unsafeSymlinkCount).toBe(0);
   });
 
   it('skips an absolute symlink target that escapes the root', async () => {
     const root = join(scratch, 'tenant');
     await mkdir(join(root, 'sub'), { recursive: true });
-    await symlink('/etc/passwd', join(root, 'sub', 'abs-escape.link'));
+    await linkFixture(join(scratch, 'outside'), join(root, 'sub', 'abs-escape.link'));
     const walk = await walkTenantFilesystemTree(root);
     expect(walk.entries.some((e) => e.path === 'sub/abs-escape.link')).toBe(false);
     expect(walk.unsafeSymlinkCount).toBe(1);
@@ -167,20 +189,34 @@ describe('absolute-internal symlink round trip', () => {
     await mkdir(join(source, 'sub'), { recursive: true });
     await mkdir(join(source, 'uploads'), { recursive: true });
     await writeFile(join(source, 'uploads', 'real.txt'), 'payload');
-    await symlink(join(source, 'uploads', 'real.txt'), join(source, 'sub', 'abs.link'));
-
+    const kind = await linkFixture(
+      join(source, 'uploads', 'real.txt'),
+      join(source, 'sub', 'abs.link'),
+      join(source, 'uploads')
+    );
     const bundleFiles = join(scratch, 'bundle', 'files');
-    const walk = await copyTenantFilesystemInto(source, bundleFiles);
-
-    // Stage into a destination whose absolute path differs from the source.
     const destination = join(scratch, 'restored-elsewhere');
-    await stageTenantFilesystem(walk.entries, bundleFiles, destination);
-
-    // The restored link resolves to the in-root file, not outside it.
-    expect(await readFile(join(destination, 'sub', 'abs.link'), 'utf8')).toBe('payload');
+    const roundTrip = async () => {
+      const walk = await copyTenantFilesystemInto(source, bundleFiles);
+      await stageTenantFilesystem(walk.entries, bundleFiles, destination);
+    };
+    if (kind === 'junction') {
+      // Only adapt the two link-creation syscalls. Check the original relative
+      // target before resolving it for the Windows junction API.
+      const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+      await vi.mocked(symlink).withImplementation(async (target, path) => {
+        expect(target).toBe('../uploads');
+        await fs.symlink(resolve(dirname(String(path)), String(target)), path, 'junction');
+      }, roundTrip);
+    } else {
+      await roundTrip();
+    }
+    const payload = join(destination, 'sub', 'abs.link', kind === 'file' ? '' : 'real.txt');
+    expect(await readFile(payload, 'utf8')).toBe('payload');
+    expect(await realpath(payload)).toBe(await realpath(join(destination, 'uploads', 'real.txt')));
     const restored = await walkTenantFilesystemTree(destination);
     const link = restored.entries.find((e) => e.path === 'sub/abs.link');
-    expect(link?.linkTarget).toBe('../uploads/real.txt');
+    expect(link?.linkTarget).toBe(kind === 'file' ? '../uploads/real.txt' : '../uploads');
   });
 
   it('still refuses to stage a link whose target escapes the destination root', async () => {
@@ -266,11 +302,12 @@ describe('copy → stage → publish round trip', () => {
     const secret = join(scratch, 'secret.txt');
     await writeFile(secret, 'secret');
     const source = join(root, 'source-now-a-symlink');
-    await symlink(secret, source);
+    await linkFixture(secret, source, scratch);
     const destination = join(scratch, 'copied.txt');
     await expect(copyRegularFileNoFollow(source, destination, root)).rejects.toThrow(
       UnsafeArchivePathError
     );
+    await expect(stat(destination)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('refuses to copy a file whose parent is a symlink pointing outside the root', async () => {

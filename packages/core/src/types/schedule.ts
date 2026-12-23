@@ -113,6 +113,8 @@ export type ScheduleAgenticToolConfig = ScheduleAgenticToolConfigBase &
  * {@link ScheduleAgenticToolConfig} instead of reinterpreting it.
  */
 export type PersistedScheduleAgenticToolConfig = {
+  /** Internal account schedule. Never passed to a session executor. */
+  background?: 'knowledge';
   /** Written only by the dashboard service. Dispatched before session admission. */
   widget?: import('./home-widgets').HomeWidgetTarget;
   agentic_tool: PersistedAgenticToolName;
